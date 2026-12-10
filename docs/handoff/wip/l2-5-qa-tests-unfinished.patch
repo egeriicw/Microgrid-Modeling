@@ -1,0 +1,681 @@
+diff --git a/web/src/qa/l2-5-qa-caveat.test.tsx b/web/src/qa/l2-5-qa-caveat.test.tsx
+new file mode 100644
+index 0000000..e2c27d3
+--- /dev/null
++++ b/web/src/qa/l2-5-qa-caveat.test.tsx
+@@ -0,0 +1,106 @@
++// QA (L2-5, independent): the accuracy caveat comes from GET /meta; the built-in text only when that fails. FR-WEB-8
++// (MUST): every results view shows the caveat. These tests look for any moment a FINISHED result has no caveat.
++import { act, screen } from "@testing-library/react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { createMockClient } from "../api/mockClient";
++import { HttpApiClient } from "../api/httpClient";
++import { metaFromApi } from "../api/mapping";
++import type { ApiClient, ServerMeta } from "../api/types";
++import { ACCURACY_CAVEAT } from "../features/results/caveat";
++import { renderApp } from "../test/utils";
++
++vi.mock("../charts/EChart", () => ({
++  EChart: (props: { ariaLabel: string }) => <div role="img" aria-label={props.ariaLabel} />,
++}));
++
++const NOT_VALIDATED = /not validated for engineering or investment decisions/i;
++
++function withMeta(getMeta: () => Promise<ServerMeta>): ApiClient {
++  return { ...createMockClient({ pointsPerYear: 96 * 4 }), getMeta };
++}
++
++async function openResults(client: ApiClient) {
++  await renderApp({ route: "/results/demo-run", role: "client", client });
++  await screen.findByRole("region", { name: /^summary$/i });
++}
++
++describe("caveat on a finished results screen", () => {
++  it("results finished, GET /meta never answers: the screen still carries an accuracy caveat (FR-WEB-8)", async () => {
++    await openResults(withMeta(() => new Promise<ServerMeta>(() => undefined)));
++    await act(() => new Promise((r) => setTimeout(r, 300)));
++    expect(screen.getByRole("note")).toHaveTextContent(NOT_VALIDATED);
++  });
++
++  it("GET /meta answers after the results are drawn: the server's text replaces what was shown, with no gap after", async () => {
++    let answer!: (m: ServerMeta) => void;
++    await openResults(withMeta(() => new Promise<ServerMeta>((r) => (answer = r))));
++    await act(async () => answer({ accuracyCaveat: "QA server caveat: not validated for engineering or investment decisions.", apiVersion: "1", engineVersion: "1" }));
++    expect(await screen.findByRole("note")).toHaveTextContent("QA server caveat: not validated for engineering or investment decisions.");
++    expect(screen.getAllByRole("note")).toHaveLength(1);
++  });
++
++  it("GET /meta fails: the built-in text, once", async () => {
++    await openResults(withMeta(() => Promise.reject(new Error("down"))));
++    expect(await screen.findByText(ACCURACY_CAVEAT)).toBeInTheDocument();
++    expect(screen.getAllByRole("note")).toHaveLength(1);
++  });
++
++  it("server caveat containing markup renders as text", async () => {
++    const text = `<b>bold</b><img src=x> not validated for engineering or investment decisions`;
++    await openResults(withMeta(async () => ({ accuracyCaveat: text, apiVersion: "", engineVersion: "" })));
++    expect(await screen.findByText(text)).toBeInTheDocument();
++    expect(document.querySelector("img[src='x']")).toBeNull();
++  });
++
++  it("GET /meta is called once per screen, not once per caveat rendering", async () => {
++    const getMeta = vi.fn(async () => ({ accuracyCaveat: "QA once", apiVersion: "", engineVersion: "" }));
++    await openResults(withMeta(getMeta));
++    await screen.findByText("QA once");
++    expect(getMeta).toHaveBeenCalledTimes(1);
++  });
++});
++
++describe("blank or wrong-typed GET /meta answers (HttpApiClient + mapping) are refused so the fallback shows", () => {
++  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
++  const ME = { subject: "a", role: "client", permissions: {}, run_inputs: ["composition"], may_set_seeds: true, limits: { max_total_buildings: 5000, max_ensemble_runs: 1000, default_min_runs: 20, demo_caps: null } };
++  beforeEach(() => sessionStorage.clear());
++
++  async function clientAnswering(body: unknown, raw = false) {
++    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
++      const url = String(input);
++      if (url.endsWith("/me")) return json(200, ME);
++      return raw ? new Response(String(body), { status: 200, headers: { "content-type": "text/html" } }) : json(200, body);
++    });
++    const c = new HttpApiClient({ baseUrl: "/api/v1", fetch: fetchFn as unknown as typeof fetch, storage: sessionStorage });
++    await c.login("k");
++    return c;
++  }
++
++  it.each([
++    ["blank caveat", { accuracy_caveat: "   ", api_version: "1", engine_version: "1" }],
++    ["number caveat", { accuracy_caveat: 7, api_version: "1", engine_version: "1" }],
++    ["null caveat", { accuracy_caveat: null, api_version: "1", engine_version: "1" }],
++    ["array body", ["x"]],
++    ["null body", null],
++    ["string body", "caveat"],
++  ])("%s", async (_, body) => {
++    const c = await clientAnswering(body);
++    await expect(c.getMeta()).rejects.toThrow();
++  });
++
++  it("an HTML page instead of JSON is refused", async () => {
++    const c = await clientAnswering("<html>login</html>", true);
++    await expect(c.getMeta()).rejects.toThrow();
++  });
++
++  it("the server's Meta shape (api/routers/meta.py) maps; versions that are missing become empty, not 'undefined'", () => {
++    expect(metaFromApi({ accuracy_caveat: "c", api_version: "0.3.0", engine_version: "0.5.0" })).toEqual({ accuracyCaveat: "c", apiVersion: "0.3.0", engineVersion: "0.5.0" });
++    expect(metaFromApi({ accuracy_caveat: "c" })).toEqual({ accuracyCaveat: "c", apiVersion: "", engineVersion: "" });
++  });
++
++  it("the mock's caveat is the server's constant (api services/csv_export.py ACCURACY_CAVEAT)", async () => {
++    const m = createMockClient();
++    await m.login("client");
++    expect((await m.getMeta()).accuracyCaveat).toBe("Methodology demonstration with benchmark checks — not validated for engineering or investment decisions.");
++  });
++});
+diff --git a/web/src/qa/l2-5-qa-engine-values.test.tsx b/web/src/qa/l2-5-qa-engine-values.test.tsx
+new file mode 100644
+index 0000000..8ed88f2
+--- /dev/null
++++ b/web/src/qa/l2-5-qa-engine-values.test.tsx
+@@ -0,0 +1,189 @@
++// QA (L2-5, independent): REAL engine documents through the WHOLE results page. Expected values are read from the raw
++// JSON here and formatted by this file's own formatter (not the builder's helpers), so a mapping slip, a swapped
++// label or a wrong scale shows up as a mismatch.
++//
++//   uv run --extra dev python web/e2e/l1-6-gen-engine-docs.py <dir>
++//   QA_ENGINE_DOCS=<dir> npm --prefix web test -- src/qa/l2-5-qa-engine-values.test.tsx
++import { screen, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { createMockClient } from "../api/mockClient";
++import { resultsFromApi } from "../api/mapping";
++import type { ApiClient } from "../api/types";
++import { renderApp } from "../test/utils";
++
++vi.mock("../charts/EChart", () => ({
++  EChart: (props: { ariaLabel: string }) => <div role="img" aria-label={props.ariaLabel} />,
++}));
++
++declare const process: { env: Record<string, string | undefined> };
++const DIR = process.env.QA_ENGINE_DOCS;
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++const docs: Record<string, Doc> = {};
++if (DIR) {
++  const fs = (await import(/* @vite-ignore */ "node:fs")) as { readdirSync(p: string): string[]; readFileSync(p: string, e: "utf8"): string };
++  for (const f of fs.readdirSync(DIR)) if (f.endsWith(".json")) docs[f.replace(/\.json$/, "")] = JSON.parse(fs.readFileSync(`${DIR}/${f}`, "utf8"));
++}
++const names = Object.keys(docs).sort();
++
++// Own formatter: en-US grouping, fixed decimals (what a reader expects; written independently of the app).
++const nf = (d: number) => new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
++const f = (v: number, d = 1) => nf(d).format(v);
++const pctOf = (v: number) => `${new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 }).format(v * 100)}%`;
++const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
++
++async function openDoc(doc: Doc) {
++  const base = createMockClient({ pointsPerYear: 96 * 4 });
++  const client: ApiClient = { ...base, getResults: async (id) => resultsFromApi(id, structuredClone(doc)) };
++  await renderApp({ route: "/results/qa-run", role: "client", client });
++  await screen.findByRole("region", { name: /^summary$/i });
++  const catalogue = await base.listBuildingTypes();
++  const label = (n: string) => catalogue.find((t) => t.id === n)?.label ?? n;
++  // Wait for the catalogue labels to land (the page fetches them after the results).
++  if (doc.results.composition_summary) {
++    const first = Object.keys(doc.results.composition_summary.by_building_type)[0];
++    if (first) await within(screen.getByRole("region", { name: /what was simulated/i })).findByRole("row", { name: new RegExp(`^${esc(label(first))}\\b`) });
++  }
++  return label;
++}
++
++describe.skipIf(!DIR)("QA L2-5: engine documents on the whole results page (QA_ENGINE_DOCS)", () => {
++  it("found schema 1.3 documents", () => {
++    expect(names.length).toBeGreaterThanOrEqual(5);
++    for (const n of names) expect(docs[n].results.schema_version, n).toBe("1.3");
++  });
++
++  describe.each(names)("%s", (name) => {
++    const doc = docs[name];
++    const r = doc.results;
++
++    it("15-minute peak and hourly peak: each the right field, labelled apart, range only with more than one run", async () => {
++      await openDoc(doc);
++      const summary = screen.getByRole("region", { name: /^summary$/i });
++      if (!r.scalars) {
++        expect(within(summary).queryByRole("group", { name: /15-minute/i })).toBeNull();
++        return;
++      }
++      const hourly = within(summary).getByRole("group", { name: /highest hour/i });
++      const quarter = within(summary).getByRole("group", { name: /15-minute/i });
++      const q = r.scalars.peak_15min_kw;
++      const h = r.scalars.peak_kw;
++      expect(quarter).toHaveTextContent(`${f(q.p50)} kW`);
++      expect(hourly).toHaveTextContent(`${f(h.p50)} kW`);
++      if (f(q.p50) !== f(h.p50)) {
++        expect(quarter).not.toHaveTextContent(`${f(h.p50)} kW`); // not swapped
++        expect(hourly).not.toHaveTextContent(`${f(q.p50)} kW`);
++      }
++      // the 15-minute peak is never below the hourly one in the engine's numbers; the screen keeps that order
++      expect(q.p50).toBeGreaterThanOrEqual(h.p50);
++      if (r.n_runs > 1) {
++        expect(quarter).toHaveTextContent(`Range: ${f(q.p10)} to ${f(q.p90)} kW`);
++        expect(quarter).toHaveTextContent(`across ${q.n} simulated neighbourhoods`);
++      } else {
++        expect(quarter).not.toHaveTextContent(/Range:|percentile/);
++        expect(quarter).toHaveTextContent(/no range/i);
++      }
++    });
++
++    it("coincidence factors: right value under the right label, each with its own definition", async () => {
++      await openDoc(doc);
++      if (!r.scalars) {
++        expect(screen.queryByRole("region", { name: /same time/i })).toBeNull();
++        return;
++      }
++      const sec = screen.getByRole("region", { name: /same time/i });
++      const h = within(sec).getByRole("group", { name: /coincidence factor \(hourly\)/i });
++      const q = within(sec).getByRole("group", { name: /coincidence factor \(15-minute\)/i });
++      const ch = r.scalars.coincidence_factor_hourly;
++      const cq = r.scalars.coincidence_factor_15min;
++      expect(h.querySelector("h3 + *")?.textContent).toBe(f(ch.p50, 2));
++      expect(q.querySelector("h3 + *")?.textContent).toBe(f(cq.p50, 2));
++      expect(h).toHaveTextContent(r.definitions.coincidence_factor_hourly);
++      expect(q).toHaveTextContent(r.definitions.coincidence_factor_15min);
++      expect(h).not.toHaveTextContent(r.definitions.coincidence_factor_15min); // no definition under the wrong metric
++      expect(q).not.toHaveTextContent(r.definitions.coincidence_factor_hourly);
++      if (r.n_runs > 1) {
++        expect(h).toHaveTextContent(`Range: ${f(ch.p10, 2)} to ${f(ch.p90, 2)},`);
++        expect(q).toHaveTextContent(`Range: ${f(cq.p10, 2)} to ${f(cq.p90, 2)},`);
++      } else {
++        for (const g of [h, q]) expect(g).not.toHaveTextContent(/Range:|percentile/);
++      }
++    });
++
++    it("time conventions: assumed, never 'verified', no time zone claimed when none is given", async () => {
++      await openDoc(doc);
++      const t = r.time;
++      const sec = screen.getByRole("region", { name: /time stamps/i });
++      expect(t.interval_stamp_verified).toBe(false);
++      expect(sec).toHaveTextContent(`assumed to mark the ${t.interval_stamp_assumed} of its interval`);
++      expect(sec).toHaveTextContent(/not verified/);
++      expect(sec.textContent!.replace(/not verified/g, "")).not.toMatch(/\bverified\b|\bchecked\b/i);
++      expect(sec).toHaveTextContent(`Year of the time stamps: ${t.year}`);
++      expect(sec).toHaveTextContent(t.interval_stamp_note);
++      if (t.time_zone === null) {
++        expect(sec).toHaveTextContent(`Time zone: ${t.time_zone_note}.`);
++        expect(sec.textContent).not.toMatch(/\bUTC\b|\bGMT\b|\bE[SD]T\b|America\/|Eastern/);
++      }
++    });
++
++    it("what was simulated: each building type's request and min / mean / max are the document's", async () => {
++      const label = await openDoc(doc);
++      const cs = r.composition_summary;
++      const sec = screen.getByRole("region", { name: /what was simulated/i });
++      expect(sec).toHaveTextContent(`Buildings requested in total: ${cs.total_buildings} buildings.`);
++      expect(sec).toHaveTextContent(`across the ${r.n_runs} simulated`);
++      const rows = within(sec).getAllByRole("row").slice(1);
++      expect(rows).toHaveLength(Object.keys(cs.by_building_type).length);
++      Object.entries(cs.by_building_type as Record<string, Doc>).forEach(([type, v], i) => {
++        const cells = within(rows[i]).getAllByRole("cell").map((c) => c.textContent);
++        const req = v.requested;
++        const want =
++          req.rule === "fixed_count"
++            ? `exactly ${req.count} buildings`
++            : `${req.min_fraction === req.max_fraction ? pctOf(req.min_fraction) : `${pctOf(req.min_fraction)} to ${pctOf(req.max_fraction)}`} of the buildings without a fixed count`;
++        expect(cells, type).toEqual([label(type), { resstock: "ResStock", comstock: "ComStock" }[v.source as string] ?? v.source, want, String(v.min), f(v.mean), String(v.max)]);
++      });
++    });
++
++    it("representative cases: each card's figures are its own case's, under its own rule", async () => {
++      const label = await openDoc(doc);
++      const sec = screen.getByRole("region", { name: /representative/i });
++      const groups = within(sec).getAllByRole("group");
++      const cases = Object.entries(r.representative_cases as Record<string, Doc>);
++      expect(groups).toHaveLength(cases.length);
++      cases.forEach(([key, c], i) => {
++        const g = groups[i];
++        const m = c.metrics;
++        const lines = Array.from(g.querySelectorAll("p")).map((p) => p.textContent);
++        expect(lines, key).toEqual([
++          `How it was picked: ${c.rule.endsWith(".") ? c.rule : `${c.rule}.`}`,
++          `Simulated neighbourhood number (the engine's numbering, from 0): ${c.run_index}`,
++          `Hourly peak: ${f(m.peak_kw)} kW`,
++          `15-minute peak: ${f(m.peak_15min_kw)} kW`,
++          `Annual energy: ${f(m.annual_energy_kwh / 1000)} MWh`,
++          `Load factor: ${f(m.load_factor * 100)}%`,
++          `Coincidence factor (hourly): ${f(m.coincidence_factor_hourly, 2)}`,
++          `Coincidence factor (15-minute): ${f(m.coincidence_factor_15min, 2)}`,
++          `Buildings: ${Object.entries(c.composition).map(([t, n]) => `${label(t)} ${n}`).join(", ")}`,
++        ]);
++        // the card's own run: its metrics row equals the top-level metrics row of that run
++        const row = doc.metrics.find((x: Doc) => x.run_index === c.run_index);
++        if (row) expect(row.peak_15min_kw, key).toBe(m.peak_15min_kw);
++      });
++      const hp = r.representative_cases.high_peak;
++      expect(hp.metrics.peak_kw).toBe(Math.max(...doc.metrics.filter((x: Doc) => x.feasible !== false).map((x: Doc) => x.peak_kw)));
++    });
++
++    it("no programmer words anywhere on the page", async () => {
++      await openDoc(doc);
++      expect(document.body.textContent).not.toMatch(/undefined|NaN|\bnull\b|Infinity|\[object/);
++    });
++  });
++});
++
++describe.runIf(!DIR)("QA L2-5 engine documents", () => {
++  it("skipped: set QA_ENGINE_DOCS (see the header of this file)", () => {
++    expect(DIR).toBeUndefined();
++  });
++});
+diff --git a/web/src/qa/l2-5-qa-hostile.test.tsx b/web/src/qa/l2-5-qa-hostile.test.tsx
+new file mode 100644
+index 0000000..ddab25e
+--- /dev/null
++++ b/web/src/qa/l2-5-qa-hostile.test.tsx
+@@ -0,0 +1,230 @@
++// QA (L2-5, independent): hostile and edge-case schema 1.3 documents through the whole results page. Every number must
++// come from the document, nothing may claim more than the document supports, and no programmer words may show.
++import { screen, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { generateResultsDocument } from "../api/fixtures";
++import { resultsFromApi } from "../api/mapping";
++import { createMockClient } from "../api/mockClient";
++import type { ApiClient } from "../api/types";
++import { renderApp } from "../test/utils";
++
++vi.mock("../charts/EChart", () => ({
++  EChart: (props: { ariaLabel: string }) => <div role="img" aria-label={props.ariaLabel} />,
++}));
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++const fresh = (runs?: number): Doc => generateResultsDocument({ points: 96 * 4, seed: 11, ...(runs ? { runs } : {}) });
++const FORBIDDEN = /undefined|NaN|\bnull\b|Infinity|\[object/;
++const body = () => document.body.textContent ?? "";
++
++function clientFor(doc: Doc): ApiClient {
++  const base = createMockClient({ pointsPerYear: 96 * 4 });
++  return { ...base, getResults: async (id) => resultsFromApi(id, structuredClone(doc)) };
++}
++
++/** Opens the page; resolves when the results (or the error) are on screen. */
++async function open(doc: Doc) {
++  await renderApp({ route: "/results/qa-run", role: "client", client: clientFor(doc) });
++  await screen.findByText(/^Results for run/);
++  await screen.findByRole("note");
++  await new Promise((r) => setTimeout(r, 0));
++}
++
++const MARKUP = `<img src=x onerror="window.__qa_pwned=1"><b>bold</b>`;
++const BIDI = "‮evil‬ ⁦rule⁩ ‏x";
++
++describe("markup and bidi characters in document text render as text, never as HTML", () => {
++  it("rule, definitions, method, time notes, category names", async () => {
++    const doc = fresh();
++    const r = doc.results;
++    r.definitions.coincidence_factor_hourly = `${MARKUP} def ${BIDI}`;
++    r.definitions.coincidence_factor_15min = `${MARKUP} def15`;
++    r.composition_summary.method = MARKUP;
++    r.time.interval_stamp_note = `${MARKUP} ${BIDI}`;
++    r.time.interval_stamp_verified_note = MARKUP;
++    r.time.time_zone_note = MARKUP;
++    for (const c of Object.values(r.representative_cases) as Doc[]) {
++      c.rule = `${MARKUP} ${BIDI}`;
++      c.composition[MARKUP] = 3;
++    }
++    r.composition_summary.by_building_type[MARKUP] = { source: MARKUP, requested: null, min: 1, mean: 1, max: 1 };
++    await open(doc);
++    expect(document.querySelector("img[src='x']")).toBeNull();
++    expect(document.querySelectorAll("b").length).toBe(0);
++    expect((window as unknown as { __qa_pwned?: number }).__qa_pwned).toBeUndefined();
++    expect(body()).toContain(MARKUP);
++    expect(body()).toContain(BIDI);
++  });
++});
++
++describe("very long names", () => {
++  it("a 5,000-character category name, rule and definition render in full, the page does not fail", async () => {
++    const doc = fresh();
++    const long = "Very-long-building-type-name-".repeat(170);
++    doc.results.composition_summary.by_building_type[long] = { source: "resstock", requested: { rule: "fixed_count", count: 2 }, min: 2, mean: 2, max: 2 };
++    doc.results.representative_cases.median.rule = long;
++    doc.results.definitions.coincidence_factor_hourly = long;
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /what was simulated/i });
++    expect(within(sec).getByRole("row", { name: new RegExp(`^${long.slice(0, 50)}`) })).toBeInTheDocument();
++    expect(body()).not.toMatch(FORBIDDEN);
++  });
++});
++
++describe("one run only: no range is claimed anywhere in the new parts", () => {
++  it("n_runs 1 with n 1 on every scalar", async () => {
++    const doc = fresh(1);
++    expect(doc.results.n_runs).toBe(1);
++    await open(doc);
++    for (const name of [/15-minute peak/i, /coincidence factor \(hourly\)/i, /coincidence factor \(15-minute\)/i]) {
++      const g = screen.getByRole("group", { name });
++      expect(g).not.toHaveTextContent(/Range|percentile|8 in 10/);
++      expect(g).toHaveTextContent(/only one neighbourhood/i);
++    }
++  });
++
++  it("n_runs 1 but the scalar's own n is missing: still no range claimed (the run count is in the document)", async () => {
++    const doc = fresh(1);
++    doc.results.scalars.peak_15min_kw.n = null;
++    doc.results.scalars.coincidence_factor_hourly.n = null;
++    await open(doc);
++    for (const name of [/15-minute peak/i, /coincidence factor \(hourly\)/i]) {
++      const g = screen.getByRole("group", { name });
++      expect(g).not.toHaveTextContent(/Range:|percentile/);
++    }
++  });
++});
++
++describe("null, empty and missing 1.3 blocks", () => {
++  it("each scalar null: 'not available', no number invented", async () => {
++    const doc = fresh();
++    for (const k of ["peak_15min_kw", "coincidence_factor_hourly", "coincidence_factor_15min"]) doc.results.scalars[k] = null;
++    await open(doc);
++    for (const name of [/15-minute peak/i, /coincidence factor \(hourly\)/i, /coincidence factor \(15-minute\)/i]) {
++      const g = screen.getByRole("group", { name });
++      expect(g).toHaveTextContent(/not available/i);
++      expect(g.querySelector("h3 + *")?.textContent).toMatch(/^not available$/i);
++      expect(g).not.toHaveTextContent(/Range/);
++    }
++    expect(body()).not.toMatch(FORBIDDEN);
++  });
++
++  it("individual percentile values null: 'not available' for just those, never 0", async () => {
++    const doc = fresh();
++    doc.results.scalars.peak_15min_kw.p10 = null;
++    doc.results.scalars.coincidence_factor_hourly.p50 = null;
++    await open(doc);
++    expect(screen.getByRole("group", { name: /15-minute peak/i })).toHaveTextContent("Range: not available.");
++    const h = screen.getByRole("group", { name: /coincidence factor \(hourly\)/i });
++    expect(h.querySelector("h3 + *")?.textContent).toBe("not available");
++    expect(body()).not.toMatch(FORBIDDEN);
++  });
++
++  it("empty representative_cases says none were given", async () => {
++    const doc = fresh();
++    doc.results.representative_cases = {};
++    await open(doc);
++    expect(screen.getByRole("region", { name: /representative/i })).toHaveTextContent(/not available/i);
++  });
++
++  it("composition_summary null says not available", async () => {
++    const doc = fresh();
++    doc.results.composition_summary = null;
++    await open(doc);
++    expect(screen.getByRole("region", { name: /what was simulated/i })).toHaveTextContent(/not available/i);
++  });
++
++  it("all time-convention values null: no 'verified', no time zone, no stamp position claimed", async () => {
++    const doc = fresh();
++    for (const k of ["time_zone", "time_zone_note", "interval_stamp_assumed", "interval_stamp_note", "interval_stamp_verified", "interval_stamp_verified_note", "year"]) doc.results.time[k] = null;
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /time stamps/i });
++    expect(sec.textContent!.replace(/not verified/g, "")).not.toMatch(/verified|checked/i);
++    expect(sec).not.toHaveTextContent(/to mark the (start|end)/);
++    expect(sec).toHaveTextContent("Time zone: not available.");
++    expect(body()).not.toMatch(FORBIDDEN);
++  });
++
++  it("wrong-typed blocks fail loudly with a message, not a half-drawn page or programmer words", async () => {
++    for (const mutate of [
++      (d: Doc) => (d.results.scalars.peak_15min_kw = "big"),
++      (d: Doc) => (d.results.definitions = ["a"]),
++      (d: Doc) => (d.results.composition_summary = 7),
++      (d: Doc) => (d.results.representative_cases = "x"),
++      (d: Doc) => (d.results.time.interval_stamp_verified = "yes"),
++      (d: Doc) => (d.results.scalars.coincidence_factor_hourly.p50 = "0.9"),
++    ]) {
++      const doc = fresh();
++      mutate(doc);
++      const view = await renderApp({ route: "/results/qa-run", role: "client", client: clientFor(doc) });
++      expect(await screen.findByRole("alert")).toHaveTextContent(/results:/);
++      expect(screen.queryByRole("region", { name: /^summary$/i })).toBeNull();
++      expect(body()).not.toMatch(/undefined|NaN|\[object/);
++      view.unmount();
++    }
++  });
++});
++
++describe("huge, tiny and negative-zero numbers", () => {
++  it("huge and tiny values are written out, never as Infinity or exponent notation", async () => {
++    const doc = fresh();
++    doc.results.scalars.peak_15min_kw.p50 = 1e15;
++    doc.results.scalars.coincidence_factor_hourly.p50 = 1e-12;
++    await open(doc);
++    expect(screen.getByRole("group", { name: /15-minute peak/i })).toHaveTextContent("1,000,000,000,000,000.0 kW");
++    expect(screen.getByRole("group", { name: /coincidence factor \(hourly\)/i }).querySelector("h3 + *")?.textContent).toBe("0.00");
++    expect(body()).not.toMatch(/Infinity|\de[+-]\d/);
++  });
++
++  it("negative zero is shown as 0, not '-0'", async () => {
++    const doc = fresh();
++    doc.results.scalars.coincidence_factor_hourly.p50 = -0;
++    doc.results.scalars.peak_15min_kw.p50 = -0;
++    doc.results.representative_cases.median.metrics.coincidence_factor_15min = -0;
++    await open(doc);
++    expect(screen.getByRole("group", { name: /coincidence factor \(hourly\)/i }).querySelector("h3 + *")?.textContent).toBe("0.00");
++    expect(screen.getByRole("group", { name: /15-minute peak/i }).querySelector("h3 + *")?.textContent).toBe("0.0 kW");
++    expect(screen.getByRole("region", { name: /representative/i })).not.toHaveTextContent(/-0\.0/);
++  });
++});
++
++describe("false statements", () => {
++  it("interval_stamp_verified true is reported as the document's claim; false never reads as verified", async () => {
++    const a = fresh();
++    a.results.time.interval_stamp_verified = false;
++    a.results.time.interval_stamp_verified_note = "reason";
++    await open(a);
++    const sec = screen.getByRole("region", { name: /time stamps/i });
++    expect(sec).toHaveTextContent("This is an assumption, not verified: reason.");
++    expect(sec.textContent!.replace(/not verified/g, "")).not.toMatch(/verified|checked/i);
++  });
++
++  it("a stated time zone is shown as given and nothing else is claimed", async () => {
++    const doc = fresh();
++    doc.results.time.time_zone = "America/New_York";
++    doc.results.time.time_zone_note = "as carried by the source time stamps";
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /time stamps/i });
++    expect(sec).toHaveTextContent("Time zone: America/New_York (as carried by the source time stamps).");
++    expect(sec).not.toHaveTextContent(/no time-zone conversion/);
++  });
++
++  it("the 15-minute definition is not shown under either coincidence factor", async () => {
++    const doc = fresh();
++    doc.results.definitions.peak_15min_kw = "QA-PEAK15-DEF";
++    doc.results.definitions.diversity_factor_hourly = "QA-DIV-DEF";
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /same time/i });
++    expect(sec).not.toHaveTextContent(/QA-PEAK15-DEF|QA-DIV-DEF/);
++  });
++
++  it("an unknown representative case keeps its key as the title and claims no rule it was not given", async () => {
++    const doc = fresh();
++    doc.results.representative_cases.qa_extra = { rule: null, run_index: 0, metrics: {}, composition: {} };
++    await open(doc);
++    const g = within(screen.getByRole("region", { name: /representative/i })).getByRole("group", { name: "qa_extra" });
++    expect(g).toHaveTextContent("How it was picked: not available");
++    expect(g).not.toHaveTextContent(/\d+\.\d/);
++  });
++});
+diff --git a/web/src/qa/l2-5-qa-runs.test.tsx b/web/src/qa/l2-5-qa-runs.test.tsx
+new file mode 100644
+index 0000000..609aa83
+--- /dev/null
++++ b/web/src/qa/l2-5-qa-runs.test.tsx
+@@ -0,0 +1,100 @@
++// QA (L2-5, independent): My runs reads `neighbourhood` from the GET /runs items (RunListItem in api/openapi.json),
++// tolerates null and malformed values, renders text as text, and makes no per-row detail call.
++import { screen, within } from "@testing-library/react";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { HttpApiClient } from "../api/httpClient";
++import { createMockClient } from "../api/mockClient";
++import type { ApiClient } from "../api/types";
++import { renderApp } from "../test/utils";
++
++const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
++const ME = { subject: "alice", role: "client", permissions: {}, run_inputs: ["composition"], may_set_seeds: true, limits: { max_total_buildings: 5000, max_ensemble_runs: 1000, default_min_runs: 20, demo_caps: null } };
++
++/** A RunListItem exactly as the server's schema has it (every required key). */
++const item = (id: string, neighbourhood: unknown) => ({
++  id,
++  status: "succeeded",
++  owner: "alice",
++  seeds: {},
++  engine_version: "0.5.0",
++  progress: {},
++  cancel_requested: false,
++  error_message: null,
++  created_at: "2026-12-01T10:00:00",
++  started_at: null,
++  finished_at: "2026-12-01T10:05:00",
++  neighbourhood,
++});
++
++const LONG = `Ward 6 ${"very long name ".repeat(40)}: 40 buildings: ${"Office 2, ".repeat(30)}and 3 more`;
++const MARKUP = `<img src=x onerror="window.__qa_runs=1"><b>Ward</b> ‮evil‬: 4 buildings`;
++const realNeighbourhood = { name: "Ward 6", total_buildings: 40, building_types: [{ building_type: "office", label: "Office", fixed_count: 2, min_fraction: null, max_fraction: null }], summary: "Ward 6: 40 buildings: Office 2" };
++
++const ITEMS = [
++  item("00000000-0000-0000-0000-000000000001", realNeighbourhood),
++  item("00000000-0000-0000-0000-000000000002", null),
++  item("00000000-0000-0000-0000-000000000003", "just a string"),
++  item("00000000-0000-0000-0000-000000000004", { summary: 5 }),
++  item("00000000-0000-0000-0000-000000000005", { summary: "   " }),
++  item("00000000-0000-0000-0000-000000000006", { ...realNeighbourhood, summary: LONG }),
++  item("00000000-0000-0000-0000-000000000007", { ...realNeighbourhood, name: null, total_buildings: null, summary: MARKUP }),
++  item("00000000-0000-0000-0000-000000000008", { summary: "Only a summary" }),
++];
++
++beforeEach(() => sessionStorage.clear());
++
++async function httpClient() {
++  const calls: string[] = [];
++  const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
++    const url = String(input);
++    calls.push(url);
++    if (url.endsWith("/me")) return json(200, ME);
++    if (url.includes("/runs?") || url.endsWith("/runs")) return json(200, { items: ITEMS, total: ITEMS.length, limit: 20, offset: 0 });
++    if (url.endsWith("/meta")) return json(200, { accuracy_caveat: "c", api_version: "1", engine_version: "1" });
++    if (url.includes("/building-types")) return json(200, { items: [] });
++    return json(404, { detail: "QA: unexpected call" });
++  });
++  const c = new HttpApiClient({ baseUrl: "/api/v1", fetch: fetchFn as unknown as typeof fetch, storage: sessionStorage });
++  await c.login("k");
++  calls.length = 0;
++  return { c, calls };
++}
++
++describe("My runs: neighbourhood from the list (real HTTP client, server-shaped items)", () => {
++  it("maps each item; null and malformed become null rather than failing the list", async () => {
++    const { c } = await httpClient();
++    const page = await c.listRuns({ limit: 20, offset: 0 });
++    expect(page.items.map((x) => x.neighbourhood?.summary ?? null)).toEqual(["Ward 6: 40 buildings: Office 2", null, null, null, null, LONG, MARKUP, "Only a summary"]);
++    expect(page.items[0].neighbourhood).toEqual({ name: "Ward 6", totalBuildings: 40, summary: "Ward 6: 40 buildings: Office 2" });
++    expect(page.items[7].neighbourhood).toEqual({ name: null, totalBuildings: null, summary: "Only a summary" });
++  });
++
++  it("renders every row with no per-row detail call; markup and bidi stay text; long text is all there", async () => {
++    const { c, calls } = await httpClient();
++    const getRun = vi.spyOn(c, "getRun");
++    await renderApp({ route: "/runs", role: "client", client: c as unknown as ApiClient });
++    const rows = await screen.findAllByRole("listitem");
++    expect(rows).toHaveLength(8);
++    expect(rows[0]).toHaveTextContent("Ward 6: 40 buildings: Office 2");
++    for (const i of [1, 2, 3, 4]) {
++      expect(rows[i]).toHaveTextContent(/no description recorded for this run/i);
++      expect(rows[i]).not.toHaveTextContent(/null|undefined|\[object|NaN/);
++    }
++    expect(within(rows[5]).getByText(LONG)).toBeInTheDocument();
++    expect(within(rows[6]).getByText(MARKUP)).toBeInTheDocument();
++    expect(document.querySelector("img[src='x']")).toBeNull();
++    expect((window as unknown as { __qa_runs?: number }).__qa_runs).toBeUndefined();
++    expect(getRun).not.toHaveBeenCalled();
++    expect(calls.filter((u) => /\/runs\/[^?]/.test(u))).toEqual([]);
++  });
++});
++
++describe("mock GET /runs neighbourhood vs the server's describe()", () => {
++  it("a run with a composition has a summary; the summary text is what the row shows", async () => {
++    const m = createMockClient({ pointsPerYear: 96 * 4 });
++    await m.login("client");
++    await m.startRun({ kind: "custom", composition: { name: "QA block", totalBuildings: 10, seeds: {}, maxRuns: 3, convergence: false, entries: [{ typeId: "office", mode: "count", count: 3 }, { typeId: "sf", mode: "fraction", minFraction: 0.125, maxFraction: 0.5 }, { typeId: "mf", mode: "fraction", minFraction: 0.5, maxFraction: 0.875 }] } });
++    const page = await m.listRuns();
++    expect(page.items[0].neighbourhood?.summary).toBe("QA block: 10 buildings: Office 3, Single-family detached 12.5–50%, Multifamily 50–87.5%");
++  });
++});
+diff --git a/web/src/qa/l2-5-qa-timezone-claim.test.tsx b/web/src/qa/l2-5-qa-timezone-claim.test.tsx
+new file mode 100644
+index 0000000..a379e95
+--- /dev/null
++++ b/web/src/qa/l2-5-qa-timezone-claim.test.tsx
+@@ -0,0 +1,26 @@
++// QA (L2-5, independent): no time zone may be claimed when the document states none. Schema 1.3 documents say
++// `time.time_zone: null`, `time_zone_note: "not stated"`, and the new time-conventions section says so; the chart
++// tooltips and the daily table must not contradict it by labelling the same stamps "local time".
++// (The "(local time)" wording predates L2-5; L2-5 is the story that made the contradiction visible on one screen.)
++import { describe, expect, it } from "vitest";
++import { generateResultsDocument } from "../api/fixtures";
++import { resultsFromApi } from "../api/mapping";
++import { stamp } from "../features/results/chartOptions";
++import { dailyTable } from "../features/results/tables";
++
++describe("time zone claims when the document states none", () => {
++  const data = resultsFromApi("qa", generateResultsDocument({ points: 96 * 4, seed: 5 }));
++
++  it("the fixture states no time zone", () => {
++    expect(data.timeConventions?.timeZone).toBeNull();
++  });
++
++  it("chart time labels do not say 'local time'", () => {
++    expect(stamp(data.hourly.ts[0])).not.toMatch(/local time/i);
++    expect(stamp(data.hourly.ts[0], true)).not.toMatch(/local time/i);
++  });
++
++  it("the daily table's date column does not say 'local time'", () => {
++    expect(dailyTable(data.hourly, "2018").columns.join(" ")).not.toMatch(/local time/i);
++  });
++});

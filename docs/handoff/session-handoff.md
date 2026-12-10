@@ -5,6 +5,12 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
+## 0. Paused by the owner (2026-12-10)
+The owner asked to pause. Everything merged is pushed. Three built-but-unmerged stories (L2-5, L2-6, L2-8) are saved
+as patches with their status and to-do list in `docs/handoff/wip/README.md`: start there. The scientific tests (L2-7)
+are merged. CI run 85 failed once at the browser-install step (package download, before any test ran); a re-run was
+requested; check the latest run first.
+
 ## 1. Where we are
 - Working branch `claude/nice-cori-evszjp` holds Waves L1 and L2 (so far) on top of `main`. **No pull request is open**; open one only
   when the owner asks.
@@ -19,7 +25,7 @@
 ## 2. Baseline (measured by the lead, 2026-12-10, integrated branch)
 | Check | Result |
 |---|---|
-| Root tests | 1,449 passed, 26 skipped, 3 expected failures (end-of-interval time stamps, launch plan D1) |
+| Root tests | 1,479 passed, 4 expected failures after the L2-7 merge (builder's figure; lead ran the 31 new tests only). Before it: 1,449 passed, 26 skipped, 3 expected failures (end-of-interval time stamps, launch plan D1) |
 | API tests (SQLite) | 949 passed, 10 skipped, 21 expected failures |
 | Web | 599 passed, 1 skipped (698 with `QA_ENGINE_DOCS` set, measured before the last API merge); typecheck, lint, build clean |
 | ruff / format / mypy (root and `api/`) | clean |

@@ -1,0 +1,673 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 1ca230c..7787f5a 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -4,12 +4,26 @@ on:
+   push:
+   pull_request:
+ 
++# Least privilege: the workflow token can only read the repository. No job needs more (the artifact upload uses the
++# runner's own upload token, not this one). If a future step really needs more, widen it on that job only.
++permissions:
++  contents: read
++
++# A newer push to the same branch (or pull request) cancels the run still going for the older commit.
++concurrency:
++  group: ${{ github.workflow }}-${{ github.ref }}
++  cancel-in-progress: true
++
++# Actions are pinned to full commit SHAs (a tag can be moved; a SHA cannot). The comment names the tag the SHA was
++# read from with `git ls-remote https://github.com/<owner>/<repo> refs/tags/<tag>` (tests/test_deploy_l2_8.py holds
++# the same list). To upgrade: run that for the new tag and replace both the SHA and the comment, here and in the test.
+ jobs:
+   lint:
+     runs-on: ubuntu-latest
++    timeout-minutes: 15
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with: { python-version: "3.12" }
+       - run: pip install -e ".[dev]"
+       - run: ruff check src tests
+@@ -18,9 +32,10 @@ jobs:
+ 
+   engine:
+     runs-on: ubuntu-latest
++    timeout-minutes: 20
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with: { python-version: "3.12" }
+       - run: pip install -e ".[dev]"
+       # Engine tests run on the installed package and synthetic fixtures only (no real data in CI).
+@@ -28,6 +43,7 @@ jobs:
+ 
+   api:
+     runs-on: ubuntu-latest
++    timeout-minutes: 25
+     # Postgres-only tests (migration round trip + model parity, concurrent claim, CRUD) are opt-in via
+     # MICROGRID_TEST_DATABASE_URL; without it they skip, so the service and the variable must stay together.
+     services:
+@@ -45,8 +61,8 @@ jobs:
+       run:
+         working-directory: api
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with: { python-version: "3.12" }
+       - run: pip install uv
+       # api/uv.lock pins the api deps and installs the engine (..) as an editable path dependency.
+@@ -65,12 +81,13 @@ jobs:
+ 
+   web:
+     runs-on: ubuntu-latest
++    timeout-minutes: 20
+     defaults:
+       run:
+         working-directory: web
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-node@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+         with:
+           node-version: "22"
+           cache: npm
+@@ -83,8 +100,9 @@ jobs:
+ 
+   compose-config:
+     runs-on: ubuntu-latest
++    timeout-minutes: 30
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+       # Static validation: needs no running containers. The env template holds development-only values.
+       - run: docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml config -q
+       - run: docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml config -q
+@@ -110,8 +128,8 @@ jobs:
+       # the df step below records what the runner really had [verify GitHub runner disk size].
+       PREFLIGHT_MIN_FREE_GB: "8"
+     steps:
+-      - uses: actions/checkout@v4
+-      - uses: actions/setup-python@v5
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with: { python-version: "3.12" }
+       - run: pip install -e .
+       # Synthetic data only (no real data in CI); git-ignored, mounted read-only at /data by the CI overlay.
+@@ -125,7 +143,7 @@ jobs:
+         if: always()
+         run: docker image ls --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}' && df -h /
+       # --- browser test against the real containers (web/e2e/real-stack.spec.ts), same running stack ---
+-      - uses: actions/setup-node@v4
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+         with:
+           node-version: "22"
+           cache: npm
+@@ -146,7 +164,7 @@ jobs:
+           tail -n 400 ci-logs/containers.log
+       - name: upload Playwright report and container logs on failure
+         if: failure()
+-        uses: actions/upload-artifact@v4
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+         with:
+           name: compose-smoke-failure
+           path: |
+diff --git a/Makefile b/Makefile
+index d844433..a153efc 100644
+--- a/Makefile
++++ b/Makefile
+@@ -13,7 +13,7 @@ deploy/.env:
+ up:              ## build and start the whole stack (db, redis, migrate, api, worker, web) and wait for health
+ 	./deploy/preflight.sh full
+ 	@test -f deploy/.env || { cp deploy/.env.example deploy/.env && echo "Created deploy/.env from the template (development-only defaults; git-ignored)."; }
+-	./deploy/check-env.sh deploy/.env
++	./deploy/check-env.sh deploy/.env full
+ 	$(COMPOSE) up -d --build --wait --wait-timeout 600 db redis migrate api worker web
+ 
+ lite-up:         ## small-disk stack: api + migrate on SQLite, one image, no db/redis/web/worker (about 1.5 to 3 GB)
+@@ -37,7 +37,7 @@ ps:              ## show service state and health
+ 	$(COMPOSE) ps
+ 
+ config-check: deploy/.env  ## validate the compose file and deploy/.env without starting anything
+-	./deploy/check-env.sh deploy/.env
++	./deploy/check-env.sh deploy/.env full
+ 	$(COMPOSE) config -q && echo "compose config OK"
+ 
+ image-check:     ## print (never run) the commands that verify arm64 manifests and image sizes
+diff --git a/deploy/.env.example b/deploy/.env.example
+index 931418b..e7d4655 100644
+--- a/deploy/.env.example
++++ b/deploy/.env.example
+@@ -7,8 +7,8 @@
+ MICROGRID_DATA_DIR=./data
+ 
+ # --- host ports (all bound to 127.0.0.1 only) ---
++# (Redis, the job queue, has no host port: only the api and worker containers reach it.)
+ DB_PORT=5432
+-REDIS_PORT=6379
+ API_PORT=8000
+ WEB_PORT=3000
+ 
+@@ -17,6 +17,13 @@ POSTGRES_USER=microgrid
+ POSTGRES_DB=microgrid
+ POSTGRES_PASSWORD=dev-only-postgres-password
+ 
++# --- job queue (Redis) ---
++# REQUIRED by `make up`. A PLACEHOLDER for this laptop only. Use letters, digits and - _ . ~ only (it is put inside a
++# URL). Replace it with a long random one before anyone else can reach the app, for example:
++#   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
++# After changing it: make down && make up (Redis and the app must restart together).
++REDIS_PASSWORD=dev-only-redis-password-change-me
++
+ # --- api / worker ---
+ # (compose maps these to the API's MICROGRID_* settings: MICROGRID_DATABASE_URL, MICROGRID_REDIS_URL, MICROGRID_JWT_SECRET,
+ #  MICROGRID_API_KEYS)
+@@ -80,6 +87,10 @@ WORKER_CONCURRENCY=2
+ # Worker memory for re-reading building load files: a whole number of MiB PER WORKER PROCESS (default 512; 0 = off).
+ # Total cache = this x WORKER_CONCURRENCY; keep it well under WORKER_MEM_LIMIT (see docs/runbooks/local-stack.md).
+ # MICROGRID_LOADER_CACHE_MB=512
++#
++# How long a run may wait in the queue for the worker, in seconds, before the app gives up on it instead of leaving
++# it "queued" for ever (default 3600 = one hour).
++# MICROGRID_QUEUED_RUN_TIMEOUT_S=3600
+ 
+ # --- memory ceilings (estimates; tune after the story 1.11 measurements) ---
+ DB_MEM_LIMIT=2g
+diff --git a/deploy/check-env.sh b/deploy/check-env.sh
+index b2b3a97..a16e279 100755
+--- a/deploy/check-env.sh
++++ b/deploy/check-env.sh
+@@ -2,23 +2,29 @@
+ # Refuse MICROGRID_* names in deploy/.env that Docker Compose would silently drop (FR-ENG-3), and a
+ # MICROGRID_LOADER_CACHE_MB that is not a whole number (the worker would otherwise fail only on its first run).
+ #
+-#   ./deploy/check-env.sh deploy/.env
++#   ./deploy/check-env.sh deploy/.env          names and the cache size only (the lite stack: no Redis)
++#   ./deploy/check-env.sh deploy/.env full     also requires a usable REDIS_PASSWORD (the full stack, story L2-8)
+ #
+ # Compose passes only the MICROGRID_* names listed in deploy/docker-compose.yml into the containers, so a typo such
+ # as MICROGRID_TEMPERATURE_UNIT (missing S) would never reach the app, and the app could not complain about it. This
+ # check stops first instead. It prints variable NAMES only, never values (the one exception is the cache size, a
+ # plain number and not a secret). Read-only; it changes nothing.
+-# Run by `make up`, `make lite-up`, `make config-check` and the smoke script, before any docker command.
++# Run by `make up`, `make config-check` and the smoke script (full), and `make lite-up`, before any docker command.
+ set -eu
+ 
+ # MICROGRID_DATA_DIR is the host data folder (compose mounts it); the rest are passed through to the containers.
+ # Keep in step with the pass-through list in deploy/docker-compose.yml (tests/test_deploy_data_settings.py checks).
+-KNOWN="MICROGRID_DATA_DIR MICROGRID_RESSTOCK_CHARS_FILE MICROGRID_COMSTOCK_CHARS_FILE MICROGRID_TEMPERATURE_SOURCE MICROGRID_TEMPERATURE_COLUMN MICROGRID_TEMPERATURE_UNITS MICROGRID_TEMPERATURE_WEATHER_FILE MICROGRID_TEMPERATURE_TIME_COLUMN MICROGRID_MAX_REQUEST_BYTES MICROGRID_PERMISSION_OVERRIDES MICROGRID_LOADER_CACHE_MB MICROGRID_ALLOW_PLACEHOLDER_SECRETS MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY"
++KNOWN="MICROGRID_DATA_DIR MICROGRID_RESSTOCK_CHARS_FILE MICROGRID_COMSTOCK_CHARS_FILE MICROGRID_TEMPERATURE_SOURCE MICROGRID_TEMPERATURE_COLUMN MICROGRID_TEMPERATURE_UNITS MICROGRID_TEMPERATURE_WEATHER_FILE MICROGRID_TEMPERATURE_TIME_COLUMN MICROGRID_MAX_REQUEST_BYTES MICROGRID_PERMISSION_OVERRIDES MICROGRID_LOADER_CACHE_MB MICROGRID_ALLOW_PLACEHOLDER_SECRETS MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY MICROGRID_QUEUED_RUN_TIMEOUT_S"
+ 
+-if [ "$#" -ne 1 ]; then
+-  echo "usage: check-env.sh <env file>" >&2
++if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
++  echo "usage: check-env.sh <env file> [full]" >&2
+   exit 2
+ fi
++mode=${2:-}
++case "$mode" in
++  ''|full) ;;
++  *) echo "check-env: unknown mode '$mode' (use 'full' for the full stack, or leave it out)." >&2; exit 2 ;;
++esac
+ file=$1
+ if [ ! -f "$file" ]; then
+   echo "check-env: $file not found (copy deploy/.env.example to deploy/.env first)." >&2
+@@ -68,3 +74,38 @@ if [ -n "$cache_line" ]; then
+       ;;
+   esac
+ fi
++
++[ "$mode" = "full" ] || exit 0
++
++# REDIS_PASSWORD (story L2-8): the full stack's job queue requires it, and compose puts it inside the broker URL
++# (redis://:PASSWORD@redis:6379/0), so only URL-safe characters are allowed. Checks the LAST uncommented assignment;
++# matching surrounding quotes are allowed. The value is never printed.
++laptop_line="REDIS_PASSWORD=dev-only-redis-password-change-me"
++make_one='python3 -c "import secrets; print(secrets.token_urlsafe(32))"'
++pw_line=$(grep -E '^[[:space:]]*(export[[:space:]]+)?REDIS_PASSWORD[[:space:]]*=' "$file" | tail -n 1 || :)
++pw=${pw_line#*=}
++case "$pw" in
++  \"*\") pw=${pw#\"}; pw=${pw%\"} ;;
++  \'*\') pw=${pw#\'}; pw=${pw%\'} ;;
++esac
++if [ -z "$pw_line" ] || [ -z "$pw" ]; then
++  {
++    echo "check-env: $file has no REDIS_PASSWORD (or it is empty). The job queue (Redis) now requires a password."
++    echo "Add this line to $file (the laptop placeholder from deploy/.env.example):"
++    echo "  $laptop_line"
++    echo "Before anyone else can reach the app, use a long random value instead, made with:"
++    echo "  $make_one"
++    echo "Then start again with: make up"
++  } >&2
++  exit 1
++fi
++case "$pw" in
++  *[!A-Za-z0-9._~-]*)
++    {
++      echo "check-env: REDIS_PASSWORD in $file may use only letters, digits and - _ . ~ (it is put inside a URL)."
++      echo "(Value not shown.) Make a suitable one with:"
++      echo "  $make_one"
++    } >&2
++    exit 1
++    ;;
++esac
+diff --git a/deploy/docker-compose.yml b/deploy/docker-compose.yml
+index b213ab7..3fe382d 100644
+--- a/deploy/docker-compose.yml
++++ b/deploy/docker-compose.yml
+@@ -8,7 +8,8 @@ name: microgrid
+ x-app-env: &app-env
+   MICROGRID_ENVIRONMENT: production  # the API refuses to start without real settings
+   MICROGRID_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-microgrid}:${POSTGRES_PASSWORD:?set in deploy/.env}@db:5432/${POSTGRES_DB:-microgrid}
+-  MICROGRID_REDIS_URL: redis://redis:6379/0
++  # L2-8: Redis requires a password. It goes into the URL as is, so deploy/check-env.sh allows only URL-safe characters.
++  MICROGRID_REDIS_URL: redis://:${REDIS_PASSWORD:?add the line REDIS_PASSWORD=dev-only-redis-password-change-me to deploy/.env (see deploy/.env.example)}@redis:6379/0
+   MICROGRID_JWT_SECRET: ${JWT_SECRET:?set in deploy/.env}
+   # JSON list of {"subject","role","key"}; production Settings refuse to start without it (migrate, api AND worker).
+   MICROGRID_API_KEYS: ${API_KEYS:?set in deploy/.env}
+@@ -33,6 +34,8 @@ x-app-env: &app-env
+   MICROGRID_ALLOW_PLACEHOLDER_SECRETS:
+   MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT:
+   MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY:
++  # L2-8: how long a run may wait in the queue before it is marked failed (seconds). Same pass-through form.
++  MICROGRID_QUEUED_RUN_TIMEOUT_S:
+ 
+ # The demo role's neighbourhoods (FR-WEB-5): deploy/demo-compositions.yaml, mounted read-only. The API validates the
+ # file at start-up and REFUSES TO START if it is wrong (by design). Fixed path: edit the file, not this setting.
+@@ -70,13 +73,29 @@ services:
+   redis:
+     image: redis:7.4-alpine
+     restart: unless-stopped
+-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
+-    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
++    # L2-8: password required (deploy/.env REDIS_PASSWORD). The command starts with redis-server so the image's
++    # entrypoint still drops root before starting it; Redis replaces its process title, so `ps` should not show the
++    # password [verify on the Mac: docker compose ... top redis]. Not published to the host: only the api and worker reach it, on the stack's private network (to look
++    # inside: docker compose ... exec redis redis-cli; the password is already in that container's REDISCLI_AUTH).
++    command:
++      - redis-server
++      - --requirepass
++      - ${REDIS_PASSWORD:?add the line REDIS_PASSWORD=dev-only-redis-password-change-me to deploy/.env (see deploy/.env.example)}
++      - --appendonly
++      - "yes"
++      - --maxmemory
++      - 200mb
++      - --maxmemory-policy
++      - noeviction
++    environment:
++      # redis-cli reads its password from here, so the healthcheck needs no password on its command line.
++      REDISCLI_AUTH: ${REDIS_PASSWORD:?add the line REDIS_PASSWORD=dev-only-redis-password-change-me to deploy/.env (see deploy/.env.example)}
+     volumes:
+       - redisdata:/data
+     mem_limit: 256m
+     healthcheck:
+-      test: ["CMD", "redis-cli", "ping"]
++      # Healthy only on PONG: a wrong or missing password answers NOAUTH, which must count as unhealthy.
++      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+       interval: 5s
+       timeout: 3s
+       retries: 30
+diff --git a/deploy/tests/test_compose_smoke.sh b/deploy/tests/test_compose_smoke.sh
+index 40b6fdf..946c79e 100755
+--- a/deploy/tests/test_compose_smoke.sh
++++ b/deploy/tests/test_compose_smoke.sh
+@@ -60,8 +60,9 @@ else
+   COMPOSE=(docker compose --project-directory . --env-file "$ENV_FILE" -f deploy/docker-compose.yml)
+   RUN_CHECK="${SMOKE_RUN:-0}"
+ fi
+-# A MICROGRID_ name Compose does not pass through (a typo) would be silently ignored: refuse it before any docker call.
+-./deploy/check-env.sh "$ENV_FILE"
++# A MICROGRID_ name Compose does not pass through (a typo) would be silently ignored, and the full stack needs a usable
++# REDIS_PASSWORD: refuse either before any docker call.
++./deploy/check-env.sh "$ENV_FILE" full
+ set -a
+ # shellcheck disable=SC1090
+ . "$ENV_FILE"
+@@ -77,6 +78,8 @@ STREAM_FILE=""
+ RUN_ID=""
+ # Optional settings Compose passes through only when set (deploy/docker-compose.yml, x-app-env).
+ PASS_THROUGH=(MICROGRID_RESSTOCK_CHARS_FILE MICROGRID_COMSTOCK_CHARS_FILE MICROGRID_TEMPERATURE_SOURCE MICROGRID_TEMPERATURE_COLUMN MICROGRID_TEMPERATURE_UNITS MICROGRID_TEMPERATURE_WEATHER_FILE MICROGRID_TEMPERATURE_TIME_COLUMN MICROGRID_MAX_REQUEST_BYTES MICROGRID_PERMISSION_OVERRIDES)
++# Passed through to the full stack's app services only (story L2-8; also only when set).
++FULL_PASS_THROUGH=(MICROGRID_QUEUED_RUN_TIMEOUT_S)
+ # Passed through to the worker only (also only when set).
+ WORKER_PASS_THROUGH=(MICROGRID_LOADER_CACHE_MB)
+ 
+@@ -253,7 +256,7 @@ if [ "${SMOKE_CI:-0}" = "1" ]; then
+ bad = [n for n in sys.argv[1:] if n in os.environ]
+ sys.exit("set although deploy/.env.example leaves it unset: " + ", ".join(bad) if bad else 0)'
+   for svc in api worker; do
+-    "${COMPOSE[@]}" exec -T "$svc" python -c "$ABSENT_PY" "${PASS_THROUGH[@]}" \
++    "${COMPOSE[@]}" exec -T "$svc" python -c "$ABSENT_PY" "${PASS_THROUGH[@]}" "${FULL_PASS_THROUGH[@]}" \
+       || fail "$svc: an optional setting reached the container although deploy/.env.example leaves it unset" "$svc"
+   done
+   "${COMPOSE[@]}" exec -T worker python -c "$ABSENT_PY" "${WORKER_PASS_THROUGH[@]}" \
+diff --git a/tests/test_deploy_l2_8.py b/tests/test_deploy_l2_8.py
+new file mode 100644
+index 0000000..612cb61
+--- /dev/null
++++ b/tests/test_deploy_l2_8.py
+@@ -0,0 +1,317 @@
++"""Story L2-8: CI least privilege (permissions, concurrency, job time limits, actions pinned to commit SHAs), a password
++on the Redis queue end to end in the compose stack, and the queued-run timeout setting passed through to the API and
++worker.
++
++Static checks only (YAML and text), plus ``docker compose config`` when the Docker CLI exists and ``check-env.sh``
++run against temporary files. The real-container proof is the CI ``compose-smoke`` job.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import re
++import shutil
++import subprocess
++from pathlib import Path
++from typing import Any
++from urllib.parse import urlsplit
++
++import pytest
++import yaml
++
++ROOT = Path(__file__).resolve().parents[1]
++DEPLOY = ROOT / "deploy"
++CI_TEXT = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
++CI = yaml.safe_load(CI_TEXT)
++FULL_TEXT = (DEPLOY / "docker-compose.yml").read_text()
++FULL = yaml.safe_load(FULL_TEXT)
++LITE = yaml.safe_load((DEPLOY / "docker-compose.lite.yml").read_text())
++ENV_EXAMPLE = (DEPLOY / ".env.example").read_text()
++CHECK_ENV = DEPLOY / "check-env.sh"
++SMOKE_TEXT = (DEPLOY / "tests" / "test_compose_smoke.sh").read_text()
++MAKEFILE = (ROOT / "Makefile").read_text()
++
++APP = ("migrate", "api", "worker")
++PLACEHOLDER = "dev-only-redis-password-change-me"
++TIMEOUT_VAR = "MICROGRID_QUEUED_RUN_TIMEOUT_S"
++
++# Verified in this session with `git ls-remote https://github.com/<repo> refs/tags/<tag>` (lightweight tags: the
++# listed object is the commit itself; no peeled `^{}` entry exists). Upgrading: re-run the same command.
++PINNED = {
++    "actions/checkout": ("11d5960a326750d5838078e36cf38b85af677262", "v4.4.0"),
++    "actions/setup-python": ("a26af69be951a213d495a4c3e4e4022e16d87065", "v5.6.0"),
++    "actions/setup-node": ("49933ea5288caeca8642d1e84afbd3f7d6820020", "v4.4.0"),
++    "actions/upload-artifact": ("ea165f8d65b6e75b540449e92b4886f43607fa02", "v4.6.2"),
++}
++
++
++# --- 1. CI workflow ------------------------------------------------------------------------------------------------
++
++
++def test_workflow_token_is_read_only_at_the_top_and_no_job_widens_it():
++    assert CI["permissions"] == {"contents": "read"}
++    for name, job in CI["jobs"].items():
++        perms = job.get("permissions")
++        assert perms is None or all(v in ("read", "none") for v in perms.values()), name
++
++
++def test_a_newer_push_cancels_the_older_run_of_the_same_branch():
++    conc = CI["concurrency"]
++    assert isinstance(conc, dict) and conc["cancel-in-progress"] is True
++    assert "github.ref" in conc["group"] and "github.workflow" in conc["group"]
++
++
++def test_every_job_has_a_time_limit():
++    for name, job in CI["jobs"].items():
++        limit = job.get("timeout-minutes")
++        assert isinstance(limit, int) and 5 <= limit <= 45, f"{name}: timeout-minutes {limit!r}"
++
++
++def _uses_lines() -> list[str]:
++    return [m.group(1).strip() for m in re.finditer(r"^\s*(?:-\s+)?uses:\s*(.+)$", CI_TEXT, re.M)]
++
++
++def test_every_action_is_pinned_to_a_verified_commit_sha_with_its_tag_noted():
++    lines = _uses_lines()
++    assert lines
++    for line in lines:
++        m = re.fullmatch(r"([\w.-]+/[\w.-]+)@([0-9a-f]{40}) # (v[\d.]+)", line)
++        assert m, f"not pinned to a full SHA with a '# vX.Y.Z' comment: {line}"
++        repo, sha, tag = m.groups()
++        assert repo in PINNED, f"{repo} has no verified SHA in this test"
++        assert (sha, tag) == PINNED[repo], line
++    assert {re.split(r"@", ln)[0] for ln in lines} == set(PINNED)
++
++
++# --- 2. Redis password ---------------------------------------------------------------------------------------------
++
++REQUIRED_RE = re.compile(r"\$\{REDIS_PASSWORD([^}]*)\}")
++
++
++def test_every_use_of_the_redis_password_is_required_with_the_line_to_add():
++    uses = REQUIRED_RE.findall(FULL_TEXT)
++    assert len(uses) >= 3  # the server's command, its healthcheck, the app URL
++    for rest in uses:
++        assert rest.startswith(":?"), f"REDIS_PASSWORD must be required (${{REDIS_PASSWORD:?...}}), found {rest!r}"
++        assert "REDIS_PASSWORD=" in rest and "deploy/.env" in rest, rest
++
++
++def test_redis_server_requires_the_password_and_runs_as_its_own_entrypoint():
++    redis = FULL["services"]["redis"]
++    cmd = redis["command"]
++    assert cmd[0] == "redis-server", "the image entrypoint drops root only when the command starts with redis-server"
++    i = cmd.index("--requirepass")
++    assert REQUIRED_RE.fullmatch(cmd[i + 1]), cmd[i + 1]
++    # the earlier persistence and memory settings are kept
++    for flag in ("--appendonly", "--maxmemory", "--maxmemory-policy"):
++        assert flag in cmd, flag
++
++
++def test_redis_healthcheck_authenticates_without_putting_the_password_on_the_command_line():
++    redis = FULL["services"]["redis"]
++    assert REQUIRED_RE.fullmatch(redis["environment"]["REDISCLI_AUTH"])
++    test = redis["healthcheck"]["test"]
++    assert test[0] == "CMD-SHELL"
++    probe = " ".join(test[1:])
++    assert "redis-cli" in probe and "ping" in probe and "PONG" in probe  # a NOAUTH reply must count as unhealthy
++    assert "-a " not in probe and "REDIS_PASSWORD" not in probe
++
++
++def test_redis_is_not_published_to_the_host():
++    assert "ports" not in FULL["services"]["redis"]
++    assert not re.search(r"^\s*REDIS_PORT=", ENV_EXAMPLE, re.M), "REDIS_PORT would no longer do anything"
++
++
++def test_broker_url_carries_the_password_for_api_worker_and_migrate():
++    for name in APP:
++        url = FULL["services"][name]["environment"]["MICROGRID_REDIS_URL"]
++        m = re.fullmatch(r"redis://:(\$\{REDIS_PASSWORD[^}]*\})@redis:6379/0", url)
++        assert m, f"{name}: {url}"
++
++
++def test_template_has_one_obvious_url_safe_placeholder():
++    lines = [ln for ln in ENV_EXAMPLE.splitlines() if re.match(r"^\s*REDIS_PASSWORD=", ln)]
++    assert lines == [f"REDIS_PASSWORD={PLACEHOLDER}"]
++    assert re.fullmatch(r"[A-Za-z0-9._~-]+", PLACEHOLDER)
++    assert "secrets.token_urlsafe" in ENV_EXAMPLE
++
++
++def _compose(env_file: Path, *files: str) -> subprocess.CompletedProcess[str]:
++    if shutil.which("docker") is None:
++        pytest.skip("docker CLI not installed (only `docker compose config` is needed)")
++    drop = ("MICROGRID_", "API_KEYS", "JWT_", "POSTGRES_", "REDIS_")
++    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
++    cmd = ["docker", "compose", "--project-directory", str(ROOT), "--env-file", str(env_file)]
++    for f in files:
++        cmd += ["-f", str(DEPLOY / f)]
++    r = subprocess.run([*cmd, "config", "--format", "json"], capture_output=True, text=True, env=env, check=False)
++    if r.returncode != 0 and "compose" in r.stderr and "unknown" in r.stderr:
++        pytest.skip("docker compose plugin not installed")
++    return r
++
++
++def _rendered(env_file: Path, *files: str) -> dict[str, Any]:
++    r = _compose(env_file, *files)
++    assert r.returncode == 0, r.stderr
++    return json.loads(r.stdout)
++
++
++@pytest.mark.parametrize("files", [("docker-compose.yml",), ("docker-compose.yml", "docker-compose.ci.yml")])
++def test_rendered_stack_uses_one_password_everywhere(tmp_path, files):
++    token = "Zx9_q-W2.e~R4t"  # every URL-safe character class
++    env_file = tmp_path / ".env"
++    env_file.write_text(ENV_EXAMPLE.replace(f"REDIS_PASSWORD={PLACEHOLDER}", f"REDIS_PASSWORD={token}"))
++    cfg = _rendered(env_file, *files)["services"]
++    cmd = cfg["redis"]["command"]
++    assert cmd[cmd.index("--requirepass") + 1] == token
++    assert cfg["redis"]["environment"]["REDISCLI_AUTH"] == token
++    assert not cfg["redis"].get("ports")
++    for name in APP:
++        parts = urlsplit(cfg[name]["environment"]["MICROGRID_REDIS_URL"])
++        assert (parts.scheme, parts.hostname, parts.port, parts.path) == ("redis", "redis", 6379, "/0"), name
++        assert parts.username == "" and parts.password == token, name
++
++
++def test_compose_refuses_an_env_file_without_the_password_and_says_what_to_add(tmp_path):
++    env_file = tmp_path / ".env"
++    env_file.write_text(re.sub(r"^REDIS_PASSWORD=.*$", "", ENV_EXAMPLE, flags=re.M))
++    r = _compose(env_file, "docker-compose.yml")
++    assert r.returncode != 0
++    assert "REDIS_PASSWORD" in r.stderr and "REDIS_PASSWORD=" in r.stderr and "deploy/.env" in r.stderr
++
++
++def test_lite_stack_does_not_need_the_password(tmp_path):
++    env_file = tmp_path / ".env"
++    env_file.write_text(re.sub(r"^REDIS_PASSWORD=.*$", "", ENV_EXAMPLE, flags=re.M))
++    _rendered(env_file, "docker-compose.lite.yml")
++    assert "REDIS_PASSWORD" not in (DEPLOY / "docker-compose.lite.yml").read_text()
++
++
++# --- check-env.sh: the full stack requires a usable password; the lite stack does not ----------------------------
++
++
++def _check(tmp_path: Path, text: str, *mode: str) -> subprocess.CompletedProcess[str]:
++    f = tmp_path / "env"
++    f.write_text(text)
++    return subprocess.run([str(CHECK_ENV), str(f), *mode], capture_output=True, text=True, check=False)
++
++
++WITHOUT = re.sub(r"^REDIS_PASSWORD=.*\n", "", ENV_EXAMPLE, flags=re.M)
++
++
++def test_full_mode_accepts_the_template(tmp_path):
++    r = _check(tmp_path, ENV_EXAMPLE, "full")
++    assert r.returncode == 0, r.stderr
++
++
++@pytest.mark.parametrize(
++    "text",
++    [
++        WITHOUT,
++        WITHOUT + f"# REDIS_PASSWORD={PLACEHOLDER}\n",  # commented out counts as missing
++        WITHOUT + "REDIS_PASSWORD=\n",  # empty
++        WITHOUT + "REDIS_PASSWORD=''\n",
++    ],
++    ids=["missing", "commented-out", "empty", "empty-quoted"],
++)
++def test_full_mode_refuses_a_missing_password_and_prints_the_exact_line(tmp_path, text):
++    r = _check(tmp_path, text, "full")
++    assert r.returncode == 1
++    assert f"REDIS_PASSWORD={PLACEHOLDER}" in r.stderr  # the exact laptop line to add
++    assert "secrets.token_urlsafe" in r.stderr  # and how to make a real one
++    assert "deploy/.env" in r.stderr
++
++
++@pytest.mark.parametrize("value", ["p@ss:word", "has space", "a$b", "x/y", "q#r", "pct%20"])
++def test_full_mode_refuses_a_password_that_would_break_the_url_without_printing_it(tmp_path, value):
++    r = _check(tmp_path, WITHOUT + f"REDIS_PASSWORD={value}\n", "full")
++    assert r.returncode == 1
++    assert "REDIS_PASSWORD" in r.stderr and value not in r.stderr
++
++
++@pytest.mark.parametrize(
++    "line", ["REDIS_PASSWORD='Ab-c_d.e~1'", 'REDIS_PASSWORD="Ab-c_d.e~1"', "export REDIS_PASSWORD=x9"]
++)
++def test_full_mode_accepts_url_safe_values_quoted_or_exported(tmp_path, line):
++    r = _check(tmp_path, WITHOUT + line + "\n", "full")
++    assert r.returncode == 0, r.stderr
++
++
++def test_full_mode_judges_the_last_assignment_like_compose(tmp_path):
++    assert _check(tmp_path, WITHOUT + "REDIS_PASSWORD=good1\nREDIS_PASSWORD=bad:one\n", "full").returncode == 1
++    assert _check(tmp_path, WITHOUT + "REDIS_PASSWORD=bad:one\nREDIS_PASSWORD=good1\n", "full").returncode == 0
++
++
++def test_default_mode_does_not_require_the_password(tmp_path):
++    """One argument (the lite stack, which has no Redis) keeps the old behaviour."""
++    r = _check(tmp_path, WITHOUT)
++    assert r.returncode == 0, r.stderr
++
++
++def test_an_unknown_mode_is_refused(tmp_path):
++    r = _check(tmp_path, ENV_EXAMPLE, "fulll")
++    assert r.returncode == 2 and "fulll" in r.stderr
++
++
++def _target(name: str) -> str:
++    m = re.search(rf"^{re.escape(name)}:.*?(?=^\S|\Z)", MAKEFILE, re.M | re.S)
++    assert m, name
++    return m.group(0)
++
++
++def test_full_stack_entry_points_check_the_password_before_compose():
++    for target in ("up", "config-check"):
++        assert "./deploy/check-env.sh deploy/.env full" in _target(target), target
++    assert "./deploy/check-env.sh deploy/.env full" not in _target("lite-up")
++    code = re.sub(r"#.*", "", SMOKE_TEXT)
++    assert './deploy/check-env.sh "$ENV_FILE" full' in code
++    assert code.index("./deploy/check-env.sh") < code.index('"${COMPOSE[@]}"')
++
++
++# --- 3. queued-run timeout -----------------------------------------------------------------------------------------
++
++
++def test_queued_run_timeout_is_passed_through_to_the_full_stack_app_services():
++    for name in APP:
++        env = FULL["services"][name]["environment"]
++        assert TIMEOUT_VAR in env and env[TIMEOUT_VAR] is None, (
++            f"{name}.{TIMEOUT_VAR} must be the form `{TIMEOUT_VAR}:`"
++        )
++    for name, svc in FULL["services"].items():
++        if name not in APP:
++            assert TIMEOUT_VAR not in (svc.get("environment") or {}), name
++    for svc in LITE["services"].values():
++        assert TIMEOUT_VAR not in (svc.get("environment") or {})
++
++
++def test_template_documents_the_timeout_commented_out_with_its_default():
++    assert f"# {TIMEOUT_VAR}=3600" in ENV_EXAMPLE.splitlines()
++    assert not re.search(rf"^\s*(export\s+)?{TIMEOUT_VAR}=", ENV_EXAMPLE, re.M)
++
++
++def test_check_env_knows_the_timeout(tmp_path):
++    m = re.search(r'^KNOWN="([^"]*)"', CHECK_ENV.read_text(), re.M)
++    assert m and TIMEOUT_VAR in m.group(1).split()
++    r = _check(tmp_path, ENV_EXAMPLE + f"{TIMEOUT_VAR}=1800\n", "full")
++    assert r.returncode == 0, r.stderr
++    r = _check(tmp_path, ENV_EXAMPLE + "MICROGRID_QUEUED_RUN_TIMEOUT=1800\n", "full")  # a typo is still refused
++    assert r.returncode == 1 and "MICROGRID_QUEUED_RUN_TIMEOUT" in r.stderr
++
++
++def test_ci_smoke_checks_the_timeout_is_absent_when_the_template_leaves_it_unset():
++    m = re.search(r"^FULL_PASS_THROUGH=\(([^)]*)\)", SMOKE_TEXT, re.M)
++    assert m and m.group(1).split() == [TIMEOUT_VAR]
++    code = re.sub(r"#.*", "", SMOKE_TEXT)
++    assert 'exec -T "$svc" python -c "$ABSENT_PY" "${PASS_THROUGH[@]}" "${FULL_PASS_THROUGH[@]}"' in code
++
++
++def test_rendered_template_leaves_the_timeout_absent_and_passes_a_set_value(tmp_path):
++    cfg = _rendered(DEPLOY / ".env.example", "docker-compose.yml")["services"]
++    for name in APP:
++        assert cfg[name]["environment"].get(TIMEOUT_VAR) is None, name
++    env_file = tmp_path / ".env"
++    env_file.write_text(ENV_EXAMPLE + f"{TIMEOUT_VAR}=1800\n")
++    cfg = _rendered(env_file, "docker-compose.yml")["services"]
++    for name in APP:
++        assert cfg[name]["environment"][TIMEOUT_VAR] == "1800", name

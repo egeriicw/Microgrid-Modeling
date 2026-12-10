@@ -1,0 +1,1795 @@
+diff --git a/web/src/api/csvFormat.ts b/web/src/api/csvFormat.ts
+index c8fad2e..aedbc73 100644
+--- a/web/src/api/csvFormat.ts
++++ b/web/src/api/csvFormat.ts
+@@ -81,7 +81,8 @@ function capName(name: string): string {
+ 
+ // ---- demo-data builder (mock client only) ------------------------------------------------------------------------
+ 
+-const ACCURACY_CAVEAT =
++/** The server's caveat wording (api services/csv_export.py ACCURACY_CAVEAT); the mock's CSV and `GET /meta` use it. */
++export const ACCURACY_CAVEAT =
+   "Methodology demonstration with benchmark checks — not validated for engineering or investment decisions.";
+ const AMY2018_LABEL = "2018 actual weather year (AMY2018)";
+ const NOT_RECORDED = "not recorded";
+diff --git a/web/src/api/fixtures.ts b/web/src/api/fixtures.ts
+index 4437cf3..ae8dc57 100644
+--- a/web/src/api/fixtures.ts
++++ b/web/src/api/fixtures.ts
+@@ -221,8 +221,43 @@ export function generateResultsDocument(opts: { points: number; seed?: number; r
+   const peaks = totH.map(max);
+   const energies = totH.map(sum);
+ 
++  // Schema 1.3 additions. Synthetic stand-ins: the fixture has no individual buildings, so the coincidence factor is
++  // the run's peak over the sum of its building-type peaks (shaped like the engine's, not computed like it).
++  const peaks15 = totQ.map(max);
++  const typeNames = Object.keys(types);
++  const cfH = peaks.map((p, k) => p / typeNames.reduce((a, t) => a + max(types[t].rows[k]), 0));
++  const cfQ = peaks15.map((p, k) => p / (max(resQ[k]) + max(comQ[k])));
++  const counts = Array.from({ length: runs }, (_, k) => {
++    const sf = Math.round(30 * sfShare[k]);
++    const office = Math.round(10 * officeShare[k]);
++    return { sf, mf: 30 - sf, office, retail: 10 - office } as Record<string, number>;
++  });
++  const metricsRow = (k: number) => ({
++    run_index: k,
++    peak_kw: peaks[k],
++    annual_energy_kwh: energies[k],
++    load_factor: energies[k] / (peaks[k] * hours),
++    soft_score: 0,
++    feasible: true,
++    peak_15min_kw: peaks15[k],
++    coincidence_factor_hourly: cfH[k],
++    diversity_factor_hourly: 1 / cfH[k],
++    coincidence_factor_15min: cfQ[k],
++    diversity_factor_15min: 1 / cfQ[k],
++  });
++  const medianPeak = percentile(peaks, 50);
++  const pick = (better: (a: number, b: number) => boolean) => peaks.reduce((best, _, k) => (better(k, best) ? k : best), 0);
++  const caseOf = (k: number, rule: string) => ({ rule, run_index: k, metrics: metricsRow(k), composition: { ...counts[k] }, hourly_total_kw: Array.from(totH[k]) });
++  const lf = (k: number) => energies[k] / (peaks[k] * hours);
++  const fraction = (lo: number, hi: number) => ({ rule: "fraction_range", min_fraction: lo, max_fraction: hi });
++  const requested: Record<string, unknown> = { sf: fraction(0.5, 0.8), mf: fraction(0.2, 0.5), office: fraction(0.15, 0.3), retail: fraction(0.05, 0.15) };
++  const countStats = (t: string) => {
++    const c = counts.map((x) => x[t]);
++    return { min: Math.min(...c), mean: c.reduce((a, b) => a + b, 0) / c.length, max: Math.max(...c) };
++  };
++
+   return {
+-    schema_version: "1.1",
++    schema_version: "1.3",
+     engine_version: "demo data",
+     seeds: { composition_seed: 1, archetype_seed: 2, perturbation_seed: 3 },
+     config_snapshot: { ensemble: { mode: "adaptive", max_runs: runs + 2 } },
+@@ -230,7 +265,7 @@ export function generateResultsDocument(opts: { points: number; seed?: number; r
+       resstock: { dataset_id: "resstock:2025r1:amy2018:baseline:DC" },
+       comstock: { dataset_id: "comstock:2025r3:amy2018:baseline:DC" },
+     },
+-    metrics: [],
++    metrics: Array.from({ length: runs }, (_, k) => metricsRow(k)),
+     converged: true,
+     n_attempted: runs + 2,
+     n_rejected: 2,
+@@ -240,13 +275,22 @@ export function generateResultsDocument(opts: { points: number; seed?: number; r
+       checks: [{ rule: "prd_default", n_attempted: runs + 2, n_feasible: runs, passed: true, consecutive_passes: 2, required_passes: 2, converged: true }],
+     },
+     results: {
+-      schema_version: "1.1",
++      schema_version: "1.3",
+       units: { power: "kW", energy: "kWh", temperature: "degC" },
+       n_runs: runs,
+       percentiles: [10, 50, 90],
+       time: {
+         hourly: { start: "2018-01-01T00:00:00", step_minutes: 60, count: hours },
+         "15min": { start: "2018-01-01T00:00:00", step_minutes: 15, count: points },
++        // The engine's wording (synthetic/results.py time_conventions), abridged for the demo.
++        time_zone: null,
++        time_zone_note: "not stated",
++        interval_stamp_assumed: "start",
++        interval_stamp_note:
++          "Each 15-minute value keeps the time stamp of the source file. Each hourly value is the sum of the 15-minute values whose stamps fall in the clock hour that starts at the hourly stamp.",
++        interval_stamp_verified: false,
++        interval_stamp_verified_note: "the engine does not check the source files' time-stamp convention yet",
++        year: 2018,
+       },
+       envelopes: {
+         hourly: { total: envelopeOf(totH, hours), residential: envelopeOf(resH, hours), commercial: envelopeOf(comH, hours) },
+@@ -276,6 +320,34 @@ export function generateResultsDocument(opts: { points: number; seed?: number; r
+         load_factor: statsOf(energies.map((e, k) => e / (peaks[k] * hours))),
+         annual_energy_residential_kwh: statsOf(resH.map(sum)),
+         annual_energy_commercial_kwh: statsOf(comH.map(sum)),
++        peak_15min_kw: statsOf(peaks15),
++        coincidence_factor_hourly: statsOf(cfH),
++        diversity_factor_hourly: statsOf(cfH.map((c) => 1 / c)),
++        coincidence_factor_15min: statsOf(cfQ),
++        diversity_factor_15min: statsOf(cfQ.map((c) => 1 / c)),
++      },
++      representative_cases: {
++        median: caseOf(
++          pick((a, b) => Math.abs(peaks[a] - medianPeak) < Math.abs(peaks[b] - medianPeak)),
++          "the variation whose hourly peak (peak_kw) is closest to the median hourly peak of all variations; the first in run order on a tie",
++        ),
++        high_peak: caseOf(pick((a, b) => peaks[a] > peaks[b]), "the variation with the highest hourly peak (peak_kw); the first in run order on a tie"),
++        low_load_factor: caseOf(pick((a, b) => lf(a) < lf(b)), "the variation with the lowest load factor; the first in run order on a tie"),
++      },
++      composition_summary: {
++        total_buildings: 40,
++        method: "dirichlet",
++        by_building_type: Object.fromEntries(typeNames.map((t) => [t, { source: types[t].source, requested: requested[t], ...countStats(t) }])),
++      },
++      definitions: {
++        peak_15min_kw:
++          "the highest 15-minute average demand of the neighbourhood in kW (the largest kWh in one 15-minute interval times 4); not below peak_kw, which is the highest hourly average",
++        coincidence_factor_hourly:
++          "the neighbourhood's highest hourly demand divided by the sum of each sampled building's own highest hourly demand (1 = all buildings peak in the same hour); a multifamily building counts as one building whose units peak together",
++        diversity_factor_hourly: "the reciprocal of coincidence_factor_hourly (1 or more)",
++        coincidence_factor_15min:
++          "the neighbourhood's highest 15-minute demand divided by the sum of each sampled building's own highest 15-minute demand (1 = all buildings peak in the same 15 minutes); a multifamily building counts as one building whose units peak together",
++        diversity_factor_15min: "the reciprocal of coincidence_factor_15min (1 or more)",
+       },
+       energy_check: { checked: true, max_relative_difference: 0, tolerance: 1e-5 },
+       temperature: {
+diff --git a/web/src/api/httpClient.l2-5.test.ts b/web/src/api/httpClient.l2-5.test.ts
+new file mode 100644
+index 0000000..3694c08
+--- /dev/null
++++ b/web/src/api/httpClient.l2-5.test.ts
+@@ -0,0 +1,67 @@
++// L2-5: GET /meta through the HTTP client, and the runs list's neighbourhood description.
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { HttpApiClient } from "./httpClient";
++
++const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
++const ME = {
++  subject: "alice",
++  role: "client",
++  permissions: {},
++  run_inputs: ["composition"],
++  may_set_seeds: true,
++  limits: { max_total_buildings: 5000, max_ensemble_runs: 1000, default_min_runs: 20, demo_caps: null },
++};
++
++async function signedIn(handler: (url: string) => Response) {
++  const calls: { url: string; init: RequestInit }[] = [];
++  const fetchFn = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
++    const url = String(input);
++    calls.push({ url, init });
++    return url.endsWith("/me") ? json(200, ME) : handler(url);
++  });
++  const c = new HttpApiClient({ baseUrl: "/api/v1", fetch: fetchFn as unknown as typeof fetch, storage: sessionStorage });
++  await c.login("secret-key");
++  calls.length = 0;
++  return { c, calls };
++}
++
++beforeEach(() => sessionStorage.clear());
++
++describe("HttpApiClient.getMeta (GET /meta)", () => {
++  it("calls /meta with the key and returns the server's caveat", async () => {
++    const { c, calls } = await signedIn(() => json(200, { accuracy_caveat: "From the server.", api_version: "0.9", engine_version: "0.4" }));
++    expect(await c.getMeta()).toEqual({ accuracyCaveat: "From the server.", apiVersion: "0.9", engineVersion: "0.4" });
++    expect(calls[0].url).toBe("/api/v1/meta");
++    expect(new Headers(calls[0].init.headers).get("Authorization")).toBe("Bearer secret-key");
++  });
++
++  it("rejects (so the screen uses its fallback) on an error or an unreadable answer", async () => {
++    const a = await signedIn(() => json(503, { detail: "down" }));
++    await expect(a.c.getMeta()).rejects.toMatchObject({ status: 503 });
++    const b = await signedIn(() => json(200, { api_version: "1" }));
++    await expect(b.c.getMeta()).rejects.toThrow(/caveat/i);
++  });
++});
++
++describe("HttpApiClient.listRuns: neighbourhood", () => {
++  it("passes the server's description through", async () => {
++    const item = {
++      id: "r1",
++      status: "succeeded",
++      created_at: "2026-12-01T10:00:00Z",
++      finished_at: null,
++      owner: "alice",
++      error_message: null,
++      cancel_requested: false,
++      engine_version: "1",
++      progress: {},
++      seeds: {},
++      started_at: null,
++      neighbourhood: { name: "Ward 6", total_buildings: 40, building_types: [], summary: "Ward 6: 40 buildings: Office 2" },
++    };
++    const { c } = await signedIn(() => json(200, { items: [item, { ...item, id: "r2", neighbourhood: null }], total: 2, limit: 20, offset: 0 }));
++    const page = await c.listRuns();
++    expect(page.items[0].neighbourhood).toEqual({ name: "Ward 6", totalBuildings: 40, summary: "Ward 6: 40 buildings: Office 2" });
++    expect(page.items[1].neighbourhood).toBeNull();
++  });
++});
+diff --git a/web/src/api/httpClient.test.ts b/web/src/api/httpClient.test.ts
+index fca5d69..65cca44 100644
+--- a/web/src/api/httpClient.test.ts
++++ b/web/src/api/httpClient.test.ts
+@@ -402,7 +402,7 @@ describe("HttpApiClient: results", () => {
+     const { c, calls } = await signedIn(() => json(200, { items: [item], total: 41, limit: 20, offset: 20 }));
+     const page = await c.listRuns({ limit: 20, offset: 20 });
+     expect(calls[0].url).toBe("/api/v1/runs?limit=20&offset=20");
+-    expect(page).toEqual({ items: [{ runId: RUN_ID, state: "running", createdAt: "2026-12-01T10:00:00Z", finishedAt: null, owner: "me", errorMessage: null }], total: 41, limit: 20, offset: 20 });
++    expect(page).toEqual({ items: [{ runId: RUN_ID, state: "running", createdAt: "2026-12-01T10:00:00Z", finishedAt: null, owner: "me", errorMessage: null, neighbourhood: null }], total: 41, limit: 20, offset: 20 });
+   });
+ 
+   it("reads the weather year from the dataset ids when they agree", async () => {
+diff --git a/web/src/api/httpClient.ts b/web/src/api/httpClient.ts
+index bae9a1a..4d6ebae 100644
+--- a/web/src/api/httpClient.ts
++++ b/web/src/api/httpClient.ts
+@@ -2,10 +2,23 @@
+ // Auth is a bearer API key; the role is decided by the server. The key lives in memory and sessionStorage only
+ // (gone when the tab closes), never localStorage. All HTTP in the app goes through this file.
+ import type { components } from "./generated/openapi";
+-import { buildingTypesFromApi, compositionToApi, resultsFromApi, runEventFrom, runStatusFromApi, runSummaryFromApi, sessionFromMe } from "./mapping";
++import { buildingTypesFromApi, compositionToApi, metaFromApi, resultsFromApi, runEventFrom, runStatusFromApi, runSummaryFromApi, sessionFromMe } from "./mapping";
+ import { csvFallbackName, filenameFromDisposition } from "./csvFormat";
+ import { SseParser } from "./sse";
+-import { ApiError, type ApiClient, type BuildingType, type CsvFile, type CsvResolution, type FieldError, type RunEvent, type RunListPage, type RunRequest, type RunState, type Session } from "./types";
++import {
++  ApiError,
++  type ApiClient,
++  type BuildingType,
++  type CsvFile,
++  type CsvResolution,
++  type FieldError,
++  type RunEvent,
++  type RunListPage,
++  type RunRequest,
++  type RunState,
++  type ServerMeta,
++  type Session,
++} from "./types";
+ 
+ type Schemas = components["schemas"];
+ 
+@@ -254,6 +267,15 @@ export class HttpApiClient implements ApiClient {
+     return { items: out.items.map(runSummaryFromApi), total: out.total, limit: out.limit, offset: out.offset };
+   }
+ 
++  async getMeta(): Promise<ServerMeta> {
++    const doc = await this.json<unknown>("/meta");
++    try {
++      return metaFromApi(doc);
++    } catch (e) {
++      throw new ApiError(0, e instanceof Error ? `The server's caveat could not be read: ${e.message}` : "The server's caveat could not be read.");
++    }
++  }
++
+   async downloadCsv(runId: string, resolution: CsvResolution): Promise<CsvFile> {
+     // Fetched (not a plain link) because the key must travel in the Authorization header, never in a URL.
+     const res = await this.send(this.runPath(runId, `/download?resolution=${encodeURIComponent(resolution)}`));
+diff --git a/web/src/api/mapping.l2-5.test.ts b/web/src/api/mapping.l2-5.test.ts
+new file mode 100644
+index 0000000..03da141
+--- /dev/null
++++ b/web/src/api/mapping.l2-5.test.ts
+@@ -0,0 +1,199 @@
++// L2-5: the schema 1.3 additions of the results document, GET /meta and the `neighbourhood` of GET /runs items.
++// Renaming only: every value must be the document's own (or null when the document says "not available").
++import { describe, expect, it } from "vitest";
++import { generateResultsDocument } from "./fixtures";
++import { metaFromApi, resultsFromApi, runSummaryFromApi } from "./mapping";
++import { asSchema12 } from "../test/schemaVersions";
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++const fresh = (): Doc => generateResultsDocument({ points: 96 * 4, seed: 7 });
++
++describe("fixture document is schema 1.3", () => {
++  it("carries every 1.3 addition", () => {
++    const r = fresh().results;
++    expect(r.schema_version).toBe("1.3");
++    for (const k of ["peak_15min_kw", "coincidence_factor_hourly", "coincidence_factor_15min"]) expect(r.scalars[k]).toBeTruthy();
++    expect(Object.keys(r.representative_cases)).toEqual(["median", "high_peak", "low_load_factor"]);
++    expect(r.composition_summary.by_building_type).toBeTruthy();
++    expect(r.definitions.coincidence_factor_hourly).toMatch(/divided by/);
++    expect(r.time.interval_stamp_assumed).toBe("start");
++    expect(r.time.interval_stamp_verified).toBe(false);
++  });
++});
++
++describe("resultsFromApi: schema 1.3 additions", () => {
++  it("peak_15min_kw and the coincidence factors are the document's scalars, unchanged", () => {
++    const doc = fresh();
++    const s = doc.results.scalars;
++    const d = resultsFromApi("x", structuredClone(doc));
++    // Like the other scalars, the standard deviation is not read (the screen does not show it).
++    const noStd = (v: Doc) => Object.fromEntries(Object.entries(v).filter(([k]) => k !== "std"));
++    expect(d.peak15minKw).toEqual(noStd(s.peak_15min_kw));
++    expect(d.coincidenceHourly).toEqual(noStd(s.coincidence_factor_hourly));
++    expect(d.coincidence15min).toEqual(noStd(s.coincidence_factor_15min));
++  });
++
++  it("definitions, time conventions, composition summary and representative cases are renamed only", () => {
++    const doc = fresh();
++    const r = doc.results;
++    const d = resultsFromApi("x", structuredClone(doc));
++    expect(d.definitions).toEqual(r.definitions);
++    expect(d.timeConventions).toEqual({
++      timeZone: null,
++      timeZoneNote: r.time.time_zone_note,
++      intervalStampAssumed: "start",
++      intervalStampNote: r.time.interval_stamp_note,
++      intervalStampVerified: false,
++      intervalStampVerifiedNote: r.time.interval_stamp_verified_note,
++      year: 2018,
++    });
++    const cs = r.composition_summary;
++    expect(d.compositionSummary!.totalBuildings).toBe(cs.total_buildings);
++    expect(d.compositionSummary!.method).toBe(cs.method);
++    expect(d.compositionSummary!.byType.map((t) => t.name)).toEqual(Object.keys(cs.by_building_type));
++    const sf = d.compositionSummary!.byType.find((t) => t.name === "sf")!;
++    const want = cs.by_building_type.sf;
++    expect(sf).toEqual({
++      name: "sf",
++      source: want.source,
++      requested: { rule: "fraction_range", minFraction: want.requested.min_fraction, maxFraction: want.requested.max_fraction },
++      min: want.min,
++      mean: want.mean,
++      max: want.max,
++    });
++    expect(d.representativeCases!.map((c) => c.name)).toEqual(["median", "high_peak", "low_load_factor"]);
++    const hp = d.representativeCases![1];
++    const w = r.representative_cases.high_peak;
++    expect(hp).toEqual({
++      name: "high_peak",
++      rule: w.rule,
++      runIndex: w.run_index,
++      peakKw: w.metrics.peak_kw,
++      peak15minKw: w.metrics.peak_15min_kw,
++      annualEnergyKwh: w.metrics.annual_energy_kwh,
++      loadFactor: w.metrics.load_factor,
++      coincidenceHourly: w.metrics.coincidence_factor_hourly,
++      coincidence15min: w.metrics.coincidence_factor_15min,
++      composition: Object.entries(w.composition).map(([name, count]) => ({ name, count })),
++    });
++  });
++
++  it("a fixed-count request is read as such", () => {
++    const doc = fresh();
++    doc.results.composition_summary.by_building_type.office.requested = { rule: "fixed_count", count: 3 };
++    const d = resultsFromApi("x", doc);
++    expect(d.compositionSummary!.byType.find((t) => t.name === "office")!.requested).toEqual({ rule: "fixed_count", count: 3 });
++  });
++
++  it("a schema 1.2 document has none of the additions (undefined: omitted on screen), and still reads", () => {
++    const d = resultsFromApi("x", asSchema12(fresh()));
++    expect(d.peak15minKw).toBeUndefined();
++    expect(d.coincidenceHourly).toBeUndefined();
++    expect(d.coincidence15min).toBeUndefined();
++    expect(d.definitions).toBeUndefined();
++    expect(d.timeConventions).toBeUndefined();
++    expect(d.compositionSummary).toBeUndefined();
++    expect(d.representativeCases).toBeUndefined();
++    expect(d.scalars!.peakKw.p50).toBeGreaterThan(0);
++  });
++
++  it("null (and non-finite) values become null, never NaN or a guess", () => {
++    const doc = fresh();
++    const r = doc.results;
++    r.scalars.peak_15min_kw = null;
++    r.scalars.coincidence_factor_hourly.p10 = null;
++    r.scalars.coincidence_factor_15min.p50 = Number.POSITIVE_INFINITY;
++    r.representative_cases.median.metrics.coincidence_factor_hourly = null;
++    r.representative_cases.median.metrics.peak_15min_kw = Number.NaN;
++    r.composition_summary.total_buildings = null;
++    r.composition_summary.by_building_type.sf.requested = null;
++    r.time.year = null;
++    const d = resultsFromApi("x", doc);
++    expect(d.peak15minKw).toBeNull();
++    expect(d.coincidenceHourly!.p10).toBeNull();
++    expect(d.coincidence15min!.p50).toBeNull();
++    expect(d.representativeCases![0].coincidenceHourly).toBeNull();
++    expect(d.representativeCases![0].peak15minKw).toBeNull();
++    expect(d.compositionSummary!.totalBuildings).toBeNull();
++    expect(d.compositionSummary!.byType.find((t) => t.name === "sf")!.requested).toBeNull();
++    expect(d.timeConventions!.year).toBeNull();
++  });
++
++  it("an empty representative_cases object or a null composition_summary is read as given", () => {
++    const doc = fresh();
++    doc.results.representative_cases = {};
++    doc.results.composition_summary = null;
++    const d = resultsFromApi("x", doc);
++    expect(d.representativeCases).toEqual([]);
++    expect(d.compositionSummary).toBeNull();
++  });
++
++  it("refuses a malformed block loudly instead of guessing", () => {
++    const a = fresh();
++    a.results.composition_summary = "lots";
++    expect(() => resultsFromApi("x", a)).toThrow(/composition_summary/);
++    const b = fresh();
++    b.results.scalars.coincidence_factor_hourly = { p50: "high" };
++    expect(() => resultsFromApi("x", b)).toThrow(/coincidence_factor_hourly/);
++    const c = fresh();
++    c.results.definitions = { peak_15min_kw: 3 };
++    expect(() => resultsFromApi("x", c)).toThrow(/definitions/);
++  });
++});
++
++describe("metaFromApi (GET /meta)", () => {
++  it("renames the fields", () => {
++    expect(metaFromApi({ accuracy_caveat: "Server caveat.", api_version: "1.2.3", engine_version: "0.4" })).toEqual({
++      accuracyCaveat: "Server caveat.",
++      apiVersion: "1.2.3",
++      engineVersion: "0.4",
++    });
++  });
++  it("refuses a missing or blank caveat (so the screen falls back to its own text)", () => {
++    expect(() => metaFromApi({ accuracy_caveat: "  ", api_version: "1", engine_version: "1" })).toThrow(/caveat/);
++    expect(() => metaFromApi({ api_version: "1", engine_version: "1" })).toThrow(/caveat/);
++    expect(() => metaFromApi(null)).toThrow();
++  });
++});
++
++describe("runSummaryFromApi: neighbourhood (GET /runs items)", () => {
++  const item = (over: Record<string, unknown>) =>
++    ({
++      id: "abc",
++      status: "succeeded",
++      created_at: "2026-12-01T10:00:00Z",
++      finished_at: null,
++      owner: null,
++      error_message: null,
++      cancel_requested: false,
++      engine_version: "0.1",
++      progress: {},
++      seeds: {},
++      started_at: null,
++      ...over,
++    }) as never;
++
++  it("keeps the server's description", () => {
++    const s = runSummaryFromApi(
++      item({ neighbourhood: { name: "Ward 6", total_buildings: 40, building_types: [], summary: "Ward 6: 40 buildings: Office 2" } }),
++    );
++    expect(s.neighbourhood).toEqual({ name: "Ward 6", totalBuildings: 40, summary: "Ward 6: 40 buildings: Office 2" });
++  });
++
++  it("null or absent neighbourhood is null", () => {
++    expect(runSummaryFromApi(item({ neighbourhood: null })).neighbourhood).toBeNull();
++    expect(runSummaryFromApi(item({})).neighbourhood).toBeNull();
++  });
++});
++
++describe("mock GET /meta", () => {
++  it("returns the server's caveat wording", async () => {
++    const { createMockClient } = await import("./mockClient");
++    const { ACCURACY_CAVEAT } = await import("../features/results/caveat");
++    const m = createMockClient({ pointsPerYear: 96 * 4 });
++    await expect(m.getMeta()).rejects.toMatchObject({ status: 401 });
++    await m.login("client");
++    expect((await m.getMeta()).accuracyCaveat).toBe(ACCURACY_CAVEAT);
++  });
++});
+diff --git a/web/src/api/mapping.results.test.ts b/web/src/api/mapping.results.test.ts
+index ae5e22e..117c947 100644
+--- a/web/src/api/mapping.results.test.ts
++++ b/web/src/api/mapping.results.test.ts
+@@ -175,7 +175,7 @@ describe("runSummaryFromApi (GET /runs items)", () => {
+       seeds: {},
+       started_at: null,
+     });
+-    expect(s).toEqual({ runId: "abc", state: "succeeded", createdAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:05:00Z", owner: "client-1", errorMessage: null });
++    expect(s).toEqual({ runId: "abc", state: "succeeded", createdAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:05:00Z", owner: "client-1", errorMessage: null, neighbourhood: null });
+   });
+   it("refuses an unknown status", () => {
+     expect(() => runSummaryFromApi({ id: "a", status: "weird", created_at: "x" } as never)).toThrow(/status/);
+diff --git a/web/src/api/mapping.ts b/web/src/api/mapping.ts
+index a62bc3d..7d87d7c 100644
+--- a/web/src/api/mapping.ts
++++ b/web/src/api/mapping.ts
+@@ -8,14 +8,21 @@ import {
+   type BuildingType,
+   type BuildingTypeLoad,
+   type Composition,
++  type CompositionSummary,
++  type CompositionTypeSummary,
+   type ConvergenceInfo,
+   type DataFiles,
+   type Envelope,
+   type LoadPart,
+   type LoadSeries,
++  type OptionalSpread,
+   type ProgressPayload,
++  type RepresentativeCase,
++  type RequestedRule,
+   type ResultsData,
++  type RunNeighbourhood,
+   type RunSummary,
++  type ServerMeta,
+   type Season,
+   type Spread,
+   type RunEvent,
+@@ -24,9 +31,11 @@ import {
+   type ScenarioConfig,
+   type Seeds,
+   type Session,
++  type TimeConventions,
+ } from "./types";
+ 
+ type RunOut = components["schemas"]["RunOut"];
++type RunListItem = components["schemas"]["RunListItem"];
+ type RunDetail = components["schemas"]["RunDetail"];
+ type CompositionRequest = components["schemas"]["CompositionRequest"];
+ type CompositionEntryApi = components["schemas"]["CompositionEntry"];
+@@ -329,6 +338,122 @@ function optional<T>(v: unknown, read: (x: unknown) => T): T | null {
+   return v === undefined || v === null ? null : read(v);
+ }
+ 
++// --- schema 1.3 additions --------------------------------------------------------------------------------------
++// Each block: absent = undefined (an older document; the screen leaves the part out); null = not available; present
++// but the wrong kind of thing = an error (never guessed). A single value that is null or non-finite becomes null.
++
++/** A number, or null when the document gives null / nothing / a non-finite value; anything else is an error. */
++function optNum(v: unknown, what: string): number | null {
++  if (v === undefined || v === null) return null;
++  if (typeof v !== "number") throw new Error(`results: ${what} is not a number`);
++  return Number.isFinite(v) ? v : null;
++}
++
++function optStr(v: unknown, what: string): string | null {
++  if (v === undefined || v === null) return null;
++  if (typeof v !== "string") throw new Error(`results: ${what} is not text`);
++  return v;
++}
++
++function optObj(v: unknown, what: string): Record<string, unknown> | null {
++  if (v === undefined || v === null) return null;
++  if (!isObj(v)) throw new Error(`results: ${what} is not an object`);
++  return v;
++}
++
++function optionalSpreadFrom(scalars: Record<string, unknown>, key: string): OptionalSpread | null | undefined {
++  if (!(key in scalars)) return undefined;
++  const v = optObj(scalars[key], `scalars.${key}`);
++  if (v === null) return null;
++  const out = {} as OptionalSpread;
++  for (const k of SCALAR_KEYS) out[k] = optNum(v[k], `scalars.${key}.${k}`);
++  return out;
++}
++
++function definitionsFrom(v: unknown): Record<string, string> | undefined {
++  if (v === undefined || v === null) return undefined;
++  if (!isObj(v)) throw new Error("results: definitions is not an object");
++  const out: Record<string, string> = {};
++  for (const [k, x] of Object.entries(v)) {
++    if (typeof x !== "string") throw new Error(`results: definitions.${k} is not text`);
++    out[k] = x;
++  }
++  return out;
++}
++
++const CONVENTION_KEYS = ["time_zone", "time_zone_note", "interval_stamp_assumed", "interval_stamp_note", "interval_stamp_verified", "interval_stamp_verified_note", "year"];
++
++function timeConventionsFrom(time: Record<string, unknown>): TimeConventions | undefined {
++  if (!CONVENTION_KEYS.some((k) => k in time)) return undefined;
++  const verified = time.interval_stamp_verified;
++  if (verified !== undefined && verified !== null && typeof verified !== "boolean") throw new Error("results: time.interval_stamp_verified is not true or false");
++  return {
++    timeZone: optStr(time.time_zone, "time.time_zone"),
++    timeZoneNote: optStr(time.time_zone_note, "time.time_zone_note"),
++    intervalStampAssumed: optStr(time.interval_stamp_assumed, "time.interval_stamp_assumed"),
++    intervalStampNote: optStr(time.interval_stamp_note, "time.interval_stamp_note"),
++    intervalStampVerified: typeof verified === "boolean" ? verified : null,
++    intervalStampVerifiedNote: optStr(time.interval_stamp_verified_note, "time.interval_stamp_verified_note"),
++    year: optNum(time.year, "time.year"),
++  };
++}
++
++function requestedFrom(v: unknown, what: string): RequestedRule | null {
++  const r = optObj(v, what);
++  if (r === null) return null;
++  if (r.rule === "fixed_count") return { rule: "fixed_count", count: optNum(r.count, `${what}.count`) };
++  if (r.rule === "fraction_range") {
++    return { rule: "fraction_range", minFraction: optNum(r.min_fraction, `${what}.min_fraction`), maxFraction: optNum(r.max_fraction, `${what}.max_fraction`) };
++  }
++  return null; // a rule this screen does not know: shown as "not available", never reinterpreted
++}
++
++function compositionSummaryFrom(v: unknown): CompositionSummary | null | undefined {
++  if (v === undefined) return undefined;
++  const c = optObj(v, "composition_summary");
++  if (c === null) return null;
++  const types = optObj(c.by_building_type, "composition_summary.by_building_type") ?? {};
++  return {
++    totalBuildings: optNum(c.total_buildings, "composition_summary.total_buildings"),
++    method: optStr(c.method, "composition_summary.method"),
++    byType: Object.entries(types).map(([name, x]): CompositionTypeSummary => {
++      const what = `composition_summary.by_building_type.${name}`;
++      const t = optObj(x, what) ?? {};
++      return {
++        name,
++        source: optStr(t.source, `${what}.source`),
++        requested: requestedFrom(t.requested, `${what}.requested`),
++        min: optNum(t.min, `${what}.min`),
++        mean: optNum(t.mean, `${what}.mean`),
++        max: optNum(t.max, `${what}.max`),
++      };
++    }),
++  };
++}
++
++function representativeCasesFrom(v: unknown): RepresentativeCase[] | undefined {
++  if (v === undefined || v === null) return undefined;
++  if (!isObj(v)) throw new Error("results: representative_cases is not an object");
++  return Object.entries(v).map(([name, x]): RepresentativeCase => {
++    const what = `representative_cases.${name}`;
++    const c = optObj(x, what) ?? {};
++    const m = optObj(c.metrics, `${what}.metrics`) ?? {};
++    const comp = optObj(c.composition, `${what}.composition`) ?? {};
++    return {
++      name,
++      rule: optStr(c.rule, `${what}.rule`),
++      runIndex: optNum(c.run_index, `${what}.run_index`),
++      peakKw: optNum(m.peak_kw, `${what}.metrics.peak_kw`),
++      peak15minKw: optNum(m.peak_15min_kw, `${what}.metrics.peak_15min_kw`),
++      annualEnergyKwh: optNum(m.annual_energy_kwh, `${what}.metrics.annual_energy_kwh`),
++      loadFactor: optNum(m.load_factor, `${what}.metrics.load_factor`),
++      coincidenceHourly: optNum(m.coincidence_factor_hourly, `${what}.metrics.coincidence_factor_hourly`),
++      coincidence15min: optNum(m.coincidence_factor_15min, `${what}.metrics.coincidence_factor_15min`),
++      composition: Object.entries(comp).map(([t, n]) => ({ name: t, count: optNum(n, `${what}.composition.${t}`) })),
++    };
++  });
++}
++
+ const PARTS: readonly LoadPart[] = ["total", "residential", "commercial"];
+ 
+ function convergenceFrom(doc: Record<string, unknown>): ConvergenceInfo {
+@@ -412,7 +537,20 @@ export function resultsFromApi(runId: string, doc: unknown): ResultsData {
+   });
+   const nRuns = num(r.n_runs);
+   if (nRuns === undefined) throw new Error("results: n_runs is missing");
++  const sc = isObj(r.scalars) ? r.scalars : {};
++  const added = {
++    peak15minKw: optionalSpreadFrom(sc, "peak_15min_kw"),
++    coincidenceHourly: optionalSpreadFrom(sc, "coincidence_factor_hourly"),
++    coincidence15min: optionalSpreadFrom(sc, "coincidence_factor_15min"),
++    definitions: definitionsFrom(r.definitions),
++    timeConventions: timeConventionsFrom(r.time),
++    compositionSummary: compositionSummaryFrom(r.composition_summary),
++    representativeCases: representativeCasesFrom(r.representative_cases),
++  };
++  // An absent field stays absent (not a key holding undefined), so an older document maps exactly as before.
++  const present = Object.fromEntries(Object.entries(added).filter(([, v]) => v !== undefined)) as Partial<typeof added>;
+   return {
++    ...present,
+     runId,
+     weatherYear: weatherYearFrom(doc.datasets),
+     calibrationStatus: null,
+@@ -434,8 +572,24 @@ export function utcStamp(iso: string): string {
+   return /(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`;
+ }
+ 
+-/** One `GET /runs` item (RunOut) -> RunSummary. */
+-export function runSummaryFromApi(r: RunOut): RunSummary {
++/**
++ * `GET /runs` item `neighbourhood` -> RunNeighbourhood. Null when the server sends none; an unreadable one is also
++ * null (the row then says no description is recorded) rather than failing the whole list.
++ */
++function neighbourhoodFrom(v: unknown): RunNeighbourhood | null {
++  if (!isObj(v) || typeof v.summary !== "string" || !v.summary.trim()) return null;
++  return { name: strOrNull(v.name), totalBuildings: num(v.total_buildings) ?? null, summary: v.summary };
++}
++
++/** `GET /meta` -> ServerMeta. A missing or blank caveat is refused, so the screen keeps its built-in text. */
++export function metaFromApi(v: unknown): ServerMeta {
++  if (!isObj(v)) throw new Error("the server's information could not be read");
++  if (typeof v.accuracy_caveat !== "string" || !v.accuracy_caveat.trim()) throw new Error("the server sent no accuracy caveat");
++  return { accuracyCaveat: v.accuracy_caveat, apiVersion: strOrNull(v.api_version) ?? "", engineVersion: strOrNull(v.engine_version) ?? "" };
++}
++
++/** One `GET /runs` item (RunListItem; RunOut has no neighbourhood) -> RunSummary. */
++export function runSummaryFromApi(r: RunOut | RunListItem): RunSummary {
+   if (!STATES.includes(r.status)) throw new Error(`unexpected run status from the API: ${String(r.status)}`);
+   return {
+     runId: r.id,
+@@ -444,5 +598,6 @@ export function runSummaryFromApi(r: RunOut): RunSummary {
+     finishedAt: r.finished_at ? utcStamp(r.finished_at) : null,
+     owner: r.owner ?? null,
+     errorMessage: r.error_message ?? null,
++    neighbourhood: "neighbourhood" in r ? neighbourhoodFrom(r.neighbourhood) : null,
+   };
+ }
+diff --git a/web/src/api/mockClient.ts b/web/src/api/mockClient.ts
+index 74d524d..dfc0dc4 100644
+--- a/web/src/api/mockClient.ts
++++ b/web/src/api/mockClient.ts
+@@ -1,7 +1,7 @@
+ // Mock ApiClient driven by fixtures, for tests and offline work (VITE_API_MODE=mock). It plays the server's part
+ // for roles (401/403/404) with the SAME rules and shapes as the real API (api/src/microgrid_api/routers/runs.py),
+ // so the UI is exercised against realistic behaviour. All HTTP lives in src/api/httpClient.ts.
+-import { buildCsvFromDocument, csvFallbackName } from "./csvFormat";
++import { ACCURACY_CAVEAT, buildCsvFromDocument, csvFallbackName } from "./csvFormat";
+ import { BUILDING_TYPES, FILTER_OPTIONS, FULL_YEAR_POINTS, generateResultsDocument } from "./fixtures";
+ import { applyProgress, isTerminal, resultsFromApi } from "./mapping";
+ import { MAX_NAME, hasForbiddenNameChar, pyBlank, pyLength } from "./serverText";
+@@ -16,6 +16,7 @@ import {
+   type ResultsData,
+   type Role,
+   type RunEvent,
++  type RunNeighbourhood,
+   type RunRequest,
+   type RunState,
+   type RunStatus,
+@@ -147,6 +148,34 @@ function checkComposition(c: Composition): void {
+   if (c.maxRuns > LIMITS.maxEnsembleRuns) throw unprocessable(`ensemble.max_runs exceeds the server cap of ${LIMITS.maxEnsembleRuns}`);
+ }
+ 
++/**
++ * The server's short neighbourhood description (api services/neighbourhood.py `describe`), for the mock's `GET /runs`:
++ * "<name>: <N> buildings: <Label> <count>, <Label> <lo>–<hi>%" (at most 4 types, then "and N more"). The mock's
++ * configs carry no `source`, so the catalogue's is used. Null when there is no composition, as on the server.
++ */
++function neighbourhoodOf(config: ScenarioConfig): RunNeighbourhood | null {
++  const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
++  const comp = config.composition;
++  if (!isObj(comp) || !isObj(comp.categories)) return null;
++  const total = typeof comp.total_buildings === "number" && Number.isInteger(comp.total_buildings) ? comp.total_buildings : null;
++  const sc = config.scenario;
++  const name = isObj(sc) && typeof sc.name === "string" && sc.name.trim() ? sc.name.trim() : null;
++  const pct = (x: number) => String(Math.round(x * 1000) / 10);
++  const parts = Object.entries(comp.categories).flatMap(([key, b]) => {
++    if (!isObj(b)) return [];
++    const t = BUILDING_TYPES.find((x) => x.id === key);
++    const label = t ? t.label : "Other building type";
++    if (typeof b.fixed_count === "number") return [`${label} ${b.fixed_count}`];
++    const lo = typeof b.min_fraction === "number" ? b.min_fraction : 0;
++    const hi = typeof b.max_fraction === "number" ? b.max_fraction : 1;
++    return [lo === hi ? `${label} ${pct(lo)}%` : `${label} ${pct(lo)}–${pct(hi)}%`];
++  });
++  const shown = parts.slice(0, 4);
++  if (parts.length > shown.length) shown.push(`and ${parts.length - shown.length} more`);
++  const head = `${name ? `${name}: ` : ""}${total !== null ? `${total} buildings` : "buildings"}`;
++  return { name, totalBuildings: total, summary: shown.length ? `${head}: ${shown.join(", ")}` : head };
++}
++
+ interface RunRecord {
+   maxRuns: number;
+   completed: number;
+@@ -259,7 +288,7 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
+   };
+   const summaryOf = (runId: string, r: RunRecord): RunSummary => {
+     const st = statusOf(runId, r);
+-    return { runId, state: st.state, createdAt: r.createdAt, finishedAt: isTerminal(st.state) ? r.finishedAt : null, owner: r.owner, errorMessage: null };
++    return { runId, state: st.state, createdAt: r.createdAt, finishedAt: isTerminal(st.state) ? r.finishedAt : null, owner: r.owner, errorMessage: null, neighbourhood: neighbourhoodOf(r.config) };
+   };
+ 
+   return {
+@@ -373,6 +402,10 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
+       }
+       return { blob: new Blob([text], { type: "text/csv;charset=utf-8" }), filename: csvFallbackName(runId, resolution) };
+     },
++    async getMeta() {
++      need(); // like the API: any signed-in role
++      return { accuracyCaveat: ACCURACY_CAVEAT, apiVersion: "demo data", engineVersion: "demo data" };
++    },
+     async listRuns(page: { limit?: number; offset?: number; status?: RunState } = {}) {
+       const s = need();
+       // Like GET /runs: own runs (admin: all), newest first, default limit 50, the API's bounds and status filter.
+diff --git a/web/src/api/types.ts b/web/src/api/types.ts
+index 83e5b2c..ff048b7 100644
+--- a/web/src/api/types.ts
++++ b/web/src/api/types.ts
+@@ -219,6 +219,74 @@ export interface BuildingTypeLoad {
+   hourly: Envelope;
+ }
+ 
++/**
++ * A schema 1.3 scalar (`results.scalars.peak_15min_kw`, `coincidence_factor_*`): like Spread, but any value may be
++ * null when the document gives none (or a non-finite one). Null is shown as "not available".
++ */
++export interface OptionalSpread {
++  mean: number | null;
++  p10: number | null;
++  p50: number | null;
++  p90: number | null;
++  min: number | null;
++  max: number | null;
++  n: number | null;
++}
++
++/** `results.time` convention keys (schema 1.3). Null = the document gives no value. */
++export interface TimeConventions {
++  /** The zone carried by the source stamps; null when they carry none. */
++  timeZone: string | null;
++  timeZoneNote: string | null;
++  /** What the engine ASSUMES a stamp marks ("start"); not a checked fact unless `intervalStampVerified` is true. */
++  intervalStampAssumed: string | null;
++  intervalStampNote: string | null;
++  intervalStampVerified: boolean | null;
++  intervalStampVerifiedNote: string | null;
++  year: number | null;
++}
++
++/** What the composition asked for, per building type (`composition_summary.by_building_type.<t>.requested`). */
++export type RequestedRule =
++  | { rule: "fixed_count"; count: number | null }
++  | { rule: "fraction_range"; minFraction: number | null; maxFraction: number | null };
++
++export interface CompositionTypeSummary {
++  /** The engine's category name. */
++  name: string;
++  source: string | null;
++  /** Null when the document gives no (or an unknown) rule. */
++  requested: RequestedRule | null;
++  /** Buildings of this type in one simulated neighbourhood: fewest, average and most across them. */
++  min: number | null;
++  mean: number | null;
++  max: number | null;
++}
++
++/** `results.composition_summary` (schema 1.3): what was actually simulated. */
++export interface CompositionSummary {
++  totalBuildings: number | null;
++  method: string | null;
++  byType: CompositionTypeSummary[];
++}
++
++/** One of `results.representative_cases` (schema 1.3), in document order. The hourly series is not read. */
++export interface RepresentativeCase {
++  /** The document's key: "median", "high_peak", "low_load_factor" (others are kept as given). */
++  name: string;
++  /** The engine's plain-language rule for picking this case. */
++  rule: string | null;
++  runIndex: number | null;
++  peakKw: number | null;
++  peak15minKw: number | null;
++  annualEnergyKwh: number | null;
++  loadFactor: number | null;
++  coincidenceHourly: number | null;
++  coincidence15min: number | null;
++  /** Buildings of each type in this neighbourhood, in document order. */
++  composition: { name: string; count: number | null }[];
++}
++
+ export interface ResultsData {
+   runId: string;
+   /** e.g. AMY2018 = actual 2018 weather, not a typical year. Null when the results do not say. */
+@@ -250,6 +318,35 @@ export interface ResultsData {
+   seasonal: Record<LoadPart, Record<Season, Envelope>> | null;
+   /** `results.by_building_type`, in document order; null when the document has none. */
+   byType: BuildingTypeLoad[] | null;
++  // --- Schema 1.3 additions. For each: undefined = the document does not have the field (an older engine; the
++  // screen leaves that part out); null = the document says it is not available (the screen says so).
++  /** `results.scalars.peak_15min_kw`: the highest 15-minute average demand, kW. */
++  peak15minKw?: OptionalSpread | null;
++  /** `results.scalars.coincidence_factor_hourly`. */
++  coincidenceHourly?: OptionalSpread | null;
++  /** `results.scalars.coincidence_factor_15min`. */
++  coincidence15min?: OptionalSpread | null;
++  /** `results.definitions`: the engine's one-sentence definitions, by field name. */
++  definitions?: Record<string, string>;
++  timeConventions?: TimeConventions;
++  compositionSummary?: CompositionSummary | null;
++  representativeCases?: RepresentativeCase[];
++}
++
++/** `GET /meta`: texts and versions from the server. */
++export interface ServerMeta {
++  /** The accuracy caveat every results screen shows (the same text the CSV download carries). */
++  accuracyCaveat: string;
++  apiVersion: string;
++  engineVersion: string;
++}
++
++/** `GET /runs` item `neighbourhood`: the server's short description of the run's neighbourhood. */
++export interface RunNeighbourhood {
++  name: string | null;
++  totalBuildings: number | null;
++  /** e.g. "Corner block: 20 buildings: Small multifamily 5, Office 20–60%". */
++  summary: string;
+ }
+ 
+ /** One row of `GET /runs` (RunOut). */
+@@ -265,6 +362,8 @@ export interface RunSummary {
+   finishedAt: string | null;
+   owner: string | null;
+   errorMessage: string | null;
++  /** The server's description of the neighbourhood; null when it has none (old or odd stored configs). */
++  neighbourhood: RunNeighbourhood | null;
+ }
+ 
+ export interface RunListPage {
+@@ -323,6 +422,8 @@ export interface ApiClient {
+    * ApiError (404 with the server's reason when there is nothing to export at this resolution).
+    */
+   downloadCsv(runId: string, resolution: CsvResolution): Promise<CsvFile>;
++  /** `GET /meta`: the accuracy caveat and versions. Rejects with ApiError when unavailable or unreadable. */
++  getMeta(): Promise<ServerMeta>;
+ }
+ 
+ /** Load-profile resolutions the CSV download offers (API `resolution` query: "hourly" | "15min"). */
+diff --git a/web/src/features/results/ResultsDetails.tsx b/web/src/features/results/ResultsDetails.tsx
+new file mode 100644
+index 0000000..14afec7
+--- /dev/null
++++ b/web/src/features/results/ResultsDetails.tsx
+@@ -0,0 +1,171 @@
++import { useId, type ReactNode } from "react";
++import { Box, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
++import type { CompositionSummary, OptionalSpread, RepresentativeCase, RequestedRule, TimeConventions } from "../../api/types";
++import { Metric, NOT_AVAILABLE, fmtOr } from "./ResultsSummary";
++
++// L2-5: the schema 1.3 parts of the results document, shown as written. The only arithmetic is unit conversion for
++// display (kWh / 1000 = MWh; a fraction x 100 = percent). A null value reads "not available".
++
++/** A document sentence as a sentence: ends with a full stop (formatting only; the words are the engine's). */
++const sentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
++const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? NOT_AVAILABLE : `${(v * 100).toLocaleString("en-US", { maximumFractionDigits: 1 })}%`);
++const whole = (v: number | null) => (v === null || !Number.isFinite(v) ? NOT_AVAILABLE : String(v));
++const SOURCES: Record<string, string> = { resstock: "ResStock", comstock: "ComStock" };
++
++function Section({ title, children }: { title: string; children: ReactNode }) {
++  const id = useId();
++  return (
++    <Paper component="section" aria-labelledby={id} sx={{ p: 2, mb: 3 }}>
++      <Typography id={id} variant="h2" sx={{ fontSize: "1.3rem", mb: 1 }}>{title}</Typography>
++      {children}
++    </Paper>
++  );
++}
++
++/** Coincidence factor, hourly and 15-minute, each with the document's own definition when it gives one. */
++export function CoincidenceSection({ hourly, quarter, definitions }: { hourly?: OptionalSpread | null; quarter?: OptionalSpread | null; definitions?: Record<string, string> }) {
++  if (hourly === undefined && quarter === undefined) return null;
++  const def = (key: string) => (definitions?.[key] ? `What it means: ${sentence(definitions[key])}` : undefined);
++  return (
++    <Section title="How much the buildings peak at the same time">
++      <Typography variant="body2" sx={{ mb: 1.5 }}>How close the buildings come to reaching their own highest demand at the same moment.</Typography>
++      <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(2, 1fr)" } }}>
++        {hourly !== undefined && <Metric title="Coincidence factor (hourly)" spread={hourly} unit="" digits={2} explain={def("coincidence_factor_hourly")} />}
++        {quarter !== undefined && <Metric title="Coincidence factor (15-minute)" spread={quarter} unit="" digits={2} explain={def("coincidence_factor_15min")} />}
++      </Box>
++    </Section>
++  );
++}
++
++/** How the time stamps are read (`results.time` conventions). "Assumed" is never presented as checked. */
++export function TimeConventionsSection({ t }: { t?: TimeConventions }) {
++  if (!t) return null;
++  const zone = t.timeZone ? `Time zone: ${t.timeZone}${t.timeZoneNote ? ` (${t.timeZoneNote})` : ""}.` : `Time zone: ${t.timeZoneNote ?? NOT_AVAILABLE}.`;
++  const assumed = t.intervalStampAssumed
++    ? `Each time stamp is assumed to mark the ${t.intervalStampAssumed} of its interval.`
++    : `Which end of its interval each time stamp marks: ${NOT_AVAILABLE}.`;
++  const why = t.intervalStampVerifiedNote ? `: ${t.intervalStampVerifiedNote}` : "";
++  const checked =
++    t.intervalStampVerified === true ? `The results report this convention as checked${why}.` : `This is an assumption, not verified${why}.`;
++  return (
++    <Section title="How the time stamps are read">
++      <Box sx={{ display: "grid", gap: 0.5 }}>
++        <Typography variant="body2">Year of the time stamps: {t.year === null ? NOT_AVAILABLE : String(t.year)}</Typography>
++        <Typography variant="body2">
++          {zone}
++          {t.timeZone ? "" : " Times on this page are shown exactly as the data writes them, with no time-zone conversion."}
++        </Typography>
++        <Typography variant="body2">{assumed}</Typography>
++        <Typography variant="body2">{checked}</Typography>
++        {t.intervalStampNote && <Typography variant="body2" color="text.secondary">Details: {t.intervalStampNote}</Typography>}
++      </Box>
++    </Section>
++  );
++}
++
++function requestedText(r: RequestedRule | null): string {
++  if (r === null) return NOT_AVAILABLE;
++  if (r.rule === "fixed_count") return r.count === null ? NOT_AVAILABLE : `exactly ${whole(r.count)} buildings`;
++  if (r.minFraction === null || r.maxFraction === null) return NOT_AVAILABLE;
++  const range = r.minFraction === r.maxFraction ? pct(r.minFraction) : `${pct(r.minFraction)} to ${pct(r.maxFraction)}`;
++  return `${range} of the buildings without a fixed count`;
++}
++
++/** What was simulated: per building type, the request and the fewest / average / most actually drawn. */
++export function CompositionSection({ summary, nRuns, label }: { summary?: CompositionSummary | null; nRuns: number; label: (name: string) => string }) {
++  if (summary === undefined) return null;
++  return (
++    <Section title="What was simulated">
++      {summary === null ? (
++        <Typography>The results do not describe the buildings that were simulated ({NOT_AVAILABLE}).</Typography>
++      ) : (
++        <>
++          <Typography variant="body2">Buildings requested in total: {summary.totalBuildings === null ? NOT_AVAILABLE : `${whole(summary.totalBuildings)} buildings`}.</Typography>
++          {summary.method && <Typography variant="body2">Sampling method (the engine's name for how the mix is drawn): {summary.method}.</Typography>}
++          <Typography variant="body2" sx={{ mt: 1, mb: 1 }}>
++            {`Each simulated neighbourhood draws its own mix of buildings within the request. For each building type, the table gives the fewest, the average and the most buildings of that type in one simulated neighbourhood, across the ${nRuns} simulated.`}
++          </Typography>
++          <TableContainer sx={{ overflowX: "auto" }}>
++            <Table size="small" aria-label="Building types: what was requested and what was simulated">
++              <TableHead>
++                <TableRow>
++                  <TableCell component="th" scope="col">Building type</TableCell>
++                  <TableCell component="th" scope="col">Data source</TableCell>
++                  <TableCell component="th" scope="col">Requested</TableCell>
++                  <TableCell component="th" scope="col" align="right">Fewest</TableCell>
++                  <TableCell component="th" scope="col" align="right">Average</TableCell>
++                  <TableCell component="th" scope="col" align="right">Most</TableCell>
++                </TableRow>
++              </TableHead>
++              <TableBody>
++                {summary.byType.map((t) => (
++                  <TableRow key={t.name}>
++                    <TableCell>{label(t.name)}</TableCell>
++                    <TableCell>{t.source === null ? NOT_AVAILABLE : (SOURCES[t.source] ?? t.source)}</TableCell>
++                    <TableCell>{requestedText(t.requested)}</TableCell>
++                    <TableCell align="right">{whole(t.min)}</TableCell>
++                    <TableCell align="right">{fmtOr(t.mean, 1)}</TableCell>
++                    <TableCell align="right">{whole(t.max)}</TableCell>
++                  </TableRow>
++                ))}
++              </TableBody>
++            </Table>
++          </TableContainer>
++        </>
++      )}
++    </Section>
++  );
++}
++
++const CASE_TITLES: Record<string, string> = {
++  median: "Typical: the middle peak",
++  high_peak: "Highest peak",
++  low_load_factor: "Least steady load (lowest load factor)",
++};
++
++function CaseCard({ c, label }: { c: RepresentativeCase; label: (name: string) => string }) {
++  const id = useId();
++  const kw = (v: number | null) => (v === null ? NOT_AVAILABLE : `${fmtOr(v, 1)} kW`);
++  const mix = c.composition.length ? c.composition.map((x) => `${label(x.name)} ${whole(x.count)}`).join(", ") : NOT_AVAILABLE;
++  const lines: [string, string][] = [
++    ["How it was picked", c.rule === null ? NOT_AVAILABLE : sentence(c.rule)],
++    ["Simulated neighbourhood number (the engine's numbering, from 0)", c.runIndex === null ? NOT_AVAILABLE : String(c.runIndex)],
++    ["Hourly peak", kw(c.peakKw)],
++    ["15-minute peak", kw(c.peak15minKw)],
++    ["Annual energy", c.annualEnergyKwh === null ? NOT_AVAILABLE : `${fmtOr(c.annualEnergyKwh, 1, 1 / 1000)} MWh`],
++    ["Load factor", c.loadFactor === null ? NOT_AVAILABLE : `${fmtOr(c.loadFactor, 1, 100)}%`],
++    ["Coincidence factor (hourly)", fmtOr(c.coincidenceHourly, 2)],
++    ["Coincidence factor (15-minute)", fmtOr(c.coincidence15min, 2)],
++    ["Buildings", mix],
++  ];
++  return (
++    <Box role="group" aria-labelledby={id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}>
++      <Typography id={id} variant="h3" sx={{ fontSize: "1rem", fontWeight: 600, mb: 0.5 }}>{CASE_TITLES[c.name] ?? c.name}</Typography>
++      {lines.map(([k, v]) => (
++        <Typography key={k} variant="body2" sx={{ overflowWrap: "anywhere" }}>{`${k}: ${v}`}</Typography>
++      ))}
++    </Box>
++  );
++}
++
++/** Representative cases: real simulated neighbourhoods picked by the engine's stated rules. */
++export function RepresentativeCasesSection({ cases, label }: { cases?: RepresentativeCase[]; label: (name: string) => string }) {
++  if (cases === undefined) return null;
++  return (
++    <Section title="Representative neighbourhoods">
++      <Typography variant="body2" sx={{ mb: 1.5 }}>
++        Single simulated neighbourhoods picked by fixed rules, so you can look at real examples as well as the ranges. The engine calls each
++        simulated neighbourhood a “variation”.
++      </Typography>
++      {cases.length === 0 ? (
++        <Typography>None given in the results ({NOT_AVAILABLE}).</Typography>
++      ) : (
++        <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(auto-fit, minmax(260px, 1fr))" } }}>
++          {cases.map((c) => (
++            <CaseCard key={c.name} c={c} label={label} />
++          ))}
++        </Box>
++      )}
++    </Section>
++  );
++}
+diff --git a/web/src/features/results/ResultsPage.l2-5.test.tsx b/web/src/features/results/ResultsPage.l2-5.test.tsx
+new file mode 100644
+index 0000000..275a46d
+--- /dev/null
++++ b/web/src/features/results/ResultsPage.l2-5.test.tsx
+@@ -0,0 +1,231 @@
++// L2-5: the results screen shows the schema 1.3 additions (15-minute peak, coincidence factor, what was simulated,
++// representative cases, time conventions) straight from the document, and reads the caveat from GET /meta.
++import { screen, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { generateResultsDocument } from "../../api/fixtures";
++import { resultsFromApi } from "../../api/mapping";
++import { createMockClient } from "../../api/mockClient";
++import { ApiError, type ApiClient } from "../../api/types";
++import { asSchema12 } from "../../test/schemaVersions";
++import { renderApp } from "../../test/utils";
++import { ACCURACY_CAVEAT } from "./caveat";
++
++vi.mock("../../charts/EChart", () => ({
++  EChart: (props: { ariaLabel: string }) => <div role="img" aria-label={props.ariaLabel} />,
++}));
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++const fmt = (v: number, d: number) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
++const fresh = (): Doc => generateResultsDocument({ points: 96 * 4, seed: 3 });
++
++function clientFor(doc: Doc, over: Partial<ApiClient> = {}): ApiClient {
++  const base = createMockClient({ pointsPerYear: 96 * 4 });
++  return { ...base, getResults: async (id) => resultsFromApi(id, structuredClone(doc)), ...over };
++}
++
++async function open(doc: Doc, over: Partial<ApiClient> = {}) {
++  const view = await renderApp({ route: "/results/demo-run", role: "client", client: clientFor(doc, over) });
++  await screen.findByRole("region", { name: /summary/i });
++  return view;
++}
++
++const pageText = () => document.body.textContent ?? "";
++
++describe("15-minute peak beside the hourly peak", () => {
++  it("shows both, labelled apart, each with the document's P50 and P10 to P90 range", async () => {
++    const doc = fresh();
++    const s = doc.results.scalars;
++    await open(doc);
++    const box = screen.getByRole("region", { name: /summary/i });
++    const hourly = within(box).getByRole("group", { name: /peak demand \(highest hour\)/i });
++    const quarter = within(box).getByRole("group", { name: /15-minute peak/i });
++    expect(hourly).not.toBe(quarter);
++    expect(quarter).toHaveTextContent(`${fmt(s.peak_15min_kw.p50, 1)} kW`);
++    expect(quarter).toHaveTextContent(`Range: ${fmt(s.peak_15min_kw.p10, 1)} to ${fmt(s.peak_15min_kw.p90, 1)} kW`);
++    expect(hourly).toHaveTextContent(`${fmt(s.peak_kw.p50, 1)} kW`);
++    // The two cards sit next to each other: the 15-minute card directly follows the hourly one.
++    expect(hourly.nextElementSibling).toBe(quarter);
++  });
++
++  it("a null 15-minute peak (no 15-minute data) says 'not available'", async () => {
++    const doc = fresh();
++    doc.results.scalars.peak_15min_kw = null;
++    await open(doc);
++    const quarter = screen.getByRole("group", { name: /15-minute peak/i });
++    expect(quarter).toHaveTextContent(/not available/i);
++    expect(quarter).not.toHaveTextContent(/NaN|undefined|null/);
++  });
++});
++
++describe("coincidence factor", () => {
++  it("shows hourly and 15-minute values with the document's definition", async () => {
++    const doc = fresh();
++    const s = doc.results.scalars;
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /peak at the same time/i });
++    const h = within(sec).getByRole("group", { name: /coincidence factor \(hourly\)/i });
++    const q = within(sec).getByRole("group", { name: /coincidence factor \(15-minute\)/i });
++    expect(h).toHaveTextContent(fmt(s.coincidence_factor_hourly.p50, 2));
++    expect(h).toHaveTextContent(`Range: ${fmt(s.coincidence_factor_hourly.p10, 2)} to ${fmt(s.coincidence_factor_hourly.p90, 2)}`);
++    expect(q).toHaveTextContent(fmt(s.coincidence_factor_15min.p50, 2));
++    expect(h).toHaveTextContent(doc.results.definitions.coincidence_factor_hourly);
++    expect(q).toHaveTextContent(doc.results.definitions.coincidence_factor_15min);
++  });
++
++  it("without definitions the values still show, with no invented definition", async () => {
++    const doc = fresh();
++    delete doc.results.definitions;
++    await open(doc);
++    const h = screen.getByRole("group", { name: /coincidence factor \(hourly\)/i });
++    expect(h).not.toHaveTextContent(/divided by/);
++    expect(h).toHaveTextContent(fmt(doc.results.scalars.coincidence_factor_hourly.p50, 2));
++  });
++
++  it("null values say 'not available'", async () => {
++    const doc = fresh();
++    doc.results.scalars.coincidence_factor_hourly = null;
++    doc.results.scalars.coincidence_factor_15min.p10 = null;
++    await open(doc);
++    expect(screen.getByRole("group", { name: /coincidence factor \(hourly\)/i })).toHaveTextContent(/not available/i);
++    expect(screen.getByRole("group", { name: /coincidence factor \(15-minute\)/i })).toHaveTextContent(/range: not available/i);
++  });
++});
++
++describe("what was simulated (composition summary)", () => {
++  it("lists each building type with the request and the fewest / average / most simulated", async () => {
++    const doc = fresh();
++    const cs = doc.results.composition_summary;
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /what was simulated/i });
++    expect(sec).toHaveTextContent(`${cs.total_buildings} buildings`);
++    await within(sec).findByText("Single-family detached"); // plain names arrive with the building-type catalogue
++    const table = within(sec).getByRole("table");
++    const rows = within(table).getAllByRole("row").slice(1);
++    expect(rows).toHaveLength(Object.keys(cs.by_building_type).length);
++    const sf = rows.find((r) => /Single-family detached/.test(r.textContent ?? ""))!;
++    const want = cs.by_building_type.sf;
++    const cells = within(sf).getAllByRole("cell").map((c) => c.textContent);
++    expect(cells).toContain(`${want.min}`);
++    expect(cells).toContain(fmt(want.mean, 1));
++    expect(cells).toContain(`${want.max}`);
++    expect(sf).toHaveTextContent(`${Math.round(want.requested.min_fraction * 100)}% to ${Math.round(want.requested.max_fraction * 100)}%`);
++  });
++
++  it("a fixed count reads 'exactly N'", async () => {
++    const doc = fresh();
++    doc.results.composition_summary.by_building_type.office.requested = { rule: "fixed_count", count: 3 };
++    await open(doc);
++    const row = within(screen.getByRole("region", { name: /what was simulated/i })).getByRole("row", { name: /office/i });
++    expect(row).toHaveTextContent(/exactly 3 buildings/i);
++  });
++});
++
++describe("representative cases", () => {
++  it("shows each case with the document's rule and its figures", async () => {
++    const doc = fresh();
++    const rc = doc.results.representative_cases;
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /representative/i });
++    for (const key of ["median", "high_peak", "low_load_factor"]) {
++      expect(sec).toHaveTextContent(rc[key].rule);
++    }
++    const hp = within(sec).getByRole("group", { name: /highest peak/i });
++    await within(hp).findByText(/Buildings: Single-family detached/); // plain names arrive with the catalogue
++    expect(hp).toHaveTextContent(`${fmt(rc.high_peak.metrics.peak_kw, 1)} kW`);
++    expect(hp).toHaveTextContent(`${fmt(rc.high_peak.metrics.peak_15min_kw, 1)} kW`);
++    expect(hp).toHaveTextContent(`${fmt(rc.high_peak.metrics.annual_energy_kwh / 1000, 1)} MWh`);
++    expect(hp).toHaveTextContent(`${fmt(rc.high_peak.metrics.load_factor * 100, 1)}%`);
++    expect(hp).toHaveTextContent(fmt(rc.high_peak.metrics.coincidence_factor_hourly, 2));
++    const [firstType, firstCount] = Object.entries(rc.high_peak.composition)[0] as [string, number];
++    expect(firstType).toBe("sf");
++    expect(hp).toHaveTextContent(`Single-family detached ${firstCount}`);
++  });
++
++  it("a null figure in a case says 'not available'", async () => {
++    const doc = fresh();
++    doc.results.representative_cases.median.metrics.peak_15min_kw = null;
++    await open(doc);
++    const m = within(screen.getByRole("region", { name: /representative/i })).getByRole("group", { name: /typical/i });
++    expect(m).toHaveTextContent(/15-minute peak: not available/i);
++  });
++});
++
++describe("time conventions", () => {
++  it("says the interval stamp is assumed, not verified, and gives the document's note", async () => {
++    const doc = fresh();
++    await open(doc);
++    const sec = screen.getByRole("region", { name: /time stamps/i });
++    expect(sec).toHaveTextContent(/assumed to mark the start of its interval/i);
++    expect(sec).toHaveTextContent(/not verified/i);
++    expect(sec).toHaveTextContent(doc.results.time.interval_stamp_verified_note);
++    expect(sec).toHaveTextContent(doc.results.time.interval_stamp_note);
++    expect(sec).toHaveTextContent(/time zone: not stated/i);
++    expect(sec).toHaveTextContent("2018");
++    expect(sec).not.toHaveTextContent(/\bis verified\b/i);
++  });
++});
++
++describe("older documents (schema 1.2) and missing values", () => {
++  it("render with the new parts omitted and no 'undefined' or 'NaN' anywhere", async () => {
++    await open(asSchema12(fresh()));
++    expect(screen.queryByRole("group", { name: /15-minute peak/i })).toBeNull();
++    expect(screen.queryByRole("region", { name: /peak at the same time/i })).toBeNull();
++    expect(screen.queryByRole("region", { name: /what was simulated/i })).toBeNull();
++    expect(screen.queryByRole("region", { name: /representative/i })).toBeNull();
++    expect(screen.queryByRole("region", { name: /time stamps/i })).toBeNull();
++    expect(screen.getByRole("group", { name: /peak demand \(highest hour\)/i })).toBeInTheDocument();
++    expect(pageText()).not.toMatch(/undefined|NaN/);
++  });
++
++  it("a 1.3 document full of nulls shows 'not available' and never 'undefined', 'NaN' or 'null'", async () => {
++    const doc = fresh();
++    const r = doc.results;
++    r.scalars.peak_15min_kw = null;
++    r.scalars.coincidence_factor_hourly = null;
++    r.scalars.coincidence_factor_15min = null;
++    for (const c of Object.values(r.representative_cases) as Doc[]) {
++      for (const k of Object.keys(c.metrics)) c.metrics[k] = null;
++      c.run_index = null;
++      c.rule = null;
++    }
++    r.composition_summary.total_buildings = null;
++    r.composition_summary.method = null;
++    for (const t of Object.values(r.composition_summary.by_building_type) as Doc[]) {
++      t.requested = null;
++      t.min = t.mean = t.max = null;
++      t.source = null;
++    }
++    r.time.year = null;
++    r.time.interval_stamp_note = null;
++    r.time.interval_stamp_verified_note = null;
++    r.time.interval_stamp_assumed = null;
++    r.time.time_zone_note = null;
++    await open(doc);
++    expect(pageText()).not.toMatch(/undefined|NaN|\bnull\b/);
++    expect(screen.getAllByText(/not available/i).length).toBeGreaterThan(3);
++  });
++});
++
++describe("accuracy caveat from GET /meta", () => {
++  it("shows the server's caveat text", async () => {
++    await open(fresh(), { getMeta: async () => ({ accuracyCaveat: "Server-side caveat: demonstration only.", apiVersion: "1", engineVersion: "1" }) });
++    expect(await screen.findByText("Server-side caveat: demonstration only.")).toBeInTheDocument();
++    expect(screen.queryByText(ACCURACY_CAVEAT)).toBeNull();
++  });
++
++  it("falls back to the built-in text only when the call fails", async () => {
++    await open(fresh(), {
++      getMeta: async () => {
++        throw new ApiError(500, "boom");
++      },
++    });
++    expect(await screen.findByText(ACCURACY_CAVEAT)).toBeInTheDocument();
++  });
++
++  it("does not show the built-in text while the server's text is still loading", async () => {
++    await open(fresh(), { getMeta: () => new Promise(() => undefined) });
++    expect(screen.queryByText(ACCURACY_CAVEAT)).toBeNull();
++    expect(screen.getByRole("note")).toHaveTextContent(/loading the accuracy note/i);
++  });
++});
+diff --git a/web/src/features/results/ResultsPage.tsx b/web/src/features/results/ResultsPage.tsx
+index cbda8ff..820a34b 100644
+--- a/web/src/features/results/ResultsPage.tsx
++++ b/web/src/features/results/ResultsPage.tsx
+@@ -1,6 +1,6 @@
+ import { useCallback, useId, useMemo } from "react";
+ import { Alert, Box, Chip, LinearProgress, Paper, Typography, useMediaQuery } from "@mui/material";
+-import { AccuracyCaveat } from "./caveat";
++import { AccuracyCaveat, useMeta } from "./caveat";
+ import { useQuery } from "@tanstack/react-query";
+ import { useParams } from "react-router-dom";
+ import { useApiClient } from "../../api/context";
+@@ -9,6 +9,7 @@ import { DataUsedPanel } from "../run/DataUsedPanel";
+ import { buildByTypeEnergyOption, buildByTypeHourlyOption, buildLoadDurationOption, buildSeasonalOption, buildSplitOption } from "./chartOptions";
+ import { ChartCard } from "./ChartCard";
+ import { DownloadSection } from "./DownloadSection";
++import { CoincidenceSection, CompositionSection, RepresentativeCasesSection, TimeConventionsSection } from "./ResultsDetails";
+ import { ResultsSummary } from "./ResultsSummary";
+ import { byTypeTable, loadDurationTable, seasonalTable, splitTable } from "./tables";
+ import { TimeSeriesChart } from "./TimeSeriesChart";
+@@ -45,6 +46,7 @@ export function ResultsPage() {
+   const { runId = "" } = useParams();
+   const client = useApiClient();
+   const q = useQuery({ queryKey: ["results", runId], queryFn: () => client.getResults(runId), staleTime: Infinity });
++  useMeta(); // the caveat's text, fetched alongside the results so it is ready when they are
+   // Run detail, for the "data used" panel only. If it cannot be read the panel is simply absent (the results stand).
+   const run = useQuery({ queryKey: ["run", runId], queryFn: () => client.getRun(runId), enabled: q.isSuccess });
+   // Plain names for building types; the engine's category name is shown when the catalogue does not know it.
+@@ -81,8 +83,12 @@ export function ResultsPage() {
+ 
+           <ResultsSummary data={data} />
+ 
++          <CoincidenceSection hourly={data.coincidenceHourly} quarter={data.coincidence15min} definitions={data.definitions} />
++
+           <TimeSeriesChart results={data} weatherYear={wy} temperatureNote={data.temperatureNote} />
+ 
++          <TimeConventionsSection t={data.timeConventions} />
++
+           <DownloadSection runId={runId} hasQuarterHour={data.quarterHour !== null} />
+ 
+           {ldc && data.loadDuration ? (
+@@ -134,6 +140,10 @@ export function ResultsPage() {
+             <Unavailable title="Which building types drive the load" field="loads by building type" />
+           )}
+ 
++          <CompositionSection summary={data.compositionSummary} nRuns={data.nRuns} label={label} />
++
++          <RepresentativeCasesSection cases={data.representativeCases} label={label} />
++
+           {run.data?.dataFiles && <DataUsedPanel files={run.data.dataFiles} />}
+         </>
+       )}
+diff --git a/web/src/features/results/ResultsSummary.tsx b/web/src/features/results/ResultsSummary.tsx
+index cfff1ce..0ce289f 100644
+--- a/web/src/features/results/ResultsSummary.tsx
++++ b/web/src/features/results/ResultsSummary.tsx
+@@ -1,6 +1,6 @@
+ import { useId } from "react";
+ import { Box, Paper, Typography } from "@mui/material";
+-import type { ConvergenceInfo, ResultsData, Spread } from "../../api/types";
++import type { ConvergenceInfo, OptionalSpread, ResultsData } from "../../api/types";
+ 
+ // Headline figures, straight from `results.scalars` (the engine's spread across simulated neighbourhoods). The only
+ // arithmetic is unit conversion for display: kWh / 1000 = MWh, and a load factor fraction x 100 = percent.
+@@ -15,26 +15,43 @@ export function rangeWords(n: number): string | null {
+   return `10th to 90th percentile across ${n} simulated neighbourhoods${n >= GLOSS_MIN_N ? " (about 8 in 10 of them fall in this range)" : ""}.`;
+ }
+ 
+-function Metric({ title, explain, spread, scale, unit }: { title: string; explain: string; spread: Spread; scale: number; unit: string }) {
++/** Shown wherever the document gives null (or a value that is not a finite number). */
++export const NOT_AVAILABLE = "not available";
++const ok = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
++/** A value for display (`v x scale`, `digits` decimals), or "not available". Formatting only. */
++export const fmtOr = (v: number | null | undefined, digits = 1, scale = 1) => (ok(v) ? fmt(v * scale, digits) : NOT_AVAILABLE);
++
++/**
++ * One headline figure: P50 large, the P10 to P90 range in words. Takes the engine's spread as given; a null part
++ * says "not available". `unit` "%" is written after each number, "" means a plain ratio, anything else after the range.
++ */
++export function Metric({ title, explain, spread, scale = 1, unit, digits = 1 }: { title: string; explain?: string; spread: OptionalSpread | null; scale?: number; unit: string; digits?: number }) {
+   const id = useId();
+-  const show = (v: number) => `${fmt(v * scale)}${unit === "%" ? "%" : ` ${unit}`}`;
+-  const lowHigh = unit === "%" ? `${show(spread.p10)} to ${show(spread.p90)}` : `${fmt(spread.p10 * scale)} to ${fmt(spread.p90 * scale)} ${unit}`;
+-  const words = rangeWords(spread.n);
++  const show = (v: number | null) => (ok(v) ? `${fmt(v * scale, digits)}${unit === "%" ? "%" : unit ? ` ${unit}` : ""}` : NOT_AVAILABLE);
++  const s = spread;
++  const p10 = s?.p10 ?? null;
++  const p90 = s?.p90 ?? null;
++  const lowHigh =
++    !ok(p10) || !ok(p90) ? NOT_AVAILABLE : unit === "%" || !unit ? `${show(p10)} to ${show(p90)}` : `${fmt(p10 * scale, digits)} to ${fmt(p90 * scale, digits)} ${unit}`;
++  const n = s?.n ?? null;
++  const words = n !== null && n > 1 ? rangeWords(n) : null;
+   return (
+     <Box role="group" aria-labelledby={id} sx={{ border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}>
+       <Typography id={id} variant="h3" sx={{ fontSize: "1rem", fontWeight: 600 }}>{title}</Typography>
+-      <Typography sx={{ fontSize: "1.6rem", fontWeight: 700 }}>{show(spread.p50)}</Typography>
+-      {words ? (
++      <Typography sx={{ fontSize: "1.6rem", fontWeight: 700 }}>{s === null ? "Not available" : show(s.p50)}</Typography>
++      {s === null ? (
++        <Typography variant="body2">The results do not give this figure for this run.</Typography>
++      ) : n === 1 ? (
++        <Typography variant="body2">Only one neighbourhood was simulated, so there is no range.</Typography>
++      ) : (
+         <>
+           <Typography variant="body2">Middle value (median): half of the simulated neighbourhoods are higher, half lower.</Typography>
+           <Typography variant="body2" sx={{ mt: 0.5 }}>
+-            Range: {lowHigh}, the {words}
++            {lowHigh === NOT_AVAILABLE ? `Range: ${NOT_AVAILABLE}.` : `Range: ${lowHigh}, the ${words ?? "10th to 90th percentile across the simulated neighbourhoods."}`}
+           </Typography>
+         </>
+-      ) : (
+-        <Typography variant="body2">Only one neighbourhood was simulated, so there is no range.</Typography>
+       )}
+-      <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{explain}</Typography>
++      {explain && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{explain}</Typography>}
+     </Box>
+   );
+ }
+@@ -60,8 +77,22 @@ export function ResultsSummary({ data }: { data: ResultsData }) {
+     <Paper component="section" aria-labelledby={id} sx={{ p: 2, mb: 3 }}>
+       <Typography id={id} variant="h2" sx={{ fontSize: "1.3rem", mb: 1 }}>Summary</Typography>
+       {s ? (
+-        <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(3, 1fr)" } }}>
+-          <Metric title="Peak demand (highest hour)" explain="Highest hourly average. Demand over shorter moments (15 minutes) can be higher; see the 15-minute view." spread={s.peakKw} scale={1} unit="kW" />
++        <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr", md: "repeat(auto-fit, minmax(230px, 1fr))" } }}>
++          <Metric
++            title="Peak demand (highest hour)"
++            explain="Highest hourly average. Demand over shorter moments (15 minutes) can be higher; see the 15-minute view."
++            spread={s.peakKw}
++            scale={1}
++            unit="kW"
++          />
++          {data.peak15minKw !== undefined && (
++            <Metric
++              title="15-minute peak (highest 15 minutes)"
++              explain="Highest average demand over any 15 minutes of the year."
++              spread={data.peak15minKw}
++              unit="kW"
++            />
++          )}
+           <Metric title="Annual energy" explain="Electricity used over the whole year." spread={s.annualEnergyKwh} scale={1 / 1000} unit="MWh" />
+           <Metric title="Load factor" explain="Average demand as a share of the peak demand: higher means a flatter load." spread={s.loadFactor} scale={100} unit="%" />
+         </Box>
+diff --git a/web/src/features/results/caveat.tsx b/web/src/features/results/caveat.tsx
+index ea0d6f7..09ac3d3 100644
+--- a/web/src/features/results/caveat.tsx
++++ b/web/src/features/results/caveat.tsx
+@@ -1,13 +1,25 @@
+ import { Alert } from "@mui/material";
++import { useQuery } from "@tanstack/react-query";
++import { useApiClient } from "../../api/context";
+ 
+-// FR-WEB-8: one wording source for every place the accuracy caveat appears (results view and run screen).
++// FR-WEB-8: the caveat's wording comes from the server (`GET /meta`, the same text the CSV download carries). This
++// built-in copy is shown only when that call fails, so a results screen is never without a caveat.
+ export const ACCURACY_CAVEAT = "Methodology demonstration with benchmark checks — not validated for engineering or investment decisions.";
+ 
++/** `GET /meta`, cached for the session. Pages call it on mount so the caveat is ready when their results are. */
++export function useMeta() {
++  const client = useApiClient();
++  // No retry: a failure shows the built-in text at once.
++  return useQuery({ queryKey: ["meta"], queryFn: () => client.getMeta(), staleTime: Infinity, retry: false });
++}
++
+ /** The caveat; `compact` = a one-line form for the run screen. Kept free of chart code so it loads anywhere. */
+ export function AccuracyCaveat({ compact = false }: { compact?: boolean }) {
++  const meta = useMeta();
++  const text = meta.isSuccess ? meta.data.accuracyCaveat : meta.isError ? ACCURACY_CAVEAT : "Loading the accuracy note…";
+   return (
+-    <Alert role="note" severity="warning" sx={compact ? { py: 0, my: 1, "& .MuiAlert-message": { py: 0.75 } } : { mb: 2 }}>
+-      {ACCURACY_CAVEAT}
++    <Alert role="note" severity="warning" aria-busy={meta.isPending} sx={compact ? { py: 0, my: 1, "& .MuiAlert-message": { py: 0.75 } } : { mb: 2 }}>
++      {text}
+     </Alert>
+   );
+ }
+diff --git a/web/src/features/run/RunPage.tsx b/web/src/features/run/RunPage.tsx
+index 743f468..4c6165d 100644
+--- a/web/src/features/run/RunPage.tsx
++++ b/web/src/features/run/RunPage.tsx
+@@ -6,7 +6,7 @@ import { useApiClient } from "../../api/context";
+ import { applyProgress, isTerminal } from "../../api/mapping";
+ import { ApiError, SEED_KEYS, type RunState, type RunStatus } from "../../api/types";
+ import { useAuth } from "../../auth/AuthContext";
+-import { AccuracyCaveat } from "../results/caveat";
++import { AccuracyCaveat, useMeta } from "../results/caveat";
+ import { SEED_INFO } from "../seeds";
+ import { DataUsedPanel } from "./DataUsedPanel";
+ 
+@@ -75,6 +75,7 @@ function RunView({ runId, pollMs }: { runId: string; pollMs: number }) {
+     queryFn: () => client.getRun(runId),
+     refetchInterval: (q) => (streamFailed && !terminal(q.state.data) ? pollMs : false),
+   });
++  useMeta(); // the caveat's text (GET /meta), fetched with the run so it is ready when the run finishes
+   const live = run.data !== undefined && !terminal(run.data);
+ 
+   useEffect(() => {
+diff --git a/web/src/features/runs/RunsPage.test.tsx b/web/src/features/runs/RunsPage.test.tsx
+index 74200cb..91e9a16 100644
+--- a/web/src/features/runs/RunsPage.test.tsx
++++ b/web/src/features/runs/RunsPage.test.tsx
+@@ -1,10 +1,9 @@
+ import { screen, within } from "@testing-library/react";
+ import userEvent from "@testing-library/user-event";
+-import { describe, expect, it } from "vitest";
++import { describe, expect, it, vi } from "vitest";
+ import { createMockClient } from "../../api/mockClient";
+-import { ApiError, type ApiClient, type Composition } from "../../api/types";
++import { ApiError, type ApiClient, type Composition, type RunSummary } from "../../api/types";
+ import { renderApp } from "../../test/utils";
+-import { describeConfig } from "./RunsPage";
+ 
+ const composition: Composition = {
+   name: "Ward 6 mix",
+@@ -96,19 +95,51 @@ describe("mock GET /runs has the API's shape", () => {
+     const page = await client.listRuns({ limit: 1, offset: 0 });
+     expect(page).toMatchObject({ total: 2, limit: 1, offset: 0 });
+     expect(page.items.map((i) => i.runId)).toEqual([b.runId]);
+-    expect(page.items[0]).toEqual({ runId: b.runId, state: "queued", createdAt: expect.any(String), finishedAt: null, owner: "demo-data-client", errorMessage: null });
++    expect(page.items[0]).toEqual({ runId: b.runId, state: "queued", createdAt: expect.any(String), finishedAt: null, owner: "demo-data-client", errorMessage: null, neighbourhood: expect.any(Object) });
+     expect((await client.listRuns({ offset: 1 })).items.map((i) => i.runId)).toEqual([a.runId]);
+   });
+ });
+ 
+-describe("describeConfig: a short plain description of the stored neighbourhood", () => {
+-  it("uses the scenario name, building count and building types", () => {
+-    expect(describeConfig({ scenario: { name: "Ward 6" }, composition: { total_buildings: 40, categories: { sf: {}, office: {} } } }, (id) => (id === "sf" ? "Single-family detached" : id))).toBe(
+-      "Ward 6: 40 buildings (Single-family detached, office)",
+-    );
++describe("My runs uses the list's own neighbourhood description (L2-5)", () => {
++  it("shows the server's summary and makes no per-row detail call", async () => {
++    const base = createMockClient({ pointsPerYear: 96 * 4 });
++    const item = (id: string, neighbourhood: RunSummary["neighbourhood"]): RunSummary => ({
++      runId: id,
++      state: "succeeded",
++      createdAt: "2026-12-01T10:00:00Z",
++      finishedAt: "2026-12-01T10:05:00Z",
++      owner: null,
++      errorMessage: null,
++      neighbourhood,
++    });
++    const getRun = vi.fn(base.getRun);
++    const client: ApiClient = {
++      ...base,
++      getRun,
++      listRuns: async () => ({
++        items: [item("r1", { name: "Corner block", totalBuildings: 20, summary: "Corner block: 20 buildings: Office 20–60%" }), item("r2", null)],
++        total: 2,
++        limit: 20,
++        offset: 0,
++      }),
++    };
++    await renderApp({ route: "/runs", role: "client", client });
++    const items = await screen.findAllByRole("listitem");
++    expect(within(items[0]).getByText("Corner block: 20 buildings: Office 20–60%")).toBeInTheDocument();
++    expect(items[1]).toHaveTextContent(/no description recorded for this run/i);
++    expect(items[1]).not.toHaveTextContent(/null|undefined/);
++    expect(getRun).not.toHaveBeenCalled();
+   });
+-  it("copes with a predefined composition and with nothing recorded", () => {
+-    expect(describeConfig({ scenario: { name: ["dc_small_mixed"] } }, (x) => x)).toBe("dc_small_mixed");
+-    expect(describeConfig(null, (x) => x)).toBe("No description recorded for this run");
++
++  it("the mock describes a run the way the server does (name: N buildings: type parts)", async () => {
++    const client = createMockClient({ pointsPerYear: 96 * 4 });
++    await client.login("client");
++    await client.startRun({ kind: "custom", composition });
++    const page = await client.listRuns();
++    expect(page.items[0].neighbourhood).toEqual({
++      name: "Ward 6 mix",
++      totalBuildings: 40,
++      summary: "Ward 6 mix: 40 buildings: Single-family detached 0–100%, Office 2",
++    });
+   });
+ });
+diff --git a/web/src/features/runs/RunsPage.tsx b/web/src/features/runs/RunsPage.tsx
+index d021a81..dded659 100644
+--- a/web/src/features/runs/RunsPage.tsx
++++ b/web/src/features/runs/RunsPage.tsx
+@@ -1,29 +1,16 @@
+-import { useCallback, useState } from "react";
++import { useState } from "react";
+ import { Alert, Box, Button, Chip, LinearProgress, List, ListItem, Paper, Typography } from "@mui/material";
+ import { useQuery } from "@tanstack/react-query";
+ import { Link as RouterLink } from "react-router-dom";
+ import { useApiClient } from "../../api/context";
+-import type { RunState, RunSummary, ScenarioConfig } from "../../api/types";
++import type { RunState, RunSummary } from "../../api/types";
+ import { useAuth } from "../../auth/AuthContext";
+ 
+ const PAGE = 20;
+ 
+ const STATE_TEXT: Record<RunState, string> = { queued: "Queued", running: "Running", succeeded: "Finished", failed: "Failed", cancelled: "Cancelled" };
+ 
+-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+-
+-/** A short plain description of a stored run config: scenario name, building count and building types. */
+-export function describeConfig(config: ScenarioConfig | null, label: (id: string) => string): string {
+-  if (!config) return "No description recorded for this run";
+-  const sc = isObj(config.scenario) ? config.scenario.name : undefined;
+-  const name = typeof sc === "string" ? sc : Array.isArray(sc) ? sc.filter((x) => typeof x === "string").join(", ") : "";
+-  const comp = isObj(config.composition) ? config.composition : null;
+-  const total = comp && typeof comp.total_buildings === "number" ? comp.total_buildings : null;
+-  const cats = comp && isObj(comp.categories) ? Object.keys(comp.categories).map(label) : [];
+-  const detail = total !== null ? `${total} buildings${cats.length ? ` (${cats.join(", ")})` : ""}` : cats.join(", ");
+-  const text = [name, detail].filter(Boolean).join(": ");
+-  return text || "No description recorded for this run";
+-}
++export const NO_DESCRIPTION = "No description recorded for this run";
+ 
+ /** A server instant (RunSummary stamps always carry a zone; see api/mapping.ts utcStamp) in the browser's own time. */
+ function when(iso: string): string {
+@@ -31,12 +18,10 @@ function when(iso: string): string {
+   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+ }
+ 
+-function RunRow({ run, label }: { run: RunSummary; label: (id: string) => string }) {
+-  const client = useApiClient();
++function RunRow({ run }: { run: RunSummary }) {
+   const { session } = useAuth();
+-  // The list (GET /runs) carries no description of the neighbourhood, so each row reads its run's stored config.
+-  const detail = useQuery({ queryKey: ["run", run.runId], queryFn: () => client.getRun(run.runId), staleTime: 30_000 });
+-  const description = detail.isPending ? "Loading description…" : detail.isError ? "Description not available" : describeConfig(detail.data.config, label);
++  // The server describes the neighbourhood in the list itself (GET /runs `neighbourhood`); null = none recorded.
++  const description = run.neighbourhood?.summary ?? NO_DESCRIPTION;
+   const done = run.state === "succeeded";
+   return (
+     <ListItem divider sx={{ display: "grid", gap: 0.5, justifyItems: "start", py: 1.5 }}>
+@@ -69,9 +54,6 @@ export function RunsPage() {
+   const client = useApiClient();
+   const [offset, setOffset] = useState(0);
+   const q = useQuery({ queryKey: ["runs", offset], queryFn: () => client.listRuns({ limit: PAGE, offset }) });
+-  const types = useQuery({ queryKey: ["building-types"], queryFn: () => client.listBuildingTypes(), staleTime: Infinity });
+-  const catalogue = types.data;
+-  const label = useCallback((id: string) => catalogue?.find((t) => t.id === id)?.label ?? id, [catalogue]);
+   const page = q.data;
+ 
+   return (
+@@ -93,7 +75,7 @@ export function RunsPage() {
+         <Paper>
+           <List aria-label="Runs, newest first" disablePadding>
+             {page.items.map((r) => (
+-              <RunRow key={r.runId} run={r} label={label} />
++              <RunRow key={r.runId} run={r} />
+             ))}
+           </List>
+           <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", p: 1.5 }}>
+diff --git a/web/src/qa/l2-5-engine-doc.test.tsx b/web/src/qa/l2-5-engine-doc.test.tsx
+new file mode 100644
+index 0000000..de0bca4
+--- /dev/null
++++ b/web/src/qa/l2-5-engine-doc.test.tsx
+@@ -0,0 +1,101 @@
++// L2-5: REAL engine results documents (schema 1.3, run_scenario(...).to_dict() on the synthetic fixtures) through the
++// mapping and the new results-screen parts. Every number shown must be the document's field (or a unit conversion).
++//
++//   uv run --extra dev python web/e2e/l1-6-gen-engine-docs.py <dir>
++//   QA_ENGINE_DOCS=<dir> npm --prefix web test
++// Without QA_ENGINE_DOCS this suite is skipped (it says so).
++import { render, screen, within } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { resultsFromApi } from "../api/mapping";
++import type { ResultsData } from "../api/types";
++import { CoincidenceSection, CompositionSection, RepresentativeCasesSection, TimeConventionsSection } from "../features/results/ResultsDetails";
++import { ResultsSummary } from "../features/results/ResultsSummary";
++
++declare const process: { env: Record<string, string | undefined> };
++const nodeImport = (name: string) => import(/* @vite-ignore */ `node:${name}`);
++const DIR = process.env.QA_ENGINE_DOCS;
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++const docs: Record<string, Doc> = {};
++if (DIR) {
++  const { readdirSync, readFileSync } = (await nodeImport("fs")) as { readdirSync(p: string): string[]; readFileSync(p: string, e: "utf8"): string };
++  for (const f of readdirSync(DIR)) if (f.endsWith(".json")) docs[f.slice(0, -5)] = JSON.parse(readFileSync(`${DIR}/${f}`, "utf8"));
++}
++const names = Object.keys(docs).sort();
++const fmt = (v: number, d = 1) => v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
++const id = (x: string) => x;
++
++function renderAll(data: ResultsData) {
++  render(
++    <>
++      <ResultsSummary data={data} />
++      <CoincidenceSection hourly={data.coincidenceHourly} quarter={data.coincidence15min} definitions={data.definitions} />
++      <TimeConventionsSection t={data.timeConventions} />
++      <CompositionSection summary={data.compositionSummary} nRuns={data.nRuns} label={id} />
++      <RepresentativeCasesSection cases={data.representativeCases} label={id} />
++    </>,
++  );
++}
++
++describe.skipIf(!DIR)("L2-5 against real engine documents (QA_ENGINE_DOCS)", () => {
++  it("the documents are schema 1.3", () => {
++    expect(names.length).toBeGreaterThan(0);
++    for (const n of names) expect(docs[n].results.schema_version, n).toBe("1.3");
++  });
++
++  describe.each(names)("%s", (name) => {
++    const doc = docs[name];
++    const r = doc.results;
++    const data = resultsFromApi("qa", structuredClone(doc));
++
++    it("maps the 1.3 fields as written", () => {
++      for (const [k, key] of [["peak15minKw", "peak_15min_kw"], ["coincidenceHourly", "coincidence_factor_hourly"], ["coincidence15min", "coincidence_factor_15min"]] as const) {
++        const want = r.scalars?.[key];
++        if (want === undefined) expect(data[k]).toBeUndefined(); // derived_missing_optional_blocks: no scalars at all
++        else if (want === null) expect(data[k]).toBeNull();
++        else for (const s of ["mean", "p10", "p50", "p90", "min", "max", "n"] as const) expect(data[k]![s], `${key}.${s}`).toBe(want[s]);
++      }
++      expect(data.definitions).toEqual(r.definitions);
++      expect(data.timeConventions!.intervalStampVerified).toBe(r.time.interval_stamp_verified);
++      expect(data.representativeCases!.map((c) => c.name)).toEqual(Object.keys(r.representative_cases));
++      expect(data.compositionSummary!.byType.map((t) => t.name)).toEqual(Object.keys(r.composition_summary.by_building_type));
++    });
++
++    it("shows every new part with the document's numbers and no 'undefined' / 'NaN'", () => {
++      renderAll(data);
++      const body = document.body.textContent ?? "";
++      expect(body).not.toMatch(/undefined|NaN/);
++      const s = r.scalars;
++      if (!s) {
++        expect(screen.queryByRole("group", { name: /15-minute peak/i })).toBeNull();
++        expect(screen.queryByRole("region", { name: /peak at the same time/i })).toBeNull();
++      } else {
++        const q = screen.getByRole("group", { name: /15-minute peak/i });
++        expect(q).toHaveTextContent(`${fmt(s.peak_15min_kw.p50)} kW`);
++        if (r.n_runs > 1) expect(q).toHaveTextContent(`Range: ${fmt(s.peak_15min_kw.p10)} to ${fmt(s.peak_15min_kw.p90)} kW`);
++        const cf = screen.getByRole("group", { name: /coincidence factor \(hourly\)/i });
++        expect(cf).toHaveTextContent(fmt(s.coincidence_factor_hourly.p50, 2));
++        expect(cf).toHaveTextContent(r.definitions.coincidence_factor_hourly);
++      }
++      const time = screen.getByRole("region", { name: /time stamps/i });
++      expect(time).toHaveTextContent(/assumed to mark the start of its interval/i);
++      expect(time).toHaveTextContent(/not verified/i);
++      const cases = screen.getByRole("region", { name: /representative/i });
++      for (const c of Object.values(r.representative_cases) as Doc[]) expect(cases).toHaveTextContent(c.rule);
++      const hp = within(cases).getByRole("group", { name: /highest peak/i });
++      expect(hp).toHaveTextContent(`Hourly peak: ${fmt(r.representative_cases.high_peak.metrics.peak_kw)} kW`);
++      const comp = screen.getByRole("region", { name: /what was simulated/i });
++      for (const [t, v] of Object.entries(r.composition_summary.by_building_type) as [string, Doc][]) {
++        const row = within(comp).getByRole("row", { name: new RegExp(`^${t}\\b`) });
++        expect(row).toHaveTextContent(fmt(v.mean));
++      }
++    });
++  });
++});
++
++describe.runIf(!DIR)("L2-5 real engine documents", () => {
++  it("skipped: set QA_ENGINE_DOCS (see the header of this file)", () => {
++    expect(DIR).toBeUndefined();
++  });
++});
+diff --git a/web/src/test/schemaVersions.ts b/web/src/test/schemaVersions.ts
+new file mode 100644
+index 0000000..1963e43
+--- /dev/null
++++ b/web/src/test/schemaVersions.ts
+@@ -0,0 +1,15 @@
++// Test helper (L2-5): turn a schema 1.3 results document into what an older engine wrote.
++
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Doc = any;
++
++/** What a schema 1.2 document looks like: the 1.3 additions removed. */
++export function asSchema12(doc: Doc): Doc {
++  const r = doc.results;
++  doc.schema_version = r.schema_version = "1.2";
++  for (const k of ["peak_15min_kw", "coincidence_factor_hourly", "diversity_factor_hourly", "coincidence_factor_15min", "diversity_factor_15min"]) delete r.scalars[k];
++  for (const k of ["representative_cases", "composition_summary", "definitions"]) delete r[k];
++  for (const k of ["time_zone", "time_zone_note", "interval_stamp_assumed", "interval_stamp_note", "interval_stamp_verified", "interval_stamp_verified_note", "year"]) delete r.time[k];
++  for (const m of doc.metrics) for (const k of Object.keys(m)) if (!["run_index", "peak_kw", "annual_energy_kwh", "load_factor", "soft_score", "feasible"].includes(k)) delete m[k];
++  return doc;
++}

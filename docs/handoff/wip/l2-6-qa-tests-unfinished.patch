@@ -1,0 +1,570 @@
+diff --git a/api/tests/test_qa_l2_6_category_order.py b/api/tests/test_qa_l2_6_category_order.py
+new file mode 100644
+index 0000000..0b3aeba
+--- /dev/null
++++ b/api/tests/test_qa_l2_6_category_order.py
+@@ -0,0 +1,88 @@
++"""QA review of story L2-6 item 2: category order survives the HTTP paths (``config`` and ``composition`` bodies),
++storage, the run detail and the worker's rebuild of the engine config, not only the service call the builder used.
++"""
++
++from __future__ import annotations
++
++import copy
++import uuid
++from typing import Any
++
++import pytest
++from fastapi.testclient import TestClient
++from microgrid.community_load.synthetic.config import config_from_dict
++from microgrid.community_load.synthetic.run import RunCancelled
++
++from microgrid_api import worker
++from microgrid_api.db.models import Run
++from microgrid_api.main import create_app
++
++from .http_support import bearer, client_config, make_settings
++
++# Neither alphabetical, nor by length, nor the reverse of either.
++COMPOSITION_ORDER = ["mf_mid", "institutional_school", "sf_detached", "commercial_private", "mf_small"]
++
++
++@pytest.fixture
++def api(tmp_path, synthetic_dataset, tiny_config, monkeypatch):
++    s = make_settings(tmp_path, synthetic_dataset, tiny_config, max_total_buildings=200, max_ensemble_runs=50)
++    monkeypatch.setattr(worker, "_settings_override", s)
++    app = create_app(s)
++    app.state.enqueue = lambda run_id: None
++    with TestClient(app) as c:
++        yield c
++
++
++def _capture_worker_config(api: TestClient, rid: str, monkeypatch) -> dict[str, Any]:
++    seen: dict[str, Any] = {}
++
++    def capture(config, **_: Any):
++        seen["config"] = copy.deepcopy(config)
++        raise RunCancelled()
++
++    monkeypatch.setattr(worker, "run_scenario", capture)
++    worker.execute_run(rid, api.app.state.session_factory)
++    return seen["config"]
++
++
++def _stored_order(api: TestClient, rid: str) -> list[str]:
++    with api.app.state.session_factory() as s:
++        row = s.get(Run, uuid.UUID(rid))
++        assert row is not None
++        return list(row.composition_snapshot["composition"]["categories"])
++
++
++def test_composition_body_order_survives_storage_detail_and_worker(api, monkeypatch):
++    fixed = {"sf_detached": 2, "commercial_private": 1, "institutional_school": 1}
++    entries = [
++        {"building_type": t, "fixed_count": fixed[t]}
++        if t in fixed
++        else {"building_type": t, "min_fraction": 0.2, "max_fraction": 0.8}
++        for t in COMPOSITION_ORDER
++    ]
++    body = {"composition": {"name": "Order check", "total_buildings": 10, "building_types": entries, "max_runs": 4}}
++    r = api.post("/api/v1/runs", headers=bearer("alice"), json=body)
++    assert r.status_code == 202, r.text
++    rid = r.json()["id"]
++    assert _stored_order(api, rid) == COMPOSITION_ORDER
++    detail = api.get(f"/api/v1/runs/{rid}", headers=bearer("alice")).json()
++    assert list(detail["composition_snapshot"]["composition"]["categories"]) == COMPOSITION_ORDER
++    config = _capture_worker_config(api, rid, monkeypatch)
++    assert list(config["composition"]["categories"]) == COMPOSITION_ORDER
++    parsed = config_from_dict(config, source="<qa>")
++    assert list(parsed.composition.categories) == COMPOSITION_ORDER
++
++
++@pytest.mark.parametrize("reverse", [False, True])
++def test_config_body_order_survives_in_both_directions(api, tiny_config, monkeypatch, reverse):
++    cfg = client_config(tiny_config)
++    cats = cfg["composition"]["categories"]
++    order = list(cats)[::-1] if reverse else list(cats)
++    cfg["composition"]["categories"] = {k: cats[k] for k in order}
++    r = api.post("/api/v1/runs", headers=bearer("alice"), json={"config": cfg})
++    assert r.status_code == 202, r.text
++    rid = r.json()["id"]
++    assert _stored_order(api, rid) == order
++    config = _capture_worker_config(api, rid, monkeypatch)
++    assert list(config["composition"]["categories"]) == order
++    assert list(config_from_dict(config, source="<qa>").composition.categories) == order
+diff --git a/api/tests/test_qa_l2_6_csv.py b/api/tests/test_qa_l2_6_csv.py
+new file mode 100644
+index 0000000..54b7791
+--- /dev/null
++++ b/api/tests/test_qa_l2_6_csv.py
+@@ -0,0 +1,271 @@
++"""QA review of story L2-6 item 1 (schema 1.3 facts in the CSV metadata header): hostile and odd inputs in every new
++field, partial 1.3 documents, and a real engine 1.3 document end to end through the download endpoint.
++"""
++
++from __future__ import annotations
++
++import copy
++import json
++from typing import Any
++
++import pytest
++from fastapi.testclient import TestClient
++
++from microgrid_api import worker
++from microgrid_api.main import create_app
++from microgrid_api.services import csv_export
++
++from .http_support import bearer, client_config, make_settings
++from .test_l1_5_csv_download import _dl, _finish, _parse, _post, make_doc
++from .test_l2_6_csv_schema13 import make_doc_13
++
++NEW_KEYS = ("peak_hourly_kw", "peak_15min_kw", "coincidence_factor_hourly", "coincidence_factor_15min")
++TIME_13 = (
++    "time_zone",
++    "time_zone_note",
++    "interval_stamp_assumed",
++    "interval_stamp_note",
++    "interval_stamp_verified",
++    "interval_stamp_verified_note",
++    "year",
++)
++# Formula starts after every separator a spreadsheet may split on, line breaks of every kind, bidi overrides,
++# zero-width characters, a lone surrogate, NUL and a double quote.
++NASTY = (
++    '=cmd|"/c calc"!A1, +SUM(1);-2\t@x\r\n=1\n+2\r-3\x0b\x0c\x1c\x1d\x1e\x85  '
++    "‮⁦​﻿\ud800\x00 end"
++)
++
++
++@pytest.fixture
++def api(tmp_path, synthetic_dataset, tiny_config):
++    app = create_app(make_settings(tmp_path, synthetic_dataset, tiny_config))
++    app.state.enqueue = lambda run_id: None
++    with TestClient(app, raise_server_exceptions=False) as c:
++        yield c
++
++
++def _download(api, tiny_config, doc, resolution="hourly"):
++    rid = _post(api, client_config(tiny_config))
++    _finish(api, rid, doc)
++    r = _dl(api, rid, resolution)
++    assert r.status_code == 200, r.text[:500]
++    meta, header, rows = _parse(r.text)
++    return meta, header, rows, r.text
++
++
++def _assert_safe(text: str, n_meta: int) -> None:
++    for bad in ("\x00", "\x0b", "\x0c", "\x1c", "\x85", " ", " ", "‮", "⁦", "​", "﻿"):
++        assert bad not in text, repr(bad)
++    assert "\ud800" not in text
++    lines = text.split("\r\n")[:-1]
++    assert all("\n" not in line and "\r" not in line for line in lines)
++    assert sum(1 for line in lines if line.startswith("#")) == n_meta
++    for line in lines[:n_meta]:
++        assert '"' not in line
++        for sep in (",", ";", "\t"):
++            for cell in line.split(sep):
++                assert cell.lstrip()[:1] not in ("=", "+", "-", "@"), (line, cell)
++
++
++# --- hostile text in every new field ---------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("resolution", ["hourly", "15min"])
++def test_nasty_text_in_every_new_text_field(api, tiny_config, resolution):
++    doc = make_doc_13()
++    res = doc["results"]
++    for k in ("time_zone", "time_zone_note", "interval_stamp_assumed", "interval_stamp_note"):
++        res["time"][k] = NASTY
++    res["time"]["interval_stamp_verified_note"] = NASTY
++    res["definitions"] = {k: NASTY for k in ("peak_kw", "peak_15min_kw", "coincidence_factor_hourly",
++                                             "coincidence_factor_15min")}
++    meta, _, rows, text = _download(api, tiny_config, doc, resolution)
++    _assert_safe(text, len(meta))
++    for key in NEW_KEYS:
++        assert key in meta and "end" in meta[key]
++    assert "assumed, not verified" in meta["time_stamp_convention"]
++    assert rows
++
++
++def test_negative_and_extreme_numbers_never_start_a_formula_cell(api, tiny_config):
++    doc = make_doc_13()
++    sc = doc["results"]["scalars"]
++    sc["peak_kw"] = {"mean": -1.5, "p10": -1e308, "p50": -0.0, "p90": 1.7976931348623157e308, "n": 6}
++    sc["coincidence_factor_hourly"] = {"mean": -(10**300), "p10": 5e-324, "p50": -5e-324, "p90": 10**300, "n": 1}
++    sc["coincidence_factor_15min"] = {"mean": -2, "p10": -3, "p50": -4, "p90": -5, "n": -7}
++    meta, _, _, text = _download(api, tiny_config, doc)
++    _assert_safe(text, len(meta))
++    assert meta["peak_hourly_kw"].startswith("mean -1.5; P10 -1e+308, P50 -0.0, P90 1.7976931348623157e+308")
++    assert repr(-(10**300)) in meta["coincidence_factor_hourly"]
++
++
++@pytest.mark.parametrize(
++    "junk",
++    [
++        {"mean": {"deep": [[[{"x": 1}]]]}, "p10": [1, 2], "p50": None, "p90": "=1+1", "n": "6"},
++        {"mean": 1.0, "p10": None, "p50": None, "p90": None, "n": 6.0},
++        {"mean": 1.0, "p10": 2.0, "p50": 3.0, "p90": 4.0, "n": True},
++        {"mean": 1.0, "p10": 2.0, "p50": 3.0, "p90": 4.0, "n": None, "extra": "=HYPERLINK()"},
++        {"=evil": 1, "mean": 2.0},
++        [[["deep"]]],
++        "=cmd",
++        42,
++        True,
++        float("nan"),
++    ],
++)
++@pytest.mark.parametrize("key", ["peak_kw", "peak_15min_kw", "coincidence_factor_hourly", "coincidence_factor_15min"])
++def test_wrong_types_in_every_scalar_never_fail_and_never_leak(api, tiny_config, junk, key):
++    doc = make_doc_13()
++    doc["results"]["scalars"][key] = copy.deepcopy(junk)
++    meta, header, rows, text = _download(api, tiny_config, doc)
++    _assert_safe(text, len(meta))
++    line = meta[dict(zip(("peak_kw", "peak_15min_kw", "coincidence_factor_hourly", "coincidence_factor_15min"),
++                         NEW_KEYS, strict=True))[key]]
++    for leak in ("None", "nan", "NaN", "inf", "True", "deep", "HYPERLINK", "evil", "cmd", "{", "["):
++        assert leak not in line, line
++    assert len(rows) == 3
++
++
++@pytest.mark.parametrize("bad", [None, 0, "x", ["a"], {"time_zone": "UTC"}, True])
++def test_wrong_type_time_block_values(api, tiny_config, bad):
++    doc = make_doc_13()
++    for k in ("time_zone", "time_zone_note", "interval_stamp_assumed", "interval_stamp_note",
++              "interval_stamp_verified", "interval_stamp_verified_note"):
++        doc["results"]["time"][k] = bad
++    meta, _, rows, text = _download(api, tiny_config, doc)
++    _assert_safe(text, len(meta))
++    if not isinstance(bad, str):
++        assert meta["time_stamp_convention"] == csv_export.STAMP_CONVENTION_NOT_STATED
++        assert meta["time_zone"] == csv_export.TIME_ZONE_NOT_STATED
++        assert "interval_stamp_note" not in meta
++    assert len(rows) == 3
++
++
++def test_huge_text_in_a_new_field_stays_one_line(api, tiny_config):
++    doc = make_doc_13()
++    doc["results"]["definitions"]["coincidence_factor_hourly"] = ("a, =b; " * 20000) + "\n"
++    meta, _, _, text = _download(api, tiny_config, doc)
++    _assert_safe(text, len(meta))
++
++
++# --- partial 1.3 documents ------------------------------------------------------------------------------------------
++
++
++def test_only_time_keys_present_no_scalars(api, tiny_config):
++    doc = make_doc_13()
++    del doc["results"]["scalars"]
++    del doc["results"]["definitions"]
++    meta, _, _, _ = _download(api, tiny_config, doc)
++    assert not any(k in meta for k in NEW_KEYS)
++    assert "assumed, not verified" in meta["time_stamp_convention"]
++
++
++def test_only_scalars_present_no_time_keys_keeps_pre_13_time_wording(api, tiny_config):
++    doc = make_doc_13()
++    for k in TIME_13:
++        doc["results"]["time"].pop(k)
++    meta, _, _, _ = _download(api, tiny_config, doc)
++    assert meta["time_stamp_convention"] == csv_export.STAMP_CONVENTION_NOT_STATED
++    assert meta["time_zone"] == csv_export.TIME_ZONE_NOT_STATED
++    assert "interval_stamp_note" not in meta
++    assert meta["coincidence_factor_hourly"].startswith("mean 0.8;")
++
++
++def test_verified_false_without_assumed_key_never_claims_a_convention(api, tiny_config):
++    doc = make_doc_13()
++    doc["results"]["time"].pop("interval_stamp_assumed")
++    meta, _, _, _ = _download(api, tiny_config, doc)
++    assert meta["time_stamp_convention"] == csv_export.STAMP_CONVENTION_NOT_STATED
++    assert "verified" not in meta["time_stamp_convention"].replace("not stated", "")
++
++
++def test_no_definitions_gives_no_empty_brackets(api, tiny_config):
++    doc = make_doc_13()
++    del doc["results"]["definitions"]
++    meta, _, _, _ = _download(api, tiny_config, doc)
++    for key in NEW_KEYS:
++        assert "()" not in meta[key]
++    assert meta["coincidence_factor_15min"].endswith("across 6 runs")
++    assert "highest hourly average demand" in meta["peak_hourly_kw"]  # the built-in fallback for peak_kw only
++
++
++def test_n_runs_zero_still_refused_with_13_keys(api, tiny_config):
++    doc = make_doc_13()
++    doc["results"]["n_runs"] = 0
++    rid = _post(api, client_config(tiny_config))
++    _finish(api, rid, doc)
++    assert _dl(api, rid).status_code == 404
++
++
++def test_older_documents_header_is_byte_identical_apart_from_volatile_lines(api, tiny_config):
++    """A 1.2 document without scalars: the header and rows are exactly the pre-1.3 output (generated_at aside)."""
++    doc = make_doc()
++    doc["schema_version"] = doc["results"]["schema_version"] = "1.2"
++    meta, header, rows, _ = _download(api, tiny_config, doc)
++    assert list(meta)[-2:] == ["generated_at", "caveat"]
++    assert [k for k in meta if k.startswith(("peak", "coincidence", "interval"))] == []
++    assert header[0] == "timestamp" and len(rows) == 3
++
++
++# --- the real engine document, end to end ---------------------------------------------------------------------------
++
++
++def test_real_engine_13_document_header_values_equal_the_document(tmp_path, synthetic_dataset, tiny_config,
++                                                                  monkeypatch):
++    settings = make_settings(tmp_path, synthetic_dataset, tiny_config)
++    monkeypatch.setattr(worker, "_settings_override", settings)
++    app = create_app(settings)
++    app.state.enqueue = lambda run_id: None
++    with TestClient(app, raise_server_exceptions=False) as api:
++        rid = _post(api, client_config(tiny_config))
++        worker.execute_run(rid, app.state.session_factory)
++        doc = api.get(f"/api/v1/runs/{rid}/results", headers=bearer("alice")).json()
++        assert doc["results"]["schema_version"] == "1.3"
++        outs = {}
++        for resolution in ("hourly", "15min"):
++            r = _dl(api, rid, resolution)
++            assert r.status_code == 200, r.text
++            outs[resolution] = r.text
++
++        # The same document with every 1.3 key removed, through the same endpoint: rows and columns identical.
++        stripped = copy.deepcopy(doc)
++        res = stripped["results"]
++        for k in TIME_13:
++            res["time"].pop(k, None)
++        for k in ("peak_15min_kw", "coincidence_factor_hourly", "diversity_factor_hourly",
++                  "coincidence_factor_15min", "diversity_factor_15min"):
++            res["scalars"].pop(k, None)
++        res.pop("definitions", None)
++        rid2 = _post(api, client_config(tiny_config))
++        _finish(api, rid2, json.loads(json.dumps(stripped)))
++        for resolution in ("hourly", "15min"):
++            r2 = _dl(api, rid2, resolution)
++            assert r2.status_code == 200
++            _, h1, rows1 = _parse(outs[resolution])
++            _, h2, rows2 = _parse(r2.text)
++            assert h1 == h2 and rows1 == rows2
++
++    meta, _, _ = _parse(outs["hourly"])
++    sc, defs, t = doc["results"]["scalars"], doc["results"]["definitions"], doc["results"]["time"]
++    for key, src in zip(NEW_KEYS, ("peak_kw", "peak_15min_kw", "coincidence_factor_hourly",
++                                   "coincidence_factor_15min"), strict=True):
++        st = sc[src]
++        if st is None:
++            assert meta[key].startswith("not available"), meta[key]
++            continue
++        expected = f"mean {st['mean']!r}; P10 {st['p10']!r}, P50 {st['p50']!r}, P90 {st['p90']!r} across {st['n']} runs"
++        assert meta[key].startswith(expected), (meta[key], expected)
++        if src in defs:
++            assert csv_export.clean_text(defs[src]).replace('"', "'") in meta[key]
++    assert meta["interval_stamp_note"] == csv_export.neutralise(csv_export.clean_text(t["interval_stamp_note"]))
++    assert "taken to mark the start of its interval" in meta["time_stamp_convention"]
++    assert "assumed, not verified" in meta["time_stamp_convention"]
++    assert t["interval_stamp_verified_note"] in meta["time_stamp_convention"]
++    if t["time_zone"] is None:
++        assert meta["time_zone"] == csv_export.TIME_ZONE_NOT_STATED
++    # 15-minute download carries the same header facts.
++    meta_q, _, _ = _parse(outs["15min"])
++    for key in NEW_KEYS:
++        assert meta_q[key] == meta[key]
+diff --git a/api/tests/test_qa_l2_6_expiry.py b/api/tests/test_qa_l2_6_expiry.py
+new file mode 100644
+index 0000000..e4e2971
+--- /dev/null
++++ b/api/tests/test_qa_l2_6_expiry.py
+@@ -0,0 +1,193 @@
++"""QA review of story L2-6 item 3 (queued-run expiry): races, clock boundaries, hostile settings, and the design
++question "can a healthy run be expired while the queue is moving?".
++"""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime, timedelta
++
++import pytest
++
++from microgrid_api import reaper as reaper_cli
++from microgrid_api import worker
++from microgrid_api.config import ConfigurationError, Settings, load_settings
++from microgrid_api.db.models import Run, RunStatus
++from microgrid_api.services import runs as svc
++
++
++def _mk(session, cfg, status: RunStatus, *, created: datetime, started: datetime | None = None) -> uuid.UUID:
++    run = svc.create_run(session, cfg, trusted_data_paths=True)
++    run.status = status.value
++    run.created_at = created
++    run.started_at = started
++    session.commit()
++    return run.id
++
++
++def _status(session, rid: uuid.UUID) -> str:
++    session.expire_all()
++    row = session.get(Run, rid)
++    assert row is not None
++    return row.status
++
++
++# --- races ---------------------------------------------------------------------------------------------------------
++
++
++def test_run_cancelled_between_read_and_write_stays_cancelled(session, tiny_config, monkeypatch):
++    now = datetime.now(UTC)
++    rid = _mk(session, tiny_config, RunStatus.queued, created=now - timedelta(hours=3))
++    real_find = worker.find_stale_queued
++
++    def find_then_cancel(s, n):
++        ids = real_find(s, n)
++        assert ids == [rid]
++        svc.request_cancel(s, rid)  # the owner cancels after the reaper read the row
++        return ids
++
++    monkeypatch.setattr(worker, "find_stale_queued", find_then_cancel)
++    assert worker.expire_stale_queued(session, older_than_seconds=3600) == []
++    session.expire_all()
++    row = session.get(Run, rid)
++    assert row.status == "cancelled" and row.error_message is None
++
++
++def test_run_claimed_by_worker_between_read_and_write_runs_normally(session, session_factory, tiny_config, monkeypatch):
++    """A real claim (execute_run's atomic UPDATE) lands between the reaper's read and write: the reaper leaves it."""
++    now = datetime.now(UTC)
++    rid = _mk(session, tiny_config, RunStatus.queued, created=now - timedelta(hours=3))
++    real_find = worker.find_stale_queued
++
++    def find_then_claim(s, n):
++        ids = real_find(s, n)
++        with session_factory() as other:
++            other.execute(
++                worker.update(Run)
++                .where(Run.id == rid, Run.status == RunStatus.queued.value)
++                .values(status=RunStatus.running.value, started_at=worker._now())
++            )
++            other.commit()
++        return ids
++
++    monkeypatch.setattr(worker, "find_stale_queued", find_then_claim)
++    assert worker.expire_stale_queued(session, older_than_seconds=3600) == []
++    assert _status(session, rid) == "running"
++
++
++# --- clock boundaries (worker._now pinned) -------------------------------------------------------------------------
++
++
++def test_exactly_at_the_timeout_is_not_expired_one_microsecond_past_is(session, tiny_config, monkeypatch):
++    fixed = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++    monkeypatch.setattr(worker, "_now", lambda: fixed)
++    at = _mk(session, tiny_config, RunStatus.queued, created=fixed - timedelta(seconds=3600))
++    past = _mk(session, tiny_config, RunStatus.queued, created=fixed - timedelta(seconds=3600, microseconds=1))
++    assert worker.expire_stale_queued(session, older_than_seconds=3600) == [past]
++    assert _status(session, at) == "queued"
++
++
++def test_naive_stored_created_at_on_sqlite_compares_as_utc(session, tiny_config, monkeypatch):
++    """SQLite keeps no offset: a naive UTC value and an aware UTC value must give the same answer."""
++    fixed = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++    monkeypatch.setattr(worker, "_now", lambda: fixed)
++    naive_old = _mk(session, tiny_config, RunStatus.queued, created=(fixed - timedelta(seconds=3601)).replace(tzinfo=None))
++    naive_young = _mk(session, tiny_config, RunStatus.queued, created=(fixed - timedelta(seconds=10)).replace(tzinfo=None))
++    assert worker.expire_stale_queued(session, older_than_seconds=3600) == [naive_old]
++    assert _status(session, naive_young) == "queued"
++
++
++def test_expired_row_is_failed_with_finish_time_and_no_start_time(session, tiny_config, monkeypatch):
++    fixed = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
++    monkeypatch.setattr(worker, "_now", lambda: fixed)
++    rid = _mk(session, tiny_config, RunStatus.queued, created=fixed - timedelta(hours=2))
++    worker.expire_stale_queued(session, older_than_seconds=3600)
++    session.expire_all()
++    row = session.get(Run, rid)
++    assert row.status == "failed" and row.started_at is None and row.result is None
++    assert row.finished_at is not None and row.finished_at.replace(tzinfo=None) == fixed.replace(tzinfo=None)
++
++
++def test_reaper_pass_twice_is_idempotent(session, session_factory, tiny_config):
++    s = Settings(environment="test", queued_run_timeout_s=60)
++    rid = _mk(session, tiny_config, RunStatus.queued, created=datetime.now(UTC) - timedelta(hours=2))
++    assert worker.reap_and_expire(s, session_factory) == ([], [rid])
++    assert worker.reap_and_expire(s, session_factory) == ([], [])
++
++
++# --- message ---------------------------------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("seconds", [1, 59, 60, 61, 3600, 86400, 10**9])
++def test_message_is_plain_ascii_single_line_and_fits(seconds):
++    msg = worker.queued_expired_message(seconds)
++    assert msg.isascii() and "\n" not in msg and "\r" not in msg
++    assert len(msg) <= 500
++    assert msg[:1] not in "=+-@"
++    assert "never started" in msg and "start it again" in msg
++
++
++# --- the setting -----------------------------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("bad", ["0", "-7777", "soon", "1.5", "1e3", "-9999-secret-ish", ""])
++def test_bad_setting_error_never_prints_the_value(monkeypatch, bad):
++    monkeypatch.setenv("MICROGRID_QUEUED_RUN_TIMEOUT_S", bad)
++    with pytest.raises(ConfigurationError) as info:
++        load_settings(environment="test")
++    text = str(info.value)
++    assert "MICROGRID_QUEUED_RUN_TIMEOUT_S" in text
++    if len(bad) > 1:  # "0" also appears in the bound ("greater than 0"), which is not the value
++        assert bad not in text
++    assert "input_value" not in text
++    assert info.value.__cause__ is None and info.value.__context__ is None
++
++
++def test_absurdly_large_timeout_is_refused_at_start_or_the_reaper_still_works(session_factory, session, tiny_config):
++    """DEFECT: a timeout beyond the date range (about 3,170 years, e.g. 99999999999, which an operator may type as
++    "never" because 0 is refused) passes start-up, then every reaper pass raises OverflowError from
++    ``_now() - timedelta(...)``. Desired: refused loudly at start (like 0), or the pass simply expires nothing."""
++    try:
++        s = Settings(environment="test", queued_run_timeout_s=99_999_999_999)
++    except ConfigurationError:
++        return  # refused at start: acceptable
++    _mk(session, tiny_config, RunStatus.queued, created=datetime.now(UTC) - timedelta(hours=2))
++    reaped, expired = worker.reap_and_expire(s, session_factory)  # must not raise
++    assert expired == []
++
++
++def test_absurdly_large_timeout_reaper_cli_exits_cleanly(monkeypatch, capsys, settings):
++    """DEFECT (same cause): the one-shot reaper CLI ends in a traceback instead of a clean message or count."""
++    try:
++        s = Settings(environment="test", database_url=settings.database_url, queued_run_timeout_s=99_999_999_999)
++    except ConfigurationError:
++        return  # refused at start: acceptable
++    monkeypatch.setattr(worker, "_settings_override", s)
++    assert reaper_cli.main([]) in (0, 2)
++
++
++# --- design question: expiry counts from creation, so a moving queue can expire healthy runs ------------------------
++
++
++@pytest.mark.xfail(
++    strict=True,
++    reason="design question (L2-6 QA): expiry counts from creation, not from the last time the queue moved; with one "
++    "or two workers and runs of up to the 55-minute soft limit, a healthy run waiting behind others is expired",
++)
++def test_queued_run_is_not_expired_while_the_queue_is_moving(session, session_factory, tiny_config):
++    """Defaults: queued timeout 3600 s; task soft limit 3300 s (a run may legitimately take 55 minutes); client limit
++    4 active runs; WORKER_CONCURRENCY default 2 in deploy/worker-entrypoint.sh. Sequence with ONE worker slot busy:
++    alice queues runs A and B at t=0. A starts at once and takes 40 minutes; B then starts at t=40 and is running at
++    t=61 (both well inside the limits). C, queued by alice at t=0 too, has been waiting 61 minutes behind a queue that
++    moved 21 minutes ago (B started). Desired: C is NOT expired, because another run started within the timeout."""
++    now = datetime.now(UTC)
++    t0 = now - timedelta(minutes=61)
++    a = _mk(session, tiny_config, RunStatus.succeeded, created=t0, started=t0)
++    session.get(Run, a).finished_at = t0 + timedelta(minutes=40)
++    session.commit()
++    _mk(session, tiny_config, RunStatus.running, created=t0, started=t0 + timedelta(minutes=40))
++    c = _mk(session, tiny_config, RunStatus.queued, created=t0)
++    s = Settings(environment="test")  # all defaults: queued_run_timeout_s 3600
++    assert s.queued_run_timeout_s == 3600 and s.task_soft_time_limit_s == 3300
++    worker.reap_and_expire(s, session_factory)
++    assert _status(session, c) == "queued"
