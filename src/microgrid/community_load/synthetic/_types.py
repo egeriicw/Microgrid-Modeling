@@ -112,6 +112,11 @@ class NeighborhoodResult:
     residential_profile_15min: LoadProfile | None = None
     commercial_profile_15min: LoadProfile | None = None
     category_profiles: dict[str, LoadProfile] = field(default_factory=dict)
+    # Reported only (schema 1.3); they never feed back into feasibility, convergence or any other number. None when
+    # undefined or not computed (e.g. no 15-minute data, or a run built by hand). See aggregation.py for definitions.
+    peak_15min_kw: float | None = None
+    coincidence_factor_hourly: float | None = None
+    coincidence_factor_15min: float | None = None
 
 
 # ---------------------------------------------------------------------------
