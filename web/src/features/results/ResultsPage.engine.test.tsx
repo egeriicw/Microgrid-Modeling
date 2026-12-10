@@ -125,7 +125,7 @@ describe("charts from the engine's fields", () => {
     doc.results.envelopes["15min"] = null;
     doc.results.temperature["15min"] = null;
     await open(doc);
-    expect(screen.getByRole("button", { name: /15-minute/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^15-minute$/i })).toBeDisabled();
     expect(screen.getByText(/15-minute data is not available for this run/i)).toBeInTheDocument();
   });
 

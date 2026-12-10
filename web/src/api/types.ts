@@ -318,4 +318,18 @@ export interface ApiClient {
   getResults(runId: string): Promise<ResultsData>;
   /** `GET /runs`: the caller's runs, newest first (an admin sees everyone's). */
   listRuns(page?: { limit?: number; offset?: number; status?: RunState }): Promise<RunListPage>;
+  /**
+   * `GET /runs/{id}/download`: the run's load profiles as a CSV file (the server's bytes, unchanged). Rejects with
+   * ApiError (404 with the server's reason when there is nothing to export at this resolution).
+   */
+  downloadCsv(runId: string, resolution: CsvResolution): Promise<CsvFile>;
+}
+
+/** Load-profile resolutions the CSV download offers (API `resolution` query: "hourly" | "15min"). */
+export type CsvResolution = "hourly" | "15min";
+
+/** A downloaded CSV, ready to be saved under `filename`. */
+export interface CsvFile {
+  blob: Blob;
+  filename: string;
 }

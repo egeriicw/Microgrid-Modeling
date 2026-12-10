@@ -8,6 +8,7 @@ import { EChart } from "../../charts/EChart";
 import { DataUsedPanel } from "../run/DataUsedPanel";
 import { buildByTypeEnergyOption, buildByTypeHourlyOption, buildLoadDurationOption, buildSeasonalOption, buildSplitOption } from "./chartOptions";
 import { ChartCard } from "./ChartCard";
+import { DownloadSection } from "./DownloadSection";
 import { ResultsSummary } from "./ResultsSummary";
 import { byTypeTable, loadDurationTable, seasonalTable, splitTable } from "./tables";
 import { TimeSeriesChart } from "./TimeSeriesChart";
@@ -81,6 +82,8 @@ export function ResultsPage() {
           <ResultsSummary data={data} />
 
           <TimeSeriesChart results={data} weatherYear={wy} temperatureNote={data.temperatureNote} />
+
+          <DownloadSection runId={runId} hasQuarterHour={data.quarterHour !== null} />
 
           {ldc && data.loadDuration ? (
             <ChartCard
