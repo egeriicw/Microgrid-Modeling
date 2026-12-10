@@ -16,13 +16,14 @@ Convergence check (adaptive mode):
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from microgrid.community_load.synthetic import aggregation, feasibility, perturbation
+from microgrid.community_load.synthetic import aggregation, feasibility, perturbation, representative
 from microgrid.community_load.synthetic._types import (
     ArchetypePool,
     BuildingSelection,
@@ -198,6 +199,11 @@ def _run_single(
         cat: aggregation.aggregate_profiles([p for p in profiles if p.category == cat])
         for cat in dict.fromkeys(p.category for p in profiles)
     }
+    # Reported-only figures (schema 1.3), from this run's own building profiles while they are in memory (no
+    # building profile is kept after the run). Each profile is one building, multifamily units included (D7).
+    peak_15min_kw = aggregation.compute_peak_15min_kw(res_15, com_15)
+    cf_hourly = aggregation.compute_coincidence_factor(profiles, total_hourly) if profiles else float("nan")
+    cf_15min = aggregation.compute_coincidence_factor_15min(profiles)
 
     # --- Feasibility evaluation (Section 6) ---
     feasible, violations = feasibility.passes_hard_constraints(
@@ -232,6 +238,9 @@ def _run_single(
         residential_profile_15min=res_15,
         commercial_profile_15min=com_15,
         category_profiles=category_profiles,
+        peak_15min_kw=peak_15min_kw,
+        coincidence_factor_hourly=cf_hourly if math.isfinite(cf_hourly) else None,
+        coincidence_factor_15min=cf_15min,
     )
 
 
@@ -321,13 +330,8 @@ def _build_ensemble_result(
         }
 
     # Representative cases
-    representative_cases: dict[str, NeighborhoodResult] = {}
-    if feasible:
-        peaks_list = [r.peak_kw for r in feasible]
-        median_peak = float(np.median(peaks_list))
-        representative_cases["median"] = min(feasible, key=lambda r: abs(r.peak_kw - median_peak))
-        representative_cases["high_peak"] = max(feasible, key=lambda r: r.peak_kw)
-        representative_cases["low_load_factor"] = min(feasible, key=lambda r: r.load_factor)
+    # Representative cases: rules and selectors live in one table (representative.CASES), also used for the document
+    representative_cases = representative.select_cases(feasible)
 
     return EnsembleResult(
         runs=feasible,

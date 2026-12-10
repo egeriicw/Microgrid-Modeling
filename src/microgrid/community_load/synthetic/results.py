@@ -22,14 +22,20 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microgrid.community_load.synthetic import representative
 from microgrid.community_load.synthetic._types import EnsembleResult, NeighborhoodResult
+from microgrid.community_load.synthetic.config import CompositionConfig
 from microgrid.community_load.synthetic.temperature import UNITS as TEMPERATURE_UNITS
 from microgrid.community_load.synthetic.temperature import not_available
 
 # 1.1: adds ``temperature`` and ``units.temperature`` (FR-ENG-10).
 # 1.2: ``converged`` (top level and in ``convergence``) is true, false or null; null means a fixed-count run, where
 #      convergence is not checked (it used to read true).
-SCHEMA_VERSION = "1.2"
+# 1.3: additions only (no existing value changes): per-run ``peak_15min_kw``, coincidence and diversity factors
+#      (hourly and 15-minute) in each metrics row and in ``scalars``; ``representative_cases``;
+#      ``composition_summary``; ``definitions``; ``time.time_zone``/``time_zone_note``/``interval_stamp_assumed``/
+#      ``interval_stamp_note``/``interval_stamp_verified``/``interval_stamp_verified_note``/``year``.
+SCHEMA_VERSION = "1.3"
 PERCENTILES = (10, 50, 90)
 #: 15-minute and hourly energy must agree to this relative tolerance (float32 source data summed in float64).
 ENERGY_RTOL = 1e-5
@@ -76,6 +82,161 @@ def _stats(values: np.ndarray) -> dict[str, float | int]:
     }
 
 
+def _opt(x: float | None) -> float | None:
+    return None if x is None or not math.isfinite(x) else float(x)
+
+
+def _reciprocal(x: float | None) -> float | None:
+    return None if x is None or x == 0.0 else 1.0 / x
+
+
+def run_metrics_row(r: NeighborhoodResult) -> dict[str, Any]:
+    """One variation's scalar figures: the rows of the top-level ``metrics`` list and of ``representative_cases``.
+
+    The first six keys are the pre-1.3 row, unchanged. Added in 1.3 (null when undefined or not computed):
+
+    * ``peak_15min_kw``: the highest 15-minute average demand of the neighbourhood, kW (``peak_kw`` stays the
+      highest hourly average; this is not below ``peak_kw``, up to float rounding (about 1e-7 relative when the
+      load is flat within the peak hour)).
+    * ``coincidence_factor_hourly``: the neighbourhood's highest hourly demand divided by the sum of each sampled
+      building's own highest hourly demand (1 = all buildings peak in the same hour). A multifamily building is one
+      sampled unit multiplied by its unit count, so it counts as one building whose units peak together (D7).
+    * ``diversity_factor_hourly``: the reciprocal of the coincidence factor (1 or more).
+    * ``coincidence_factor_15min`` / ``diversity_factor_15min``: the same on 15-minute demand.
+    """
+    cf_h = _opt(r.coincidence_factor_hourly)
+    cf_q = _opt(r.coincidence_factor_15min)
+    return {
+        "run_index": int(r.run_index),
+        "peak_kw": float(r.peak_kw),
+        "annual_energy_kwh": float(r.annual_energy_kwh),
+        "load_factor": float(r.load_factor),
+        "soft_score": float(r.soft_score),
+        "feasible": bool(r.feasible),
+        "peak_15min_kw": _opt(r.peak_15min_kw),
+        "coincidence_factor_hourly": cf_h,
+        "diversity_factor_hourly": _reciprocal(cf_h),
+        "coincidence_factor_15min": cf_q,
+        "diversity_factor_15min": _reciprocal(cf_q),
+    }
+
+
+#: Added scalar keys (1.3); each is the ``_stats`` of the metrics-row value, or null if any variation lacks it.
+_ADDED_SCALARS = (
+    "peak_15min_kw",
+    "coincidence_factor_hourly",
+    "diversity_factor_hourly",
+    "coincidence_factor_15min",
+    "diversity_factor_15min",
+)
+
+#: Plain-language definitions written into ``results.definitions`` (1.3), next to the scalars they explain.
+_MF_ONE = "a multifamily building counts as one building whose units peak together"
+DEFINITIONS: dict[str, str] = {
+    "peak_15min_kw": "the highest 15-minute average demand of the neighbourhood in kW (the largest kWh in one "
+    "15-minute interval times 4); not below peak_kw, which is the highest hourly average",
+    "coincidence_factor_hourly": "the neighbourhood's highest hourly demand divided by the sum of each sampled "
+    f"building's own highest hourly demand (1 = all buildings peak in the same hour); {_MF_ONE}",
+    "diversity_factor_hourly": "the reciprocal of coincidence_factor_hourly (1 or more)",
+    "coincidence_factor_15min": "the neighbourhood's highest 15-minute demand divided by the sum of each sampled "
+    f"building's own highest 15-minute demand (1 = all buildings peak in the same 15 minutes); {_MF_ONE}",
+    "diversity_factor_15min": "the reciprocal of coincidence_factor_15min (1 or more)",
+    "diversity_factor_statistics": "the scalars of diversity_factor_hourly and diversity_factor_15min summarise "
+    "each variation's own reciprocal, so their mean is not 1 / mean coincidence factor",
+}
+
+_INTERVAL_NOTE = (
+    "Each 15-minute value keeps the time stamp of the source file. Each hourly value is the sum of the 15-minute "
+    "values whose stamps fall in the clock hour that starts at the hourly stamp. The stamps are interval starts "
+    "only if the source stamps each interval at its start, as the test data does. The real ResStock files stamp "
+    "each interval at its end (launch plan D1, not yet fixed): on such data each 15-minute value ends at its stamp, "
+    "and each hourly value covers from 15 minutes before its stamp to 45 minutes after it."
+)
+
+
+def time_conventions(index: pd.DatetimeIndex) -> dict[str, Any]:
+    """The ``time`` block's convention keys (1.3), stated from what the engine knows about ``index``.
+
+    ``time_zone``: the zone carried by the source time stamps, or null with the note "not stated" when they carry
+    none (the engine assumes nothing). ``interval_stamp_assumed``: "start", what the engine assumes when it bins
+    and builds axes (a stamp labels the clock hour that begins at it); the note says when that is not true of the
+    data (D1). ``interval_stamp_verified``: always false today, because the source convention is not checked.
+    ``year``: the calendar year of the first hourly stamp.
+    """
+    tz = index.tz
+    return {
+        "time_zone": None if tz is None else str(tz),
+        "time_zone_note": "not stated" if tz is None else "as carried by the source time stamps",
+        "interval_stamp_assumed": "start",
+        "interval_stamp_note": _INTERVAL_NOTE,
+        "interval_stamp_verified": False,
+        "interval_stamp_verified_note": "the engine does not check the source files' time-stamp convention yet",
+        "year": int(index[0].year),
+    }
+
+
+def _representative_cases(ensemble: EnsembleResult) -> dict[str, Any]:
+    """Each representative variation the ensemble selected: its rule, metrics, composition and hourly total (kW)."""
+    out: dict[str, Any] = {}
+    for name, r in ensemble.representative_cases.items():
+        out[name] = {
+            "rule": representative.RULES.get(name),
+            "run_index": int(r.run_index),
+            "metrics": run_metrics_row(r),
+            "composition": {str(k): int(v) for k, v in r.composition.counts.items()},
+            "hourly_total_kw": _clean(r.total_profile.to_numpy(dtype=float)),  # kWh per hour == average kW
+        }
+    return out
+
+
+def _composition_summary(runs: list[NeighborhoodResult], composition: CompositionConfig | None) -> dict[str, Any]:
+    """Per building type: the requested rule (from the config) and the min / mean / max count actually sampled.
+
+    Counts are the sampled composition of each accepted variation (``NeighborhoodResult.composition.counts``; a
+    type absent from a variation counts as 0). Without a config the requested rule and totals are null.
+    """
+    cats: list[str] = [] if composition is None else list(composition.categories)
+    for r in runs:
+        cats.extend(c for c in r.composition.counts if c not in cats)
+    sampled_sources: dict[str, str] = {}
+    for r in runs:
+        for sel in r.selections:
+            sampled_sources.setdefault(sel.category, sel.source)
+    by_type: dict[str, Any] = {}
+    for cat in cats:
+        spec = None if composition is None else composition.categories.get(cat)
+        requested: dict[str, Any] | None
+        if spec is None:
+            requested = None
+        elif spec.fixed_count is not None:
+            requested = {"rule": "fixed_count", "count": int(spec.fixed_count)}
+        else:
+            requested = {
+                "rule": "fraction_range",
+                "min_fraction": float(spec.min_fraction),
+                "max_fraction": float(spec.max_fraction),
+            }
+        counts = np.array([int(r.composition.counts.get(cat, 0)) for r in runs], dtype=float)
+        by_type[cat] = {
+            "source": spec.source if spec is not None else sampled_sources.get(cat),
+            "requested": requested,
+            "min": int(counts.min()),
+            "mean": float(counts.mean()),
+            "max": int(counts.max()),
+        }
+    return {
+        "total_buildings": None if composition is None else int(composition.total_buildings),
+        "method": None if composition is None else str(composition.method),
+        "by_building_type": by_type,
+    }
+
+
+def _optional_stats(values: list[float | None]) -> dict[str, float | int] | None:
+    if not values or any(v is None for v in values):
+        return None
+    return _stats(np.array(values, dtype=float))
+
+
 @dataclass
 class ResultsModel:
     """The computed results; ``to_dict()`` is the documented, versioned JSON shape."""
@@ -101,6 +262,9 @@ def _empty(temperature: dict[str, Any]) -> ResultsModel:
             "scalars": None,
             "energy_check": {"checked": False, "max_relative_difference": None, "tolerance": ENERGY_RTOL},
             "temperature": temperature,
+            "representative_cases": {},
+            "composition_summary": None,
+            "definitions": dict(DEFINITIONS),
         }
     )
 
@@ -167,11 +331,17 @@ def _check_temperature(temperature: dict[str, Any], time: dict[str, Any]) -> Non
             raise ValueError(f"temperature {res} series has {n_values} values but the load axis has {n_axis}")
 
 
-def build_results(ensemble: EnsembleResult, temperature: dict[str, Any] | None = None) -> ResultsModel:
+def build_results(
+    ensemble: EnsembleResult,
+    temperature: dict[str, Any] | None = None,
+    composition: CompositionConfig | None = None,
+) -> ResultsModel:
     """Compute the results document from the feasible runs of ``ensemble`` (see module docstring).
 
     ``temperature`` is the ``results.temperature`` block (``synthetic.temperature.build_temperature``); without
     it the block says explicitly that temperature was not computed. It never affects any load number.
+    ``composition`` (the run's ``cfg.composition``) supplies the requested rules of ``composition_summary``;
+    without it they are null.
     """
     temperature = not_available(_NOT_COMPUTED) if temperature is None else temperature
     runs: list[NeighborhoodResult] = list(ensemble.runs)
@@ -179,7 +349,7 @@ def build_results(ensemble: EnsembleResult, temperature: dict[str, Any] | None =
         return _empty(temperature)
 
     index = runs[0].total_profile.index
-    time = {"hourly": _axis(index, "hourly"), "15min": None}
+    time: dict[str, Any] = {"hourly": _axis(index, "hourly"), "15min": None}
     total_h = _stack([r.total_profile for r in runs], index, "hourly total")
     res_h = _stack([r.residential_profile for r in runs], index, "hourly residential")
     com_h = _stack([r.commercial_profile for r in runs], index, "hourly commercial")
@@ -259,15 +429,19 @@ def build_results(ensemble: EnsembleResult, temperature: dict[str, Any] | None =
     }
 
     # --- scalar metrics across runs ---
-    scalars = {
+    scalars: dict[str, Any] = {
         "peak_kw": _stats(np.array([r.peak_kw for r in runs], dtype=float)),
         "annual_energy_kwh": _stats(np.array([r.annual_energy_kwh for r in runs], dtype=float)),
         "load_factor": _stats(np.array([r.load_factor for r in runs], dtype=float)),
         "annual_energy_residential_kwh": _stats(res_h.sum(axis=1)),
         "annual_energy_commercial_kwh": _stats(com_h.sum(axis=1)),
     }
+    rows = [run_metrics_row(r) for r in runs]
+    for key in _ADDED_SCALARS:
+        scalars[key] = _optional_stats([row[key] for row in rows])
 
     _check_temperature(temperature, time)
+    time.update(time_conventions(pd.DatetimeIndex(index)))
     return ResultsModel(
         {
             "schema_version": SCHEMA_VERSION,
@@ -282,5 +456,8 @@ def build_results(ensemble: EnsembleResult, temperature: dict[str, Any] | None =
             "scalars": scalars,
             "energy_check": energy_check,
             "temperature": temperature,
+            "representative_cases": _representative_cases(ensemble),
+            "composition_summary": _composition_summary(runs, composition),
+            "definitions": dict(DEFINITIONS),
         }
     )

@@ -8,6 +8,7 @@ events. It adds no sampling or numerics of its own: results are exactly those of
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +20,7 @@ from microgrid.community_load.synthetic._types import ArchetypePool, EnsembleRes
 from microgrid.community_load.synthetic.config import ScenarioConfig, check_runnable, config_from_dict, config_to_dict
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck
 from microgrid.community_load.synthetic.pool_preview import preview_pools
-from microgrid.community_load.synthetic.results import SCHEMA_VERSION, ResultsModel, build_results
+from microgrid.community_load.synthetic.results import SCHEMA_VERSION, ResultsModel, build_results, run_metrics_row
 from microgrid.community_load.synthetic.temperature import build_temperature, check_declared_source
 
 Stage = Literal["building_pool", "running", "checking_convergence", "finished"]
@@ -58,15 +59,15 @@ def _tristate(value: bool | None) -> bool | None:
     return None if value is None else bool(value)
 
 
+def _finite_or_null(v: float) -> float | None:
+    """``float(v)``, or None when it is NaN or infinite (strict JSON has neither)."""
+    f = float(v)
+    return f if math.isfinite(f) else None
+
+
 def _metrics_row(r: NeighborhoodResult) -> dict[str, Any]:
-    return {
-        "run_index": int(r.run_index),
-        "peak_kw": float(r.peak_kw),
-        "annual_energy_kwh": float(r.annual_energy_kwh),
-        "load_factor": float(r.load_factor),
-        "soft_score": float(r.soft_score),
-        "feasible": bool(r.feasible),
-    }
+    """One row of ``metrics`` (definitions in ``results.run_metrics_row``, shared with ``representative_cases``)."""
+    return run_metrics_row(r)
 
 
 @dataclass
@@ -107,7 +108,8 @@ class RunResult:
             "converged": _tristate(e.converged),
             "n_attempted": int(e.n_attempted),
             "n_rejected": int(e.n_rejected),
-            "diversity_metrics": {k: float(v) for k, v in e.diversity_metrics.items()},
+            # A value that cannot exist (cv_peak of an all-zero neighbourhood is NaN) is null: strict JSON.
+            "diversity_metrics": {k: _finite_or_null(v) for k, v in e.diversity_metrics.items()},
             "convergence": {
                 "rule": self.config_snapshot.get("convergence", {}).get("rule", "legacy_window"),
                 "converged": _tristate(e.converged),
@@ -208,7 +210,7 @@ def run_scenario(
         config_snapshot=snapshot,
         pool_summary=pool_summary,
         # Temperature is read after the ensemble, from the files only; it never feeds back into the load numbers.
-        results=build_results(ens, build_temperature(cfg, ens.runs, dirs)),
+        results=build_results(ens, build_temperature(cfg, ens.runs, dirs), cfg.composition),
         datasets={
             product: {"dataset_id": ds_id, "load_basis": getattr(cfg.data, f"{product}_load_basis")}
             for product in ("resstock", "comstock")
