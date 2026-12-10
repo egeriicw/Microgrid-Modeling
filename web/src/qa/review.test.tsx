@@ -141,14 +141,14 @@ describe("QA: gaps found by mutation (survived the author's tests)", () => {
 
   it("band is drawn from P10 up to P90: base series reads p10, span is p90 - p10, P50 reads p50", () => {
     const series = generateDataset({ points: 96, seed: 1 });
-    const opt = buildTimeSeriesOption({ series, resolution: "15min", showBand: true, showTemperature: false }) as {
+    const opt = buildTimeSeriesOption({ results: { hourly: series, quarterHour: series }, resolution: "15min", showBand: true, showTemperature: false }) as {
       dataset: { source: Record<string, number[]> };
       series: { name: string; encode: { y: string } }[];
     };
     const y = Object.fromEntries(opt.series.map((s) => [s.name, s.encode.y]));
     expect(y["P10 (base)"]).toBe("p10");
     expect(y["Uncertainty band (P10 to P90)"]).toBe("span");
-    expect(y["P50 (the median run)"]).toBe("p50");
+    expect(y["P50 (the median at each time step, not a single run)"]).toBe("p50");
     opt.dataset.source.span.forEach((v, i) => expect(v).toBeCloseTo(series.p90[i] - series.p10[i]));
   });
 });

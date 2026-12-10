@@ -1,7 +1,8 @@
-// Data-table alternatives to each chart (keyboard and screen-reader friendly).
-import type { LoadSeries } from "../../api/types";
-import { SEASON_DEFS, sectorEnergyMwh, slotLabels } from "./chartOptions";
-import { dailySummary, loadDurationCurve, seasonalDailyProfile, SEASONS } from "./stats";
+// Data-table alternatives to each chart (keyboard and screen-reader friendly). The values are the engine's fields,
+// except the daily table, whose columns say they are worked out from the engine's hourly results.
+import { SEASONS, type BuildingTypeLoad, type Envelope, type LoadPart, type LoadSeries, type ResultsData, type Season } from "../../api/types";
+import { HOUR_LABELS, SEASON_DEFS, ldcPercent, sortedByEnergy } from "./chartOptions";
+import { dailySummary } from "./stats";
 
 export interface TableData {
   caption: string;
@@ -10,63 +11,57 @@ export interface TableData {
 }
 
 const WEATHER = (weatherYear: string) => `weather year ${weatherYear}`;
-const f1 = (v: number) => v.toFixed(1);
+const f1 = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : "no data");
 
-export function dailyTable(s: LoadSeries, weatherYear: string): TableData {
-  if (!s.temperature) {
-    return {
-      caption: `Daily load, ${WEATHER(weatherYear)}`,
-      columns: ["Date (local time)", "Mean load (kW)", "Peak load (kW)"],
-      rows: dailySummary(s.ts, s.total, null).map((r) => [r.date, f1(r.meanKw), f1(r.peakKw)]),
-    };
+/** From the engine's HOURLY series: each day's average and highest hourly mean (and average temperature). */
+export function dailyTable(hourly: LoadSeries, weatherYear: string): TableData {
+  const rows = dailySummary(hourly.ts, hourly.total, hourly.temperature);
+  const columns = ["Date (local time)", "Daily average of the hourly mean load (kW)", "Highest hourly mean load of the day (kW)"];
+  if (!hourly.temperature) {
+    return { caption: `Daily total load worked out from the hourly results, ${WEATHER(weatherYear)}`, columns, rows: rows.map((r) => [r.date, f1(r.meanKw), f1(r.peakKw)]) };
   }
   return {
-    caption: `Daily load and temperature, ${WEATHER(weatherYear)}`,
-    columns: ["Date (local time)", "Mean load (kW)", "Peak load (kW)", "Mean temperature (°C)"],
-    rows: dailySummary(s.ts, s.total, s.temperature).map((r) => [r.date, f1(r.meanKw), f1(r.peakKw), f1(r.meanTempC)]),
+    caption: `Daily total load and temperature worked out from the hourly results, ${WEATHER(weatherYear)}`,
+    columns: [...columns, "Daily average temperature (°C)"],
+    rows: rows.map((r) => [r.date, f1(r.meanKw), f1(r.peakKw), f1(r.meanTempC)]),
   };
 }
 
-export function loadDurationTable(s: LoadSeries, weatherYear: string): TableData {
-  const curves = [s.total, s.residential, s.commercial].map(loadDurationCurve);
+/** The engine's load-duration curve read at 10% steps of the hours (the first row is the highest hour). */
+export function loadDurationTable(ldc: Record<LoadPart, Envelope>, weatherYear: string): TableData {
+  const n = ldc.total.mean.length;
   const rows = Array.from({ length: 11 }, (_, k) => {
-    const pct = k * 10;
-    return [`${pct}`, ...curves.map((c) => f1(c.values[Math.round((pct / 100) * (c.values.length - 1))]))];
+    const i = k === 0 ? 0 : Math.min(n - 1, Math.max(0, Math.round((k / 10) * n) - 1));
+    return [ldcPercent(i, n).toFixed(1), f1(ldc.total.mean[i]), f1(ldc.total.p10[i]), f1(ldc.total.p90[i]), f1(ldc.residential.mean[i]), f1(ldc.commercial.mean[i])];
   });
   return {
-    caption: `Load-duration curve sampled every 10 percent of time, ${WEATHER(weatherYear)}`,
-    columns: ["Percent of time at or above", "Total (kW)", "Residential (kW)", "Commercial (kW)"],
+    caption: `Load-duration curve read every 10 percent of the hours, ${WEATHER(weatherYear)}`,
+    columns: ["Share of hours at or above (%)", "Total, mean (kW)", "Total, P10 (kW)", "Total, P90 (kW)", "Residential, mean (kW)", "Commercial, mean (kW)"],
     rows,
   };
 }
 
-export function seasonalTable(s: LoadSeries, weatherYear: string): TableData {
-  const prof = seasonalDailyProfile(s.ts, s.total);
-  const slots = prof.winter.length;
-  const perHour = slots / 24;
-  const labels = slotLabels(slots);
-  const rows = Array.from({ length: 24 }, (_, h) => [
-    labels[Math.round(h * perHour)],
-    ...SEASONS.map((season) => {
-      let sum = 0;
-      for (let k = 0; k < perHour; k++) sum += prof[season][Math.round(h * perHour) + k];
-      return f1(sum / perHour);
-    }),
-  ]);
+export function seasonalTable(seasonal: Record<LoadPart, Record<Season, Envelope>>, weatherYear: string): TableData {
   return {
-    caption: `Average daily profile of total load by season (hourly means), ${WEATHER(weatherYear)}`,
-    columns: ["Time of day (local time)", ...SEASONS.map((x) => `${SEASON_DEFS[x].name} (kW)`)],
-    rows,
+    caption: `Average daily profile of total load by season (mean across simulated neighbourhoods), ${WEATHER(weatherYear)}`,
+    columns: ["Hour of day (as recorded in the source data)", ...SEASONS.map((s) => `${SEASON_DEFS[s].name} (kW)`)],
+    rows: HOUR_LABELS.map((label, h) => [label, ...SEASONS.map((s) => f1(seasonal.total[s].mean[h]))]),
   };
 }
 
-export function splitTable(s: LoadSeries, weatherYear: string): TableData {
-  const e = sectorEnergyMwh(s);
-  const total = e.residential + e.commercial;
-  const row = (name: string, v: number) => [name, f1(v), `${((100 * v) / total).toFixed(1)}%`];
+export function splitTable(scalars: NonNullable<ResultsData["scalars"]>, weatherYear: string): TableData {
+  const row = (name: string, s: { p10: number; p50: number; p90: number }) => [name, f1(s.p50 / 1000), f1(s.p10 / 1000), f1(s.p90 / 1000)];
   return {
-    caption: `Annual energy by sector, ${WEATHER(weatherYear)}`,
-    columns: ["Sector", "Energy (MWh)", "Share"],
-    rows: [row("Residential", e.residential), row("Commercial", e.commercial)],
+    caption: `Annual energy by sector across the simulated neighbourhoods, ${WEATHER(weatherYear)}`,
+    columns: ["Sector", "Middle value, P50 (MWh)", "Low end, P10 (MWh)", "High end, P90 (MWh)"],
+    rows: [row("Residential", scalars.annualEnergyResidentialKwh), row("Commercial", scalars.annualEnergyCommercialKwh)],
+  };
+}
+
+export function byTypeTable(types: BuildingTypeLoad[], label: (name: string) => string, weatherYear: string): TableData {
+  return {
+    caption: `Annual energy by building type (average across simulated neighbourhoods), ${WEATHER(weatherYear)}`,
+    columns: ["Building type", "Data source", "Average annual energy (MWh)"],
+    rows: sortedByEnergy(types).map((t) => [label(t.name), t.source ?? "not reported", f1(t.meanAnnualEnergyKwh / 1000)]),
   };
 }

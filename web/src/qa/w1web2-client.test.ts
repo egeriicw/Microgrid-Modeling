@@ -117,7 +117,7 @@ describe("QA W1-WEB2: results document honesty", () => {
   it("reads a well-formed temperature block", async () => {
     const { c } = client(() => json(200, doc(ok)));
     await c.login("secret-key-0123456789");
-    expect(Array.from((await c.getResults(RUN_ID)).series.temperature!)).toEqual([5, 6]);
+    expect(Array.from((await c.getResults(RUN_ID)).hourly.temperature!)).toEqual([5, 6]);
   });
 
   // The schema says missing or non-finite temperature values are errors; the mapper turns them into NaN and the chart

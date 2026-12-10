@@ -2,14 +2,22 @@
 // Only renaming and reshaping: every number shown is computed by the engine/API.
 import type { components } from "./generated/openapi";
 import {
+  SEASONS,
   SEED_KEYS,
   TERMINAL_STATES,
   type BuildingType,
+  type BuildingTypeLoad,
   type Composition,
+  type ConvergenceInfo,
   type DataFiles,
+  type Envelope,
+  type LoadPart,
   type LoadSeries,
   type ProgressPayload,
   type ResultsData,
+  type RunSummary,
+  type Season,
+  type Spread,
   type RunEvent,
   type RunState,
   type RunStatus,
@@ -232,7 +240,10 @@ function f64(v: unknown, count: number, what: string): Float64Array {
   const out = new Float64Array(count);
   for (let i = 0; i < count; i++) {
     const x = v[i];
-    out[i] = typeof x === "number" ? x : Number.NaN; // the engine writes strict JSON; null would mean "no value"
+    // The engine writes strict JSON; null means "no value" (e.g. a season with no data) and becomes a gap.
+    if (x === null) out[i] = Number.NaN;
+    else if (typeof x === "number") out[i] = x;
+    else throw new Error(`results: ${what} has a non-numeric value at position ${i + 1}`);
   }
   return out;
 }
@@ -262,51 +273,176 @@ function wallClockMs(iso: string): number {
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], m[6] ? +m[6] : 0);
 }
 
-/** Map the results document (docs/reference/results-schema.md) to the chart series. Prefers 15-minute data. */
+/** An engine envelope `{mean_kw, p10_kw, p50_kw, p90_kw}` of `count` values. */
+function envelopeFrom(v: unknown, count: number, what: string): Envelope {
+  if (!isObj(v)) throw new Error(`results: ${what} is missing`);
+  return {
+    mean: f64(v.mean_kw, count, `${what} mean`),
+    p10: f64(v.p10_kw, count, `${what} P10`),
+    p50: f64(v.p50_kw, count, `${what} P50`),
+    p90: f64(v.p90_kw, count, `${what} P90`),
+  };
+}
+
+/** One resolution's load series: `time.<res>` + `envelopes.<res>` (+ `temperature.<res>` when available). */
+function seriesAt(r: Record<string, unknown>, res: "hourly" | "15min", temperatureAvailable: boolean): LoadSeries {
+  const time = (r.time as Record<string, unknown>)[res];
+  const envs = (r.envelopes as Record<string, unknown>)[res];
+  if (!isObj(time) || !isObj(envs)) throw new Error(`results: the ${res} time series is missing`);
+  const count = num(time.count);
+  const stepMin = num(time.step_minutes);
+  if (count === undefined || stepMin === undefined || typeof time.start !== "string") throw new Error(`results: incomplete ${res} time axis`);
+  const stepMs = stepMin * 60_000;
+  const t0 = wallClockMs(time.start);
+  const ts = new Float64Array(count);
+  for (let i = 0; i < count; i++) ts[i] = t0 + i * stepMs;
+  const total = envelopeFrom(envs.total, count, `${res} total`);
+  const t = r.temperature as Record<string, unknown> | undefined;
+  return {
+    ts,
+    stepMs,
+    total: total.mean,
+    residential: envelopeFrom(envs.residential, count, `${res} residential`).mean,
+    commercial: envelopeFrom(envs.commercial, count, `${res} commercial`).mean,
+    p10: total.p10,
+    p50: total.p50,
+    p90: total.p90,
+    temperature: temperatureAvailable && t ? strictF64(t[res], count, `temperature (${res})`) : null,
+  };
+}
+
+const SCALAR_KEYS = ["mean", "p10", "p50", "p90", "min", "max", "n"] as const;
+
+function spreadFrom(v: unknown, what: string): Spread {
+  if (!isObj(v)) throw new Error(`results: scalars.${what} is missing`);
+  const out = {} as Spread;
+  for (const k of SCALAR_KEYS) {
+    const x = num(v[k]);
+    if (x === undefined) throw new Error(`results: scalars.${what}.${k} is not a number`);
+    out[k] = x;
+  }
+  return out;
+}
+
+/** A summary block is optional: absent or null = not available (null returned); present but malformed = an error. */
+function optional<T>(v: unknown, read: (x: unknown) => T): T | null {
+  return v === undefined || v === null ? null : read(v);
+}
+
+const PARTS: readonly LoadPart[] = ["total", "residential", "commercial"];
+
+function convergenceFrom(doc: Record<string, unknown>): ConvergenceInfo {
+  const c = doc.convergence;
+  if (!isObj(c)) return { state: "not_checked", notCheckedBecause: "not_reported", rule: null };
+  const rule = strOrNull(c.rule);
+  // The run's mode is read, never inferred: an adaptive run can also end with no check (too few runs for one).
+  const snap = doc.config_snapshot;
+  const ens = isObj(snap) && isObj(snap.ensemble) ? snap.ensemble : null;
+  const mode = ens?.mode === "fixed" || ens?.mode === "adaptive" ? ens.mode : null;
+  const noChecks = Array.isArray(c.checks) && c.checks.length === 0;
+  // Fixed size: no convergence check runs. The engine writes converged=true (schema 1.1) or null (1.2): both "not checked".
+  if (mode === "fixed") return { state: "not_checked", notCheckedBecause: "fixed", rule };
+  if (noChecks) return { state: "not_checked", notCheckedBecause: mode === "adaptive" ? "no_check_reached" : "not_reported", rule };
+  if (c.converged === true) return { state: "converged", notCheckedBecause: null, rule };
+  if (c.converged === false) return { state: "not_converged", notCheckedBecause: null, rule };
+  return { state: "not_checked", notCheckedBecause: "not_reported", rule };
+}
+
+/**
+ * Map the results document (docs/reference/results-schema.md) to the screen's data. Renaming only: the hourly and
+ * 15-minute series, load-duration curves, seasonal profiles, scalars and per-type loads are the engine's own fields.
+ */
 export function resultsFromApi(runId: string, doc: unknown): ResultsData {
   if (!isObj(doc) || !isObj(doc.results)) throw new Error("results: the document has no results block");
   const r = doc.results;
   if (!isObj(r.time) || !isObj(r.envelopes)) {
     throw new Error(num(r.n_runs) === 0 ? "This run has no feasible runs, so there is no time series to show." : "results: no time series in the document");
   }
-  const res = isObj(r.time["15min"]) && isObj(r.envelopes["15min"]) ? "15min" : "hourly";
-  const time = r.time[res];
-  const envs = r.envelopes[res];
-  if (!isObj(time) || !isObj(envs)) throw new Error("results: no time series in the document");
-  const count = num(time.count);
-  const stepMin = num(time.step_minutes);
-  if (count === undefined || stepMin === undefined || typeof time.start !== "string") throw new Error("results: incomplete time axis");
-  const env = (k: string): Record<string, unknown> => {
-    const e = envs[k];
-    if (!isObj(e)) throw new Error(`results: envelope ${k} is missing`);
-    return e;
-  };
-  const stepMs = stepMin * 60_000;
-  const t0 = wallClockMs(time.start);
-  const ts = new Float64Array(count);
-  for (let i = 0; i < count; i++) ts[i] = t0 + i * stepMs;
-  const total = env("total");
-  const series: LoadSeries = {
-    ts,
-    stepMs,
-    total: f64(total.mean_kw, count, "total mean"),
-    residential: f64(env("residential").mean_kw, count, "residential mean"),
-    commercial: f64(env("commercial").mean_kw, count, "commercial mean"),
-    p10: f64(total.p10_kw, count, "total P10"),
-    p50: f64(total.p50_kw, count, "total P50"),
-    p90: f64(total.p90_kw, count, "total P90"),
-    temperature: null,
-  };
   // Temperature (schema 1.1): always present in 1.1; a 1.0 document without it counts as not available.
   const t = r.temperature;
   let temperatureNote: string | null = null;
+  let tempOk = false;
   if (!isObj(t)) {
     temperatureNote = "these results use schema 1.0, which has no temperature";
   } else if (t.available !== true) {
     temperatureNote = typeof t.reason === "string" && t.reason ? t.reason : "the results do not say why";
   } else {
     if (t.units !== "degC") throw new Error(`results: temperature units ${String(t.units)} are not degC`);
-    series.temperature = strictF64(t[res], count, `temperature (${res})`);
+    tempOk = true;
   }
-  return { runId, weatherYear: weatherYearFrom(doc.datasets), calibrationStatus: null, series, temperatureNote };
+  const hourly = seriesAt(r, "hourly", tempOk);
+  const quarterHour = isObj(r.time["15min"]) || isObj(r.envelopes["15min"]) ? seriesAt(r, "15min", tempOk) : null;
+  const hours = hourly.ts.length;
+
+  const loadDuration = optional(r.load_duration, (v) => {
+    if (!isObj(v)) throw new Error("results: load-duration block is not an object");
+    const h = v.hourly;
+    if (!isObj(h)) throw new Error("results: load-duration hourly block is missing");
+    return Object.fromEntries(PARTS.map((p) => [p, envelopeFrom(h[p], hours, `load-duration ${p}`)])) as Record<LoadPart, Envelope>;
+  });
+  const seasonal = optional(r.seasonal_daily, (v) => {
+    const profiles = isObj(v) ? v.profiles : undefined;
+    if (!isObj(profiles)) throw new Error("results: seasonal profiles are missing");
+    return Object.fromEntries(
+      PARTS.map((p) => {
+        const byPart = profiles[p];
+        if (!isObj(byPart)) throw new Error(`results: seasonal ${p} profile is missing`);
+        return [p, Object.fromEntries(SEASONS.map((s) => [s, envelopeFrom(byPart[s], 24, `seasonal ${p} ${s}`)]))];
+      }),
+    ) as Record<LoadPart, Record<Season, Envelope>>;
+  });
+  const scalars = optional(r.scalars, (v) => {
+    if (!isObj(v)) throw new Error("results: scalars block is not an object");
+    return {
+      peakKw: spreadFrom(v.peak_kw, "peak_kw"),
+      annualEnergyKwh: spreadFrom(v.annual_energy_kwh, "annual_energy_kwh"),
+      loadFactor: spreadFrom(v.load_factor, "load_factor"),
+      annualEnergyResidentialKwh: spreadFrom(v.annual_energy_residential_kwh, "annual_energy_residential_kwh"),
+      annualEnergyCommercialKwh: spreadFrom(v.annual_energy_commercial_kwh, "annual_energy_commercial_kwh"),
+    };
+  });
+  const byType = optional(r.by_building_type, (v) => {
+    if (!isObj(v)) throw new Error("results: by_building_type is not an object");
+    return Object.entries(v).map(([name, x]): BuildingTypeLoad => {
+      if (!isObj(x)) throw new Error(`results: building type ${name} is not an object`);
+      const e = num(x.mean_annual_energy_kwh);
+      if (e === undefined) throw new Error(`results: building type ${name} has no mean_annual_energy_kwh`);
+      return { name, source: strOrNull(x.source), meanAnnualEnergyKwh: e, hourly: envelopeFrom(x.hourly, hours, `building type ${name}`) };
+    });
+  });
+  const nRuns = num(r.n_runs);
+  if (nRuns === undefined) throw new Error("results: n_runs is missing");
+  return {
+    runId,
+    weatherYear: weatherYearFrom(doc.datasets),
+    calibrationStatus: null,
+    hourly,
+    quarterHour,
+    temperatureNote,
+    nRuns,
+    nRejected: num(doc.n_rejected) ?? null,
+    convergence: convergenceFrom(doc),
+    scalars,
+    loadDuration,
+    seasonal,
+    byType,
+  };
+}
+
+/** The API stores UTC. SQLite returns its stamps without a zone: mark those as UTC so no browser reads them as local. */
+export function utcStamp(iso: string): string {
+  return /(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`;
+}
+
+/** One `GET /runs` item (RunOut) -> RunSummary. */
+export function runSummaryFromApi(r: RunOut): RunSummary {
+  if (!STATES.includes(r.status)) throw new Error(`unexpected run status from the API: ${String(r.status)}`);
+  return {
+    runId: r.id,
+    state: r.status,
+    createdAt: utcStamp(r.created_at),
+    finishedAt: r.finished_at ? utcStamp(r.finished_at) : null,
+    owner: r.owner ?? null,
+    errorMessage: r.error_message ?? null,
+  };
 }

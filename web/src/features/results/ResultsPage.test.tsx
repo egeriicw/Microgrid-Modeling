@@ -60,35 +60,41 @@ describe("results screen", () => {
     expect(screen.queryByRole("progressbar", { name: /loading results/i })).not.toBeInTheDocument();
   });
 
-  it("renders time series, load-duration, seasonal profile and residential/commercial split", async () => {
+  it("renders time series, load-duration, seasonal profile, residential/commercial split and per-type views", async () => {
     await open();
     expect(screen.getByRole("heading", { name: /load over the year/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /load-duration curve/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /seasonal daily profile/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /residential and commercial split/i })).toBeInTheDocument();
-    expect(screen.getAllByRole("img")).toHaveLength(4);
+    expect(screen.getByRole("heading", { name: /which building types drive the load/i })).toBeInTheDocument();
+    expect(screen.getAllByRole("img")).toHaveLength(6);
   });
 
-  it("toggles hourly / 15-minute resolution", async () => {
+  it("toggles daily / hourly / 15-minute resolution (daily first: a full year of hourly lines is unreadable)", async () => {
     const user = userEvent.setup();
     await open();
-    const hourly = screen.getByRole("button", { name: /hourly/i });
+    const daily = screen.getByRole("button", { name: /^daily$/i });
+    const hourly = screen.getByRole("button", { name: /^hourly$/i });
     const quarter = screen.getByRole("button", { name: /15-minute/i });
-    expect(hourly).toHaveAttribute("aria-pressed", "true"); // hourly by default: 15-minute lines are unreadable at full-year zoom
+    expect(daily).toHaveAttribute("aria-pressed", "true");
     await user.click(quarter);
     expect(quarter).toHaveAttribute("aria-pressed", "true");
     expect(hourly).toHaveAttribute("aria-pressed", "false");
+    expect(daily).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("starts with Total and its uncertainty band; residential, commercial and temperature are opt-in (U4)", async () => {
+  it("starts with Total; the band shows in the hourly view; residential, commercial and temperature are opt-in (U4)", async () => {
     const user = userEvent.setup();
     await open();
     const chart = () => screen.getByRole("img", { name: /load over the year/i });
-    expect(chart()).toHaveAccessibleName(/load over the year: total, with the uncertainty band, weather year/i);
+    expect(chart()).toHaveAccessibleName(/load over the year \(daily average and highest hour\): total, weather year/i);
+    expect(Number(chart().getAttribute("data-series"))).toBe(2); // daily average + highest hour, no band
+    await user.click(screen.getByRole("button", { name: /^hourly$/i }));
+    expect(chart()).toHaveAccessibleName(/load over the year \(hourly\): total, with the uncertainty band, weather year/i);
     const band = screen.getByRole("checkbox", { name: "Uncertainty band (P10 to P90)" });
     expect(band).toBeChecked();
     expect(band).toHaveAccessibleDescription(
-      "The shaded band covers the middle 80% of the sampled neighbourhoods: 1 in 10 runs fall below it and 1 in 10 above it. The white dashed line inside it is P50, the median run.",
+      "At each time step the shaded band runs from the 10th to the 90th percentile of the simulated neighbourhoods. The white dashed line inside it is P50, the median at each time step (not a single run).",
     );
     for (const name of ["Residential", "Commercial", "Temperature"]) expect(screen.getByRole("checkbox", { name })).not.toBeChecked();
     const base = Number(chart().getAttribute("data-series")); // band base + band + P50 + Total
@@ -128,7 +134,7 @@ describe("results screen", () => {
       ...base,
       getResults: async (id) => {
         const r = await base.getResults(id);
-        return { ...r, weatherYear: null, calibrationStatus: null, series: { ...r.series, temperature: null } };
+        return { ...r, weatherYear: null, calibrationStatus: null, hourly: { ...r.hourly, temperature: null }, quarterHour: { ...r.quarterHour!, temperature: null } };
       },
     };
     await renderApp({ route: "/results/demo-run", role: "client", client });
@@ -147,7 +153,7 @@ describe("results screen", () => {
       ...base,
       getResults: async (id) => {
         const r = await base.getResults(id);
-        return { ...r, temperatureNote: reason, series: { ...r.series, temperature: null } };
+        return { ...r, temperatureNote: reason, hourly: { ...r.hourly, temperature: null }, quarterHour: { ...r.quarterHour!, temperature: null } };
       },
     };
     const { container } = await renderApp({ route: "/results/demo-run", role: "client", client });

@@ -100,8 +100,14 @@ describe("mock ApiClient (mirrors the real API's rules)", () => {
     const r = await c.getResults(DEMO_RUN_ID);
     expect(r.weatherYear).toBe("AMY2018");
     expect(r.calibrationStatus).toMatch(/not calibrated/i);
-    expect(r.series.ts).toHaveLength(96 * 8);
-    expect(r.series.total[0]).toBeCloseTo(r.series.residential[0] + r.series.commercial[0], 6);
+    expect(r.quarterHour!.ts).toHaveLength(96 * 8);
+    expect(r.hourly.ts).toHaveLength(24 * 8);
+    expect(r.hourly.total[0]).toBeCloseTo(r.hourly.residential[0] + r.hourly.commercial[0], 6);
+    // Served through the same engine-document mapping as the real API: every summary block is present.
+    expect(r.scalars).not.toBeNull();
+    expect(r.loadDuration).not.toBeNull();
+    expect(r.seasonal).not.toBeNull();
+    expect(r.byType!.map((t) => t.name)).toEqual(["sf", "mf", "office", "retail"]);
   });
 
   it("reports each role's session like GET /me: permissions, run inputs, seeds and limits", async () => {

@@ -78,7 +78,11 @@ export function ChartCard({ title, subtitle, controls, table, children }: Props)
       {subtitle && <Typography variant="body2" color="text.secondary">{subtitle}</Typography>}
       {controls && <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "center", my: 1 }}>{controls}</Box>}
       {children}
-      <FormControlLabel control={<Checkbox checked={showTable} onChange={(e) => setShowTable(e.target.checked)} />} label="Show data table" />
+      {/* The accessible name says which chart (several of these are on one page); it starts with the visible words. */}
+      <FormControlLabel
+        control={<Checkbox checked={showTable} onChange={(e) => setShowTable(e.target.checked)} slotProps={{ input: { "aria-label": `Show data table: ${title}` } }} />}
+        label="Show data table"
+      />
       {showTable && <DataTable data={table()} />}
     </Paper>
   );
