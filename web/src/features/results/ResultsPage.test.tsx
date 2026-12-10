@@ -75,7 +75,7 @@ describe("results screen", () => {
     await open();
     const daily = screen.getByRole("button", { name: /^daily$/i });
     const hourly = screen.getByRole("button", { name: /^hourly$/i });
-    const quarter = screen.getByRole("button", { name: /15-minute/i });
+    const quarter = screen.getByRole("button", { name: /^15-minute$/i });
     expect(daily).toHaveAttribute("aria-pressed", "true");
     await user.click(quarter);
     expect(quarter).toHaveAttribute("aria-pressed", "true");

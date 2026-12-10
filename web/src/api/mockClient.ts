@@ -1,6 +1,7 @@
 // Mock ApiClient driven by fixtures, for tests and offline work (VITE_API_MODE=mock). It plays the server's part
 // for roles (401/403/404) with the SAME rules and shapes as the real API (api/src/microgrid_api/routers/runs.py),
 // so the UI is exercised against realistic behaviour. All HTTP lives in src/api/httpClient.ts.
+import { buildCsvFromDocument, csvFallbackName } from "./csvFormat";
 import { BUILDING_TYPES, FILTER_OPTIONS, FULL_YEAR_POINTS, generateResultsDocument } from "./fixtures";
 import { applyProgress, isTerminal, resultsFromApi } from "./mapping";
 import { MAX_NAME, hasForbiddenNameChar, pyBlank, pyLength } from "./serverText";
@@ -9,6 +10,7 @@ import {
   SEED_KEYS,
   type ApiClient,
   type Composition,
+  type CsvResolution,
   type DataFiles,
   type Limits,
   type ResultsData,
@@ -176,6 +178,8 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
   let counter = 0;
   let seedCounter = 1000;
   let cached: ResultsData | null = null;
+  let cachedDoc: Record<string, unknown> | null = null;
+  const resultsDocument = () => (cachedDoc ??= generateResultsDocument({ points, seed: 2018 }));
 
   const need = (): Session => {
     if (!session) throw new ApiError(401, "Sign in first.");
@@ -190,7 +194,7 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
   const results = (runId: string): ResultsData => {
     // An engine-shaped results document, read by the SAME mapping as the real API's (no shortcut for the mock).
     cached ??= {
-      ...resultsFromApi(runId, generateResultsDocument({ points, seed: 2018 })),
+      ...resultsFromApi(runId, resultsDocument()),
       calibrationStatus: "Not calibrated: no site data uploaded for this run",
     };
     return { ...cached, runId };
@@ -349,6 +353,25 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
       const r = record(runId);
       if (r.cancelled || !r.started || r.completed < r.maxRuns) throw new ApiError(404, "results not available");
       return results(runId);
+    },
+    async downloadCsv(runId: string, resolution: CsvResolution) {
+      // Same access and availability rules as getResults; the file is built in the server's layout (csvFormat.ts).
+      need();
+      const r = runId === DEMO_RUN_ID ? null : record(runId);
+      if (r && (r.cancelled || !r.started || r.completed < r.maxRuns)) throw new ApiError(404, "results not available");
+      let text: string;
+      try {
+        text = buildCsvFromDocument(resultsDocument(), {
+          runId,
+          resolution,
+          config: r ? r.config : { scenario: { name: "Demo results (synthetic data)" } },
+          dataFiles: MOCK_DATA_FILES,
+          generatedAt: new Date(),
+        });
+      } catch (e) {
+        throw new ApiError(404, e instanceof Error ? e.message : "results not available");
+      }
+      return { blob: new Blob([text], { type: "text/csv;charset=utf-8" }), filename: csvFallbackName(runId, resolution) };
     },
     async listRuns(page: { limit?: number; offset?: number; status?: RunState } = {}) {
       const s = need();

@@ -3,8 +3,9 @@
 // (gone when the tab closes), never localStorage. All HTTP in the app goes through this file.
 import type { components } from "./generated/openapi";
 import { buildingTypesFromApi, compositionToApi, resultsFromApi, runEventFrom, runStatusFromApi, runSummaryFromApi, sessionFromMe } from "./mapping";
+import { csvFallbackName, filenameFromDisposition } from "./csvFormat";
 import { SseParser } from "./sse";
-import { ApiError, type ApiClient, type BuildingType, type FieldError, type RunEvent, type RunListPage, type RunRequest, type RunState, type Session } from "./types";
+import { ApiError, type ApiClient, type BuildingType, type CsvFile, type CsvResolution, type FieldError, type RunEvent, type RunListPage, type RunRequest, type RunState, type Session } from "./types";
 
 type Schemas = components["schemas"];
 
@@ -12,6 +13,7 @@ export const KEY_STORAGE = "microgrid.apiKey";
 const API_KEY_PATTERN = /^[\x21-\x7e]+$/;
 const BAD_KEY_MESSAGE =
   "That API key contains characters a key cannot have (spaces, line breaks or non-English letters). Copy the key again and paste only the key.";
+const NOT_A_DATA_FILE = "The server did not return a data file. Please try again; if it keeps happening, tell whoever runs this service.";
 /** The stream answered 200 but is not an event stream (e.g. a proxy or login page): retrying will not help. */
 class NotAStream extends ApiError {}
 
@@ -250,6 +252,23 @@ export class HttpApiClient implements ApiClient {
     const out = await this.json<Schemas["RunList"]>(`/runs${qs ? `?${qs}` : ""}`);
     if (!out || !Array.isArray(out.items)) throw new ApiError(0, "The list of runs from the server could not be read.");
     return { items: out.items.map(runSummaryFromApi), total: out.total, limit: out.limit, offset: out.offset };
+  }
+
+  async downloadCsv(runId: string, resolution: CsvResolution): Promise<CsvFile> {
+    // Fetched (not a plain link) because the key must travel in the Authorization header, never in a URL.
+    const res = await this.send(this.runPath(runId, `/download?resolution=${encodeURIComponent(resolution)}`));
+    // A 200 that is not CSV (a proxy's sign-in or error page) is not the numbers: never save it as a .csv.
+    if (!/^text\/csv\s*(;|$)/i.test(res.headers.get("content-type") ?? "")) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new ApiError(0, NOT_A_DATA_FILE);
+    }
+    let blob: Blob;
+    try {
+      blob = await res.blob();
+    } catch {
+      throw new ApiError(0, "The download was interrupted before the whole file arrived. Try again.");
+    }
+    return { blob, filename: filenameFromDisposition(res.headers.get("content-disposition"), csvFallbackName(runId, resolution)) };
   }
 
   async watchRun(runId: string, onEvent: (e: RunEvent) => void, signal: AbortSignal): Promise<void> {
