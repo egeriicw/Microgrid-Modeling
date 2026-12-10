@@ -41,7 +41,7 @@ import pandas as pd
 
 from microgrid.community_load.synthetic._types import NeighborhoodResult
 from microgrid.community_load.synthetic.config import ScenarioConfig
-from microgrid.community_load.synthetic.loader import load_building_profile
+from microgrid.community_load.synthetic.loader import building_column_names, load_building_profile
 
 UNITS = "degC"
 #: Two buildings' series closer than this (deg C, everywhere) count as the same weather. Placeholder chosen by the
@@ -186,13 +186,22 @@ def _from_buildings(
     worst = 0.0
     for source, bldg_id in keys:
         where = f"building {source}/{bldg_id}"
-        df = load_building_profile(bldg_id, source, data_dirs, cfg.data.upgrade, cfg.data.state)
-        if col not in df.columns:
-            hints = [c for c in df.columns if "temp" in str(c).lower() or "drybulb" in str(c).lower()]
+        names = building_column_names(bldg_id, source, data_dirs, cfg.data.upgrade, cfg.data.state)  # schema only
+        if col not in names:
+            hints = [c for c in names if "temp" in str(c).lower() or "drybulb" in str(c).lower()]
             raise ValueError(
                 f"temperature column {col!r} not found in {where} timeseries (declared by data.temperature_column; "
                 f"real NREL column names are not confirmed [verify]); columns that look like temperature: {hints}"
             )
+        # Only the two columns needed (real files have about 190); read fresh, never cached.
+        df = load_building_profile(
+            bldg_id,
+            source,
+            data_dirs,
+            cfg.data.upgrade,
+            cfg.data.state,
+            columns=list(dict.fromkeys(["timestamp", col])),
+        )
         s = _series(df["timestamp"], df[col].to_numpy(), units, where)
         bad = ~np.isfinite(s.to_numpy())
         if bad.any():  # checked per building, so a gap can never hide inside the comparison below
