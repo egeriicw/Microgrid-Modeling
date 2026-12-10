@@ -52,7 +52,11 @@ def full_data_root(synthetic_dataset, tmp_path_factory) -> Path:
 def qa_settings(tmp_path, synthetic_dataset, tiny_config, full_data_root, monkeypatch):
     from microgrid_api import worker
 
-    s = make_settings(tmp_path, synthetic_dataset, tiny_config, data_dir=full_data_root)
+    # The enqueue stub leaves every run queued, so the per-subject active-run limit (L2-4, tested in
+    # test_l2_4_run_quotas.py) would stop these tests after a few runs; it is lifted here, nothing else changes.
+    s = make_settings(
+        tmp_path, synthetic_dataset, tiny_config, data_dir=full_data_root, max_active_runs_per_subject={"client": None}
+    )
     monkeypatch.setattr(worker, "_settings_override", s)
     return s
 

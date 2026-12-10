@@ -22,6 +22,8 @@ SERVICES = COMPOSE["services"]
 REQUIRED = {"db", "redis", "api", "worker", "web", "migrate"}
 ONE_SHOT = {"migrate"}  # runs and exits; no healthcheck by design
 SECRET_WORDS = ("PASSWORD", "SECRET", "TOKEN", "KEY")
+# A true/false switch whose NAME contains SECRET; it holds no secret (L2-4). Tested in tests/test_deploy_l2_4.py.
+NOT_SECRETS = frozenset({"MICROGRID_ALLOW_PLACEHOLDER_SECRETS"})
 
 
 def _ports(svc: dict) -> list[str]:
@@ -64,7 +66,7 @@ def test_ports_bound_to_loopback_only():
 def test_no_inline_secrets():
     for name, svc in SERVICES.items():
         for key, val in (svc.get("environment") or {}).items():
-            if any(w in key.upper() for w in SECRET_WORDS):
+            if any(w in key.upper() for w in SECRET_WORDS) and key not in NOT_SECRETS:
                 assert str(val).startswith("${"), f"{name}.{key} must come from the environment, not be inline"
         # passwords embedded in URLs must also be interpolated
         for key, val in (svc.get("environment") or {}).items():
@@ -80,7 +82,7 @@ def test_env_example_labels_dev_defaults():
     for line in text.splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             key, val = line.split("=", 1)
-            if any(w in key.upper() for w in SECRET_WORDS):
+            if any(w in key.upper() for w in SECRET_WORDS) and key not in NOT_SECRETS:
                 assert "dev" in val.lower(), f"{key} must be an obviously development-only value"
     assert "MICROGRID_DATA_DIR" in text
     assert "minio" not in text.lower() and "S3_" not in text

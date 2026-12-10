@@ -243,9 +243,12 @@ def test_env_template_api_keys_are_valid_dev_only_json():
 
 def test_every_compose_variable_is_in_the_template_and_no_template_entry_is_orphaned():
     used = set(re.findall(r"\$\{(\w+)", COMPOSE_TEXT))
+    # optional pass-through names (`NAME:` with no value) are read from the env file too; the template may set one
+    # (L2-4 sets MICROGRID_ALLOW_PLACEHOLDER_SECRETS) but need not
+    passed = {k for s in COMPOSE["services"].values() for k, v in (s.get("environment") or {}).items() if v is None}
     template = set(_env_file_values())
     assert used <= template, f"compose reads variables the template does not define: {sorted(used - template)}"
-    assert template <= used, f"template entries compose never reads: {sorted(template - used)}"
+    assert template <= used | passed, f"template entries compose never reads: {sorted(template - used - passed)}"
 
 
 # --- fixture data for the CI smoke run --------------------------------------------------------------------------
