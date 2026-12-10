@@ -31,7 +31,7 @@ from microgrid.community_load.synthetic._types import (
     PerturbedProfile,
 )
 from microgrid.community_load.synthetic.composition import sample_buildings, sample_composition
-from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig
+from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig, check_runnable
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck, ConvergenceTracker
 from microgrid.community_load.synthetic.loader import load_and_scale_profile
 from microgrid.community_load.synthetic.results import ENERGY_RTOL
@@ -280,7 +280,7 @@ def _check_convergence(
 
 def _build_ensemble_result(
     all_runs: list[NeighborhoodResult],
-    converged: bool,
+    converged: bool | None,
     n_attempted: int,
     cfg: ScenarioConfig,
     convergence_checks: list[ConvergenceCheck] | None = None,
@@ -371,6 +371,9 @@ def run_ensemble(
       on_check(converged, n_attempted, n_feasible)     called after each adaptive convergence check
       on_convergence(check)                            the full ConvergenceCheck, called just before on_check
     """
+    # A public entry point (sources/snlg_source.py calls it directly): the same validation as config_from_dict,
+    # so a ScenarioConfig built or edited in code never reaches sampling with an invalid composition.
+    check_runnable(cfg)
     # Random seeds unless the config fixes them; always recorded in the result so the run can be replayed.
     used = seed_triple(resolve_seeds(cfg.rng))
     root_rng = make_rng_bundle(*used)
@@ -378,7 +381,7 @@ def run_ensemble(
     ens_cfg = cfg.ensemble
     all_runs: list[NeighborhoodResult] = []
     feasible_runs: list[NeighborhoodResult] = []
-    converged = False
+    converged: bool | None = False
     n_attempted = 0
     last_checked = 0  # n_feasible at the latest check: a rejected run adds no information, so no re-check
     checks: list[ConvergenceCheck] = []
@@ -430,8 +433,8 @@ def run_ensemble(
                     )
                     break
 
-    if not converged and ens_cfg.mode == "fixed":
-        converged = True  # fixed mode always "completes"
+    if ens_cfg.mode == "fixed":
+        converged = None  # fixed mode never checks convergence: "not checked", not "converged"
 
     ensemble_result = _build_ensemble_result(all_runs, converged, n_attempted, cfg, checks)
     ensemble_result.seeds = dict(zip(("composition_seed", "archetype_seed", "perturbation_seed"), used, strict=True))

@@ -227,11 +227,26 @@ def _parse_data(d: dict) -> DataConfig:
     return DataConfig(**values)
 
 
+def _as_count(value: Any) -> Any:
+    """A whole float such as 3.0 (YAML or JSON) becomes the int 3; anything else is returned unchanged for
+    ``validate_config`` to accept (an int) or refuse by name (a bool, 2.5, text, ...)."""
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _count_error(where: str, value: object) -> str | None:
+    """The message for a count that is not a whole number (bool is not a count), else None."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return f"{where} must be a whole number, got {value!r}"
+    return None
+
+
 def _parse_category_bounds(d: dict) -> CategoryBounds:
     return CategoryBounds(
         min_fraction=float(d.get("min_fraction", 0.0)),
         max_fraction=float(d.get("max_fraction", 1.0)),
-        fixed_count=d.get("fixed_count"),
+        fixed_count=_as_count(d.get("fixed_count")),
         source=d.get("source", "resstock"),
     )
 
@@ -239,7 +254,7 @@ def _parse_category_bounds(d: dict) -> CategoryBounds:
 def _parse_composition(d: dict) -> CompositionConfig:
     cats = {name: _parse_category_bounds(bounds) for name, bounds in d.get("categories", {}).items()}
     return CompositionConfig(
-        total_buildings=int(d.get("total_buildings", 50)),
+        total_buildings=_as_count(d.get("total_buildings", 50)),
         method=d.get("method", "dirichlet"),
         dirichlet_concentration=float(d.get("dirichlet_concentration", 5.0)),
         categories=cats,
@@ -739,11 +754,29 @@ def _temperature_errors(data: DataConfig) -> list[str]:
     return errors
 
 
+def check_runnable(cfg: ScenarioConfig, *, source: str = "<ScenarioConfig>") -> None:
+    """What every run entry point calls before it samples anything: ``validate_config`` (the same rules and the same
+    message as ``config_from_dict``, prefixed with ``source``), and refuse an empty category list, which the parser
+    accepts but which has no buildings to sample. Pure and cheap (no file access), so calling it again on an
+    already-validated config is harmless."""
+    try:
+        validate_config(cfg)
+    except ValueError as exc:
+        raise ValueError(f"{source}: {exc}") from None
+    if not cfg.composition.categories:
+        raise ValueError(
+            f"{source}: composition.categories is empty: there are no buildings to sample; add at least one category"
+        )
+
+
 def validate_config(cfg: ScenarioConfig) -> None:
     """Raise ValueError if any config invariants are violated."""
     errors: list[str] = []
 
-    if cfg.composition.total_buildings < 1:
+    total_error = _count_error("composition.total_buildings", cfg.composition.total_buildings)
+    if total_error is not None:
+        errors.append(total_error)
+    elif cfg.composition.total_buildings < 1:
         errors.append(f"composition.total_buildings must be at least 1, got {cfg.composition.total_buildings}")
     if cfg.composition.method not in ("dirichlet", "uniform_renorm"):
         errors.append(f"composition.method must be 'dirichlet' or 'uniform_renorm', got {cfg.composition.method!r}")
@@ -799,15 +832,41 @@ def validate_config(cfg: ScenarioConfig) -> None:
         where = f"composition.categories.{name}"
         if c.source not in ("resstock", "comstock"):
             errors.append(f"{where}.source must be 'resstock' or 'comstock', got {c.source!r}")
-        if c.fixed_count is not None and c.fixed_count < 0:
+        count_error = None if c.fixed_count is None else _count_error(f"{where}.fixed_count", c.fixed_count)
+        if count_error is not None:
+            errors.append(count_error)
+        elif c.fixed_count is not None and c.fixed_count < 0:
             errors.append(f"{where}.fixed_count must be 0 or more, got {c.fixed_count}")
         if c.fixed_count is None and not 0.0 <= c.min_fraction <= c.max_fraction <= 1.0:
             errors.append(
                 f"{where}: need 0 <= min_fraction <= max_fraction <= 1, got {c.min_fraction}..{c.max_fraction}"
             )
 
-    # Composition bounds feasibility
+    # Composition counts (FR-ENG-2): fixed counts are taken first and the ranged categories share the remainder,
+    # so the sampled neighbourhood has exactly total_buildings buildings only if the fixed counts do not exceed the
+    # total and, with no ranged category, add up to it. Same rule as the API's check_category_counts, except that an
+    # empty category list is still accepted here (the default ScenarioConfig has none); the run entry points refuse
+    # to run it (check_runnable). Checked only when every count is a whole number (otherwise reported above).
     cats = cfg.composition.categories
+    total = cfg.composition.total_buildings
+    fixed = {name: c.fixed_count for name, c in cats.items() if c.fixed_count is not None}
+    counts_ok = _count_error("", total) is None and all(_count_error("", n) is None for n in fixed.values())
+    fixed_sum = sum(fixed.values()) if counts_ok else 0
+    listed = ", ".join(f"{name}={n}" for name, n in fixed.items())
+    has_ranged = any(c.fixed_count is None for c in cats.values())
+    if counts_ok and cats and fixed_sum > total:  # ranged categories would get 0 and the fixed ones oversample
+        errors.append(
+            f"composition.categories: the fixed counts ({listed}) add up to {fixed_sum}, more than "
+            f"composition.total_buildings ({total})"
+        )
+    elif counts_ok and cats and not has_ranged and fixed_sum != total:
+        errors.append(
+            f"composition.categories: every category has a fixed count ({listed}) and they add up to {fixed_sum}, "
+            f"not composition.total_buildings ({total}); make them add up or give at least one category a fraction "
+            "range"
+        )
+
+    # Composition bounds feasibility
     # An all-fixed composition has no stochastic bounds to check.
     if any(c.fixed_count is None for c in cats.values()):
         p_min_sum = sum(c.min_fraction for c in cats.values() if c.fixed_count is None)
