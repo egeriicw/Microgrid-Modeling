@@ -43,7 +43,7 @@ function RunRow({ run, label }: { run: RunSummary; label: (id: string) => string
       <Typography sx={{ fontWeight: 600, overflowWrap: "anywhere" }}>{description}</Typography>
       <Typography variant="body2">
         {/* created_at is when the run was requested; the list carries no separate start time, so the text says so. */}
-        {`Started ${when(run.createdAt)} (the time it was requested; a run can wait in the queue first)`}
+        {`Requested ${when(run.createdAt)}`}
         {run.finishedAt ? ` · ended ${when(run.finishedAt)}` : ""}
         {session && run.owner && run.owner !== session.subject ? ` · by ${run.owner}` : ""}
       </Typography>

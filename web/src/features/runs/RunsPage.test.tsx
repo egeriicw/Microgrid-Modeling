@@ -48,7 +48,7 @@ describe("My runs page (L1-6b)", () => {
     expect(await within(items[1]).findByText(/Ward 6 mix: 40 buildings/)).toBeInTheDocument();
     expect(items[1]).toHaveTextContent(/finished/i);
     expect(within(items[1]).getByRole("link", { name: /view results/i })).toHaveAttribute("href", `/results/${first.runId}`);
-    expect(items[1]).toHaveTextContent(/started/i);
+    expect(items[1]).toHaveTextContent(/requested/i);
   });
 
   it("shows the server's error and lets the user retry", async () => {

@@ -162,7 +162,7 @@ describe("GET /runs: the mock and the server agree", () => {
       await renderApp({ route: "/runs", role: "client", client });
       const row = (await screen.findAllByRole("listitem"))[0];
       const right = new Date("2026-12-10T17:40:18Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-      expect(within(row).getByText(/^Started/)).toHaveTextContent(`Started ${right}`);
+      expect(within(row).getByText(/^Requested/)).toHaveTextContent(`Requested ${right}`);
     } finally {
       process.env.TZ = old;
     }

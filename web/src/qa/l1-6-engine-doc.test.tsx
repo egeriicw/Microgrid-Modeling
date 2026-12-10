@@ -152,6 +152,12 @@ describe.skipIf(!DIR)("L1-6a against real engine documents (QA_ENGINE_DOCS)", ()
       }
       const peak = within(box).getByRole("group", { name: /peak demand/i });
       expect(peak).toHaveTextContent(`${fmt(s.peak_kw.p50)} kW`);
+      if (r.n_runs === 1) {
+        // One neighbourhood has no range (fix pass): the screen must say so and print none.
+        expect(box).toHaveTextContent(/only one neighbourhood was simulated/i);
+        expect(box).not.toHaveTextContent(/Range:/);
+        return;
+      }
       expect(peak).toHaveTextContent(`Range: ${fmt(s.peak_kw.p10)} to ${fmt(s.peak_kw.p90)} kW`);
       const e = within(box).getByRole("group", { name: /annual energy/i });
       expect(e).toHaveTextContent(`${fmt(s.annual_energy_kwh.p50 / 1000)} MWh`);
