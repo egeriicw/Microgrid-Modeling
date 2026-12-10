@@ -575,6 +575,135 @@
         "title": "Me",
         "type": "object"
       },
+      "Meta": {
+        "properties": {
+          "accuracy_caveat": {
+            "title": "Accuracy Caveat",
+            "type": "string"
+          },
+          "api_version": {
+            "title": "Api Version",
+            "type": "string"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accuracy_caveat",
+          "api_version",
+          "engine_version"
+        ],
+        "title": "Meta",
+        "type": "object"
+      },
+      "Neighbourhood": {
+        "properties": {
+          "building_types": {
+            "items": {
+              "$ref": "#/components/schemas/NeighbourhoodType"
+            },
+            "title": "Building Types",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "total_buildings": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Buildings"
+          }
+        },
+        "required": [
+          "name",
+          "total_buildings",
+          "building_types",
+          "summary"
+        ],
+        "title": "Neighbourhood",
+        "type": "object"
+      },
+      "NeighbourhoodType": {
+        "properties": {
+          "building_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Type"
+          },
+          "fixed_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Count"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Fraction"
+          },
+          "min_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Fraction"
+          }
+        },
+        "required": [
+          "building_type",
+          "label",
+          "fixed_count",
+          "min_fraction",
+          "max_fraction"
+        ],
+        "title": "NeighbourhoodType",
+        "type": "object"
+      },
       "OfferedAttribute": {
         "properties": {
           "building_types": {
@@ -777,6 +906,51 @@
           "config"
         ],
         "title": "PreviewRequest",
+        "type": "object"
+      },
+      "QuotaRefusal": {
+        "description": "429 body: which limit, the caller's current count, the limit, and (daily limit only) seconds to wait, also sent\nas the Retry-After header.",
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "integer"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "limit": {
+            "enum": [
+              "active_runs",
+              "runs_per_day"
+            ],
+            "title": "Limit",
+            "type": "string"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "integer"
+          },
+          "retry_after_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After S"
+          }
+        },
+        "required": [
+          "detail",
+          "limit",
+          "current",
+          "maximum",
+          "retry_after_s"
+        ],
+        "title": "QuotaRefusal",
         "type": "object"
       },
       "ReadyOut": {
@@ -1082,7 +1256,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/RunOut"
+              "$ref": "#/components/schemas/RunListItem"
             },
             "title": "Items",
             "type": "array"
@@ -1107,6 +1281,121 @@
           "offset"
         ],
         "title": "RunList",
+        "type": "object"
+      },
+      "RunListItem": {
+        "properties": {
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "engine_version": {
+            "title": "Engine Version",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "neighbourhood": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Neighbourhood"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "progress": {
+            "additionalProperties": true,
+            "title": "Progress",
+            "type": "object"
+          },
+          "seeds": {
+            "additionalProperties": true,
+            "title": "Seeds",
+            "type": "object"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "owner",
+          "seeds",
+          "engine_version",
+          "progress",
+          "cancel_requested",
+          "error_message",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "neighbourhood"
+        ],
+        "title": "RunListItem",
         "type": "object"
       },
       "RunOut": {
@@ -2102,6 +2391,32 @@
         ]
       }
     },
+    "/api/v1/meta": {
+      "get": {
+        "operationId": "meta_api_v1_meta_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Accuracy caveat and versions",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
     "/api/v1/ready": {
       "get": {
         "operationId": "ready_api_v1_ready_get",
@@ -2249,6 +2564,19 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaRefusal"
+                }
+              }
+            },
+            "description": "a per-caller run limit is reached"
+          },
+          "503": {
+            "description": "the database is busy (Retry-After), or data, output or the queue is unavailable"
           }
         },
         "security": [

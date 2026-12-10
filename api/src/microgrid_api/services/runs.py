@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -248,13 +249,16 @@ def create_run(
     owner: str | None = None,
     run_id: uuid.UUID | None = None,
     filter_selections: dict[str, Any] | None = None,
+    quota: Callable[[Session], None] | None = None,
 ) -> Run:
     """Store a queued run. Unset seeds are resolved HERE, before execution, so the exact seeds are on the row and
     the stored snapshot alone replays the run. ``validate`` (default) checks the config with the engine's strict
     parser so a bad config fails at creation, not later in the worker. The caller's dict is not mutated.
     Path fields in the snapshot are rejected (keys only in the message) unless ``trusted_data_paths`` is True,
     which only server-side code that built them itself may pass. ``filter_selections`` records what the user picked
-    (exposed-attribute keys and configuration version); the effective filters themselves are in the snapshot."""
+    (exposed-attribute keys and configuration version); the effective filters themselves are in the snapshot.
+    ``quota`` (``services.quotas.enforce`` bound to the caller) runs immediately before the insert, in the same
+    transaction, so its lock is held until this function commits; whatever it raises propagates (caller rolls back)."""
     if not trusted_data_paths:
         bad = _path_keys_present(composition_snapshot)
         if bad:
@@ -274,6 +278,8 @@ def create_run(
         owner=owner,
         filter_selections=copy.deepcopy(filter_selections),
     )
+    if quota is not None:
+        quota(session)
     session.add(run)
     session.commit()
     return run

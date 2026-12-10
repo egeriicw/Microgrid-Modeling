@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from microgrid_api import worker
-from microgrid_api.config import ConfigurationError, Settings
+from microgrid_api.config import ConfigurationError
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -15,7 +15,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("reaper: takes no arguments; configure via MICROGRID_* variables", file=sys.stderr)
         return 2
     try:
-        settings = worker._settings_override or Settings()
+        settings = worker.current_settings()
         reaped = worker.reap_once(settings, worker._session_factory())
     except ConfigurationError as exc:
         print(f"reaper: {exc}", file=sys.stderr)

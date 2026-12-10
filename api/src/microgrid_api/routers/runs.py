@@ -35,9 +35,10 @@ from microgrid_api.config import Settings
 from microgrid_api.db.models import Run, RunEvent, RunStatus
 from microgrid_api.filter_schemas import MAX_CATEGORIES, FilterSelections, selections_to_plain
 from microgrid_api.services import compositions as comp_svc
-from microgrid_api.services import csv_export
+from microgrid_api.services import csv_export, quotas
 from microgrid_api.services import exposed_attributes as ea_svc
 from microgrid_api.services import runs as svc
+from microgrid_api.services.neighbourhood import Neighbourhood, describe
 
 logger = logging.getLogger("microgrid_api.runs")
 router = APIRouter(tags=["runs"])
@@ -118,8 +119,14 @@ class RunDetail(RunOut):
     pool_summary: dict[str, Any] | None
 
 
+class RunListItem(RunOut):
+    # A short description built by the server from the stored snapshot (registry labels, numbers and a cleaned,
+    # capped composition name only). None for a snapshot it cannot read (e.g. very old rows).
+    neighbourhood: Neighbourhood | None
+
+
 class RunList(BaseModel):
-    items: list[RunOut]
+    items: list[RunListItem]
     total: int
     limit: int
     offset: int
@@ -316,7 +323,32 @@ def demo_compositions(request: Request, _: Principal = Depends(current_principal
     return DemoCompositions(items=sorted(request.app.state.demo_compositions))
 
 
-@router.post("/runs", response_model=RunOut, status_code=202, summary="Create and queue a run")
+class QuotaRefusal(BaseModel):
+    """429 body: which limit, the caller's current count, the limit, and (daily limit only) seconds to wait, also sent
+    as the Retry-After header."""
+
+    detail: str
+    limit: Literal["active_runs", "runs_per_day"]
+    current: int
+    maximum: int
+    retry_after_s: int | None
+
+
+def run_limits(settings: Settings, principal: Principal) -> quotas.RunLimits:
+    active, per_day = settings.run_limits(principal.role)
+    return quotas.RunLimits(role=principal.role, max_active=active, max_per_day=per_day)
+
+
+@router.post(
+    "/runs",
+    response_model=RunOut,
+    status_code=202,
+    summary="Create and queue a run",
+    responses={
+        429: {"model": QuotaRefusal, "description": "a per-caller run limit is reached"},
+        503: {"description": "the database is busy (Retry-After), or data, output or the queue is unavailable"},
+    },
+)
 def create_run(
     body: RunCreate,
     request: Request,
@@ -326,6 +358,13 @@ def create_run(
     settings: Settings = request.app.state.settings
     overrides = settings.permission_overrides
     demo = principal.role == "demo"
+    limits = run_limits(settings, principal)
+    # Cheap early check (no lock) so an over-limit caller costs no parsing or pool reading; the authoritative check
+    # is repeated under the subject's lock inside the insert transaction (services/quotas.py).
+    try:
+        quotas.check(session, principal.subject, limits)
+    finally:
+        session.rollback()  # end the read transaction now; nothing was written
     sent = [k for k in ("config", "composition_id", "composition") if getattr(body, k) is not None]
     if any(k not in run_inputs(principal.role) for k in sent) or (
         body.seeds is not None and not may_set_seeds(principal.role)
@@ -404,7 +443,11 @@ def create_run(
             owner=principal.subject,
             run_id=run_id,
             filter_selections=provenance,
+            quota=lambda s: quotas.enforce(s, principal.subject, limits),
         )
+    except (quotas.QuotaExceeded, quotas.DatabaseBusy):
+        session.rollback()  # releases the subject lock
+        raise
     except FilterPermissionError as exc:
         raise HTTPException(403, str(exc)) from None
     except ValueError as exc:
@@ -422,6 +465,7 @@ def create_run(
 
 @router.get("/runs", response_model=RunList, summary="List runs (own runs; admin sees all)")
 def list_runs(
+    request: Request,
     principal: Principal = Depends(current_principal),
     session: Session = Depends(get_session),
     status: RunStatusName | None = None,
@@ -437,7 +481,11 @@ def list_runs(
     rows = session.scalars(
         select(Run).where(*where).order_by(Run.created_at.desc(), Run.id).limit(limit).offset(offset)
     ).all()
-    return RunList(items=[_out(r) for r in rows], total=total, limit=limit, offset=offset)
+    registry = request.app.state.building_registry
+    items = [
+        RunListItem(**_out(r).model_dump(), neighbourhood=describe(r.composition_snapshot, registry)) for r in rows
+    ]
+    return RunList(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.get("/runs/{run_id}", response_model=RunDetail, summary="Run detail including the result")

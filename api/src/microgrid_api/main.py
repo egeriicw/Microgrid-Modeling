@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,12 +20,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from microgrid_api import __version__
-from microgrid_api.config import Settings
+from microgrid_api.config import ConfigurationError, Settings, load_settings, warn_if_placeholder_secrets_allowed
 from microgrid_api.db.models import Run
 from microgrid_api.headers import NoStore
 from microgrid_api.limits import BodySizeLimit
 from microgrid_api.routers import v1
 from microgrid_api.services.demo import load_demo_compositions
+from microgrid_api.services.quotas import DatabaseBusy, QuotaExceeded
 
 logger = logging.getLogger("microgrid_api")
 
@@ -49,8 +51,25 @@ async def _validation_error(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 
+async def _quota_exceeded(request: Request, exc: Exception) -> JSONResponse:
+    """429 with a plain message (which limit, the caller's own count, when to retry). Retry-After only for the daily
+    limit: the active-runs limit frees up when a run finishes, which the server cannot predict."""
+    assert isinstance(exc, QuotaExceeded)
+    headers = {"Retry-After": str(exc.retry_after_s)} if exc.retry_after_s is not None else None
+    return JSONResponse(status_code=429, content=exc.body(), headers=headers)
+
+
+async def _database_busy(request: Request, exc: Exception) -> JSONResponse:
+    """SQLite's write lock was held too long by other work: a plain 503 with a short Retry-After, never a 500."""
+    assert isinstance(exc, DatabaseBusy)
+    return JSONResponse(
+        status_code=503, content={"detail": exc.detail}, headers={"Retry-After": str(exc.retry_after_s)}
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or Settings()
+    settings = settings or load_settings()
+    warn_if_placeholder_secrets_allowed(settings, logger)  # once per start; Settings refused them unless allowed
     prefix = settings.api_prefix
 
     @asynccontextmanager
@@ -86,6 +105,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Outside the body cap, so its 413 is marked too: nothing under the API prefix may be cached.
     app.add_middleware(NoStore, prefix=prefix)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(QuotaExceeded, _quota_exceeded)
+    app.add_exception_handler(DatabaseBusy, _database_busy)
     if settings.cors_origins:  # wildcard is rejected in Settings, so credentials are safe with explicit origins
         app.add_middleware(
             CORSMiddleware,
@@ -101,5 +122,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def __getattr__(name: str) -> FastAPI:
     # Lazy module-level `app` so importing this module never reads settings/env unless asked.
     if name == "app":
-        return create_app()
+        try:
+            return create_app()
+        except ConfigurationError as exc:  # clean, value-free message and exit code 2, like migrate
+            print(f"api: {exc}", file=sys.stderr)
+            raise SystemExit(2) from None
     raise AttributeError(name)
