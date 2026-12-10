@@ -6,9 +6,19 @@ marked **[numbers change]**.
 ## [Unreleased]
 
 ### Decided, not yet implemented (owner, 2026-11-19)
-- Convergence: `prd_default` becomes the default rule when convergence is on; fixed-count runs will report convergence as "not checked". **[numbers change]** for adaptive runs that name no rule, once implemented.
-- The engine will refuse fixed counts above `total_buildings` and all-fixed counts that do not equal it.
-- Cut from the MVP: map viewer, admin console screen. Deferred: characteristics table in the database, meter entity, public live demo, compact profile library.
+- Convergence: `prd_default` becomes the default rule when convergence is on. **[numbers change]** for adaptive runs that name no rule, once implemented. Waiting on the owner: both files in `configs/scenarios/` use the old rule's settings without naming a rule and would be refused.
+
+### Added (Wave L1, 2026-12-10)
+- API: `GET /api/v1/runs/{id}/download?resolution=hourly|15min`: CSV of the stored load profiles with a metadata header (run, versions, seeds, composition, data used, weather year, caveat). Responses are gzip-compressed on request.
+- Web: results screen drawn from the engine's own figures (headline peak, annual energy and load factor with their P10 to P90 range; load-duration, seasonal and building-type views); "My runs" page.
+- Engine: `MICROGRID_LOADER_CACHE_MB` bounds the building cache (default 512, 0 turns it off); `loader.check_cache_setting()`; fixture option for end-of-interval time stamps.
+### Changed
+- Engine: the loader reads only time stamps and total electricity from each building file and no longer shares cached objects with callers. No number changed (results documents byte-identical on fixtures).
+- Engine: fixed-count runs report convergence as "not checked" (`converged: null`, was `true`). Results schema 1.2. No load number changed.
+- Engine: refuses fixed counts above `total_buildings`, all-fixed counts that do not equal it, and counts that are not whole numbers (a text `total_buildings` such as "4" was silently accepted before); a config built in code is validated like a dict; a run with no categories is refused up front. A demo-compositions file with bad counts now stops the API at start-up instead of failing per request.
+### Known, not fixed
+- Real ResStock files stamp each interval at its end; the engine sums by clock hour and so shifts 15 minutes of load between hours and produces 8,761 hours. Pinned by strict expected-failure tests (`tests/test_loader_timestamps.py`); the fix changes real-data numbers and waits for the owner.
+- (2026-11-19) Cut from the MVP: map viewer, admin console screen. Deferred: characteristics table in the database, meter entity, public live demo, compact profile library.
 
 ### Added (Wave 1 batch 2, 2026-11-19)
 - API: `GET /api/v1/me`, `GET /api/v1/building-types`; `POST /runs` accepts `composition`; run detail `data_files`; `/ready` `checks.data_files`; settings `MICROGRID_RESSTOCK_CHARS_FILE`, `MICROGRID_COMSTOCK_CHARS_FILE`, `MICROGRID_TEMPERATURE_*`.

@@ -1,7 +1,7 @@
 # Launch Plan: from today's build to a deployable product
 
 **Written:** 2026-12-10 by the project lead, from a fresh audit of the code (not of the documents).
-**Status:** Wave L1 started on the owner's instruction of 2026-12-10. Items marked **OWNER** wait for a decision.
+**Status:** Wave L1 merged 2026-12-10 except the default-rule half of L1-2 (decision 7). See `docs/sprints/wave-L1-progress.md`. Items marked **OWNER** wait for a decision.
 **Relation to other plans:** this supersedes the schedule in `agent-deployment-plan.md` section 6 (its Day 30 was
 2026-12-06 and has passed). Its team rules (sections 4 and 5: roster, models, criticality, gates) still bind.
 
@@ -66,7 +66,7 @@ library.
 At most four builders at once; one `api/` story at a time; tests first; independent QA on every branch; the lead
 re-runs every check and reads the full diff of critical work. Days are working days from 2026-12-10.
 
-### Wave L1: honest engine, take-away results (days 1 to 2). Started.
+### Wave L1: honest engine, take-away results (days 1 to 2). Merged 2026-12-10.
 | Story | Rating | Role | Notes |
 |---|---|---|---|
 | L1-1 ENG-COUNTS: finish the saved patch | Standard | `modeling-engineer` A | No valid config may change its numbers |
@@ -101,6 +101,9 @@ tag and pull request to `main`.
    (sample several units)? Recommended: keep and disclose; revisit with real data.
 6. **Mac access.** Run the data inspector (`docs/runbooks/inspect-my-data.md`) and paste the report, or approve
    attaching the Mac to a session so the lead can run it. This is the critical path.
+7. **Default convergence rule and the owner's scenario files.** Both files in `configs/scenarios/` set the old
+   rule's keys without naming a rule; with `prd_default` as default they would be refused. Recommended: add
+   `rule: legacy_window` to both (they behave as today); the lead edits them only with permission.
 
 ## 8. Risks
 | Risk | Response |
