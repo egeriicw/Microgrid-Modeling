@@ -18,6 +18,14 @@ Optional outdoor temperature sources (FR-ENG-10), both OFF by default so the def
   ``WEATHER_TIME_COL`` and ``WEATHER_TEMP_COL``. These names only imitate what NREL weather files are believed to
   look like **[verify]**; the engine never assumes them, a config declares them.
 
+Two more options for loader tests, both OFF by default so the default dataset is unchanged:
+
+* ``extra_columns=N`` adds N dummy float32 columns to every building parquet (deterministic, no random numbers), so
+  files can be as wide as real ResStock files (about 190 columns) without changing any load value.
+* ``end_stamped=True`` stamps each 15-minute interval at its END (first stamp ``<year>-01-01 00:15``, last stamp
+  ``<year+1>-01-01 00:00``), as the owner's real ResStock files do (launch plan defect D1). The values are exactly
+  those of the default start-stamped file for the same seed; only the time stamps move by 15 minutes.
+
 Temperatures come from ``temperature_c`` (deterministic, no random numbers), so adding them never shifts the random
 stream used for loads and characteristics.
 
@@ -138,16 +146,25 @@ def _write_building(
     scale: float,
     product: str,
     temperature: tuple[str, np.ndarray] | None = None,
+    extra_columns: int = 0,
+    stamps: pd.DatetimeIndex | None = None,
 ) -> None:
     p = _profile(rng, index, scale, commercial=product == "comstock")
     total_col = RESSTOCK_KWH_COL if product == "resstock" else COMSTOCK_KWH_COL
     # Rounded to 4 decimals so the files compress well (fixture stays tiny); values stay positive.
-    df = pd.DataFrame({"timestamp": index, total_col: np.round(p["total"], 4).astype("float32")})
+    # ``stamps`` (end-stamped files) only relabels the rows; the values are computed on ``index`` as always.
+    df = pd.DataFrame(
+        {"timestamp": index if stamps is None else stamps, total_col: np.round(p["total"], 4).astype("float32")}
+    )
     for eu in _END_USES:
         name = f"out.electricity.{eu}.energy_consumption" + ("..kwh" if product == "resstock" else "")
         df[name] = np.round(p[eu] + 1e-4, 4).astype("float32")
     if temperature is not None:
         df[temperature[0]] = temperature[1].astype("float32")
+    if extra_columns:
+        ramp = (np.arange(len(index), dtype="float64") % 96 / 96.0).astype("float32")
+        extra = pd.DataFrame({f"out.dummy.col_{i:03d}.energy_consumption": ramp + i for i in range(extra_columns)})
+        df = pd.concat([df, extra], axis=1)
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(path, index=False, compression="zstd")
 
@@ -163,18 +180,24 @@ def build_synthetic_dataset(
     comstock_temperature_offset_c: float = 0.0,
     weather_file: bool = False,
     weather_units: str = "F",
+    extra_columns: int = 0,
+    end_stamped: bool = False,
 ) -> SyntheticDataset:
     """Write the synthetic dataset under ``root`` and return its paths. Deterministic for a given ``seed``.
 
     ``temperature_column`` / ``weather_file`` add the optional temperature sources described in the module
-    docstring; they never change the load values.
+    docstring; they never change the load values. ``extra_columns`` and ``end_stamped`` (also in the module
+    docstring) never change the load values either.
     """
+    if extra_columns < 0:
+        raise ValueError(f"extra_columns must be >= 0, got {extra_columns}")
     if weather_units not in ("C", "F"):
         raise ValueError(f"weather_units must be 'C' or 'F', got {weather_units!r}")
     resstock_by_height = DEFAULT_RESSTOCK_BY_HEIGHT if resstock_by_height is None else resstock_by_height
     comstock_by_type = DEFAULT_COMSTOCK_BY_TYPE if comstock_by_type is None else comstock_by_type
     rng = np.random.default_rng(seed)
     index = pd.date_range(f"{year}-01-01", f"{year + 1}-01-01", freq="15min", inclusive="left")
+    stamps = index + pd.Timedelta(minutes=15) if end_stamped else None
 
     background = root / "background"
     res_dir = root / "input" / "resstock" / "timeseries_individual_buildings"
@@ -261,7 +284,7 @@ def build_synthetic_dataset(
         scale = float(r["in.sqft..ft2"]) / 1500.0 * 5.0
         path = res_dir / "upgrade=0" / "state=DC" / f"{int(r['bldg_id'])}-0.parquet"
         temp = None if temperature_column is None else (temperature_column, temperature_c(index))
-        _write_building(path, rng, index, scale, "resstock", temp)
+        _write_building(path, rng, index, scale, "resstock", temp, extra_columns, stamps)
     for _, r in com_df.iterrows():
         scale = float(r["in.sqft..ft2"]) / 5000.0 * 10.0
         path = com_dir / "upgrade=0" / "state=DC" / f"{int(r['bldg_id'])}-0.parquet"
@@ -270,7 +293,7 @@ def build_synthetic_dataset(
             if temperature_column is None
             else (temperature_column, temperature_c(index) + comstock_temperature_offset_c)
         )
-        _write_building(path, rng, index, scale, "comstock", temp)
+        _write_building(path, rng, index, scale, "comstock", temp, extra_columns, stamps)
 
     weather_path: Path | None = None
     if weather_file:
