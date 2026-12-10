@@ -174,6 +174,8 @@ def _fake_single(noise: float = 0.0):
 def _raw(max_runs=200, mode="adaptive", **conv):
     return {
         "scenario": {"name": "stub"},
+        # The stubbed single run ignores the composition, but the engine refuses to run with no categories.
+        "composition": {"total_buildings": 1, "categories": {"stub": {"fixed_count": 1, "source": "resstock"}}},
         "rng": {"composition_seed": 1, "archetype_seed": 2, "perturbation_seed": 3},
         "ensemble": {"mode": mode, "max_runs": max_runs, "min_runs": 4, "check_every": 2},
         "convergence": {"rule": "prd_default", "epsilon": 0.05, "consecutive_checks": 3, "se_target": 0.2, **conv},
@@ -231,6 +233,7 @@ def test_legacy_rule_is_still_the_default_and_unchanged(stub_pool, monkeypatch):
     assert cfg_mod.ConvergenceConfig().rule == "legacy_window"
     monkeypatch.setattr(ensemble, "_run_single", _fake_single(noise=1.0))
     raw = {
+        "composition": {"total_buildings": 1, "categories": {"stub": {"fixed_count": 1, "source": "resstock"}}},
         "rng": {"composition_seed": 1, "archetype_seed": 2, "perturbation_seed": 3},
         "ensemble": {"mode": "adaptive", "max_runs": 30, "min_runs": 2, "check_every": 2},
         "convergence": {"lookback_window": 1, "min_stable_window": 1, "epsilon": 0.5},

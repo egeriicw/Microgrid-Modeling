@@ -48,7 +48,8 @@ def build_tiny_config(ds) -> dict:
 
 
 def test_prebuilt_scenarioconfig_with_missing_inputs_fails_loudly(tmp_path):
-    cfg = cfg_mod.config_from_dict({"data": {"background_dir": str(tmp_path)}})
+    comp = {"total_buildings": 1, "categories": {"a": {"fixed_count": 1, "source": "resstock"}}}
+    cfg = cfg_mod.config_from_dict({"data": {"background_dir": str(tmp_path)}, "composition": comp})
     with pytest.raises(FileNotFoundError):
         run.run_scenario(cfg)
 

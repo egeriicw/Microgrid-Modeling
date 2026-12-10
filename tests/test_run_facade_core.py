@@ -31,6 +31,8 @@ def stub_pool() -> ArchetypePool:
 def _raw(max_runs: int = 4, mode: str = "fixed", seeds: bool = True) -> dict:
     raw: dict = {
         "scenario": {"name": "stub"},
+        # The stubbed single run ignores the composition, but the engine refuses to run with no categories.
+        "composition": {"total_buildings": 1, "categories": {"stub": {"fixed_count": 1, "source": "resstock"}}},
         "ensemble": {"mode": mode, "max_runs": max_runs, "min_runs": 2, "check_every": 2},
         "convergence": {"lookback_window": 1, "min_stable_window": 1, "epsilon": 0.5},
     }
@@ -77,7 +79,7 @@ def test_progress_events_in_order_with_counts(stub_pool):
     assert [e.n_attempted for e in runs] == [1, 2, 3, 4]
     assert [e.n_feasible for e in runs] == [1, 2, 3, 4]
     assert all(e.max_runs == 4 for e in events)
-    assert events[-1].converged is True and events[-1].n_attempted == 4
+    assert events[-1].converged is None and events[-1].n_attempted == 4  # fixed mode: not checked (ENG-CONV)
     assert all(isinstance(e.message, str) and e.message for e in events)
 
 
