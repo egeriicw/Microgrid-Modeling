@@ -64,7 +64,7 @@ def test_rendered_compose_env_builds_valid_production_settings(service, monkeypa
     assert s.database_url and s.database_url.startswith("postgresql+psycopg://") and "@db:5432/" in s.database_url
     assert s.redis_url == "redis://redis:6379/0"
     assert s.jwt_secret is not None
-    assert {k.subject: k.role for k in s.api_keys} == {"dev-admin": "admin", "dev-client": "client"}
+    assert {k.subject: k.role for k in s.api_keys} == {"dev-admin": "admin", "dev-client": "client", "dev-demo": "demo"}
     assert s.data_dir == Path("/data") and s.output_dir == Path("/outputs")
 
 

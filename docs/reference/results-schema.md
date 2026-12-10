@@ -1,11 +1,22 @@
-# Results JSON schema (`schema_version` "1.2")
+# Results JSON schema (`schema_version` "1.3")
 
 Produced by `RunResult.to_dict()` (`src/microgrid/community_load/synthetic/run.py`); the `results` block is built by
 `synthetic/results.py::build_results`. All numbers are computed in the engine; the browser only draws them.
 Strict JSON: no NaN or Infinity (a value that cannot exist, such as a season with no data, is `null`).
 Any change to the shape of this document bumps `schema_version` (and this file).
 
-**Version history.** `1.2`: `converged` (top level and in `convergence`) has three states; fixed-count runs report
+**Version history.** `1.3` adds, with no existing value changed: per-run `peak_15min_kw`,
+`coincidence_factor_hourly`, `diversity_factor_hourly`, `coincidence_factor_15min` and `diversity_factor_15min` (in
+each `metrics` row and as statistics in `results.scalars`; null when undefined); `results.representative_cases`
+(`median`, `high_peak`, `low_load_factor`: each `{rule, run_index, metrics, composition, hourly_total_kw}`);
+`results.composition_summary` (per building type: requested rule and min / mean / max count sampled across accepted
+variations); `results.definitions` (one plain sentence per new metric; the diversity statistics summarise each
+variation's own reciprocal, so their mean is not 1 / mean coincidence factor; a multifamily building counts as one
+building whose units peak together); and in `results.time`: `time_zone` (null when the source stamps carry none),
+`time_zone_note`, `interval_stamp_assumed` ("start"), `interval_stamp_note`, `interval_stamp_verified` (false: the
+engine does not check the source convention yet, see launch plan D1) and `year`. `diversity_metrics` values that
+cannot exist (an all-zero neighbourhood) are null instead of NaN.
+`1.2`: `converged` (top level and in `convergence`) has three states; fixed-count runs report
 `null`, "not checked" (previously `true`). No load number changed.
 `1.1` adds `results.temperature` (FR-ENG-10) and `results.units.temperature = "degC"`;
 nothing else changed and no number changed. A `1.0` document is a `1.1` document without those two keys, so a
@@ -26,7 +37,7 @@ interpolation, `numpy.percentile`). Only feasible runs (the ensemble members) ar
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | string | `"1.2"` |
+| `schema_version` | string | `"1.3"` |
 | `engine_version` | string | package version |
 | `seeds` | `{composition_seed, archetype_seed, perturbation_seed}` ints | seeds used; supply as `rng` to replay |
 | `config_snapshot` | object | `config_from_dict` shape; replayable |
@@ -62,7 +73,7 @@ Progress events (`ProgressEvent.convergence`) carry the latest check in this sam
 | `schema_version`, `units` | | `units = {"power": "kW", "energy": "kWh", "temperature": "degC"}` |
 | `n_runs` | int | feasible runs summarized. If 0, `time`, `envelopes`, `load_duration`, `seasonal_daily`, `scalars` are null and `by_building_type` is `{}` |
 | `percentiles` | `[10, 50, 90]` | |
-| `time` | `{hourly, 15min}` | each `{start (ISO local time), step_minutes, count}`; `15min` null if runs have no 15-minute data. Time stamps are `start + i * step_minutes` |
+| `time` | `{hourly, 15min}` | each `{start (ISO time as stamped by the source; no zone is stated), step_minutes, count}`; `15min` null if runs have no 15-minute data. Time stamps are `start + i * step_minutes` |
 | `envelopes` | `{hourly, 15min}` | each `{total, residential, commercial}`, each an envelope `{mean_kw, p10_kw, p50_kw, p90_kw}` (arrays of length `time.<res>.count`). Residential + commercial = total in the mean (percentiles are not additive) |
 | `by_building_type` | object | per composition category (building type) name: `{source ("resstock"/"comstock"), mean_annual_energy_kwh, hourly: envelope}`. Hourly only. A category absent from a run counts as zero. Categories sum to `total` in the mean |
 | `load_duration` | `{hourly: {total, residential, commercial}}` | each run's hourly kW sorted high to low (index 0 = peak hour, index 8759 = lowest hour), then the envelope across runs. x-axis = rank / count |
@@ -123,7 +134,7 @@ source (post multifamily scaling) energy. In the envelopes: `sum(hourly.mean_kw)
 
 ## Not (yet) included
 
-Coincidence and diversity factors and representative cases (FR-ENG-7) are not in this version; 15-minute resolution is provided for total/residential/commercial only (not per building type).
+15-minute resolution is provided for total/residential/commercial only (not per building type).
 
 ## Convergence formulas (rule `prd_default`)
 
