@@ -2358,6 +2358,74 @@
         ]
       }
     },
+    "/api/v1/runs/{run_id}/download": {
+      "get": {
+        "description": "Same access and availability rules as `/results`. Every number is copied from the stored results document.",
+        "operationId": "download_csv_api_v1_runs__run_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "'hourly' (with per-building-type columns) or '15min' (total/residential/commercial)",
+            "in": "query",
+            "name": "resolution",
+            "required": false,
+            "schema": {
+              "default": "hourly",
+              "description": "'hourly' (with per-building-type columns) or '15min' (total/residential/commercial)",
+              "enum": [
+                "hourly",
+                "15min"
+              ],
+              "title": "Resolution",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV file (attachment)"
+          },
+          "404": {
+            "description": "unknown run, results not available, or nothing to export at this resolution"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "CSV of the load profiles (hourly or 15-minute) with a metadata header",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
     "/api/v1/runs/{run_id}/events": {
       "get": {
         "operationId": "run_events_api_v1_runs__run_id__events_get",

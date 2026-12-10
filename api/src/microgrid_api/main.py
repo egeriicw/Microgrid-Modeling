@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from microgrid.community_load.registry import default_registry
 from sqlalchemy import create_engine
@@ -79,6 +80,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     logger.info("database backend: %s (environment=%s)", make_url(url).get_backend_name(), settings.environment)
     # Body cap before parsing (added before CORS, so CORS stays outermost and a 413 still carries CORS headers).
     app.add_middleware(BodySizeLimit, max_bytes=settings.max_request_bytes)
+    # Compress responses for clients that ask (the results JSON is several MB). Starlette never compresses
+    # text/event-stream, so the progress stream stays unbuffered (a test proves it).
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     # Outside the body cap, so its 413 is marked too: nothing under the API prefix may be cached.
     app.add_middleware(NoStore, prefix=prefix)
     app.add_exception_handler(RequestValidationError, _validation_error)

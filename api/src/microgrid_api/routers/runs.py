@@ -14,13 +14,13 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from microgrid.community_load.permissions import FilterPermissionError, can, validate_filter_edit
 from microgrid.community_load.synthetic.config import config_from_dict
 from pydantic import BaseModel, ConfigDict, StrictInt, model_validator
@@ -28,12 +28,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
+from microgrid_api import __version__
 from microgrid_api.auth import Principal, current_principal
 from microgrid_api.composition_schemas import CompositionRequest
 from microgrid_api.config import Settings
 from microgrid_api.db.models import Run, RunEvent, RunStatus
 from microgrid_api.filter_schemas import MAX_CATEGORIES, FilterSelections, selections_to_plain
 from microgrid_api.services import compositions as comp_svc
+from microgrid_api.services import csv_export
 from microgrid_api.services import exposed_attributes as ea_svc
 from microgrid_api.services import runs as svc
 
@@ -468,7 +470,59 @@ def get_results(
     session: Session = Depends(get_session),
 ) -> Response:
     run = _visible_run(session, principal, run_id)
-    settings: Settings = request.app.state.settings
+    doc = _load_results_document(run, request.app.state.settings)
+    # Filtered on the way out too, so files written before the worker stripped paths never leak them.
+    # json.dumps as the worker wrote it (Starlette's JSONResponse would refuse a NaN the engine may have produced).
+    return Response(json.dumps(svc.public_results_document(doc)), media_type="application/json")
+
+
+@router.get(
+    "/runs/{run_id}/download",
+    summary="CSV of the load profiles (hourly or 15-minute) with a metadata header",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/csv": {"schema": {"type": "string"}}}, "description": "CSV file (attachment)"},
+        404: {"description": "unknown run, results not available, or nothing to export at this resolution"},
+    },
+)
+def download_csv(
+    run_id: uuid.UUID,
+    request: Request,
+    resolution: Literal["hourly", "15min"] = Query(
+        "hourly", description="'hourly' (with per-building-type columns) or '15min' (total/residential/commercial)"
+    ),
+    principal: Principal = Depends(current_principal),
+    session: Session = Depends(get_session),
+) -> StreamingResponse:
+    """Same access and availability rules as `/results`. Every number is copied from the stored results document."""
+    run = _visible_run(session, principal, run_id)
+    doc = _load_results_document(run, request.app.state.settings)
+    try:
+        plan = csv_export.build_plan(
+            doc,
+            run_id=str(run.id),
+            resolution=resolution,
+            composition_snapshot=run.composition_snapshot,
+            data_files=svc.data_files_provenance(run.composition_snapshot),
+            api_version=__version__,
+            generated_at=datetime.now(UTC),
+        )
+    except csv_export.ResolutionUnavailable as exc:
+        raise HTTPException(404, str(exc)) from None
+    except csv_export.ResultsShapeError as exc:
+        logger.error("results file for run %s is malformed: %s", run_id, exc)  # fixed texts only, no values
+        raise HTTPException(404, "results not available") from None
+    filename = f"run-{run.id}-{resolution}.csv"  # uuid + fixed literal: nothing user-supplied
+    return StreamingResponse(
+        (chunk.encode("utf-8") for chunk in csv_export.iter_csv(plan)),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _load_results_document(run: Run, settings: Settings) -> dict[str, Any]:
+    """The run's results.json, read only from inside the output root. Every failure is the same safe 404."""
+    run_id = run.id
     if run.status != RunStatus.succeeded.value or settings.output_dir is None:
         raise HTTPException(404, "results not available")
     base = (run.composition_snapshot.get("output") or {}).get("base_dir")
@@ -480,14 +534,12 @@ def get_results(
         raise HTTPException(404, "results not available")
     try:
         doc = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: absurdly deep nesting
         logger.error("results file for run %s is unreadable", run_id)
         raise HTTPException(404, "results not available") from None
     if not isinstance(doc, dict):
         raise HTTPException(404, "results not available")
-    # Filtered on the way out too, so files written before the worker stripped paths never leak them.
-    # json.dumps as the worker wrote it (Starlette's JSONResponse would refuse a NaN the engine may have produced).
-    return Response(json.dumps(svc.public_results_document(doc)), media_type="application/json")
+    return doc
 
 
 def _poll(factory: Callable[[], Session], run_id: uuid.UUID, after: int) -> tuple[str, list[dict[str, Any]]]:
