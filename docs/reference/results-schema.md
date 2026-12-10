@@ -1,11 +1,13 @@
-# Results JSON schema (`schema_version` "1.1")
+# Results JSON schema (`schema_version` "1.2")
 
 Produced by `RunResult.to_dict()` (`src/microgrid/community_load/synthetic/run.py`); the `results` block is built by
 `synthetic/results.py::build_results`. All numbers are computed in the engine; the browser only draws them.
 Strict JSON: no NaN or Infinity (a value that cannot exist, such as a season with no data, is `null`).
 Any change to the shape of this document bumps `schema_version` (and this file).
 
-**Version history.** `1.1` adds `results.temperature` (FR-ENG-10) and `results.units.temperature = "degC"`;
+**Version history.** `1.2`: `converged` (top level and in `convergence`) has three states; fixed-count runs report
+`null`, "not checked" (previously `true`). No load number changed.
+`1.1` adds `results.temperature` (FR-ENG-10) and `results.units.temperature = "degC"`;
 nothing else changed and no number changed. A `1.0` document is a `1.1` document without those two keys, so a
 reader can accept both by treating a missing `temperature` as `{"available": false, "reason": "schema 1.0"}`.
 (There is no reader in the code base today: the API stores and serves the document as written.)
@@ -24,13 +26,13 @@ interpolation, `numpy.percentile`). Only feasible runs (the ensemble members) ar
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | string | `"1.1"` |
+| `schema_version` | string | `"1.2"` |
 | `engine_version` | string | package version |
 | `seeds` | `{composition_seed, archetype_seed, perturbation_seed}` ints | seeds used; supply as `rng` to replay |
 | `config_snapshot` | object | `config_from_dict` shape; replayable |
 | `pool_summary`, `datasets` | objects | unchanged from earlier versions |
 | `metrics` | list of rows | one per feasible run: `run_index, peak_kw, annual_energy_kwh, load_factor, soft_score, feasible` |
-| `converged` | bool | adaptive stop reached (fixed mode: always true when the runs completed) |
+| `converged` | bool or null | `true`: the adaptive rule was met; `false`: an adaptive run stopped at `max_runs`; `null`: a fixed-count run, where convergence is not checked |
 | `n_attempted`, `n_rejected` | ints | runs tried / rejected as infeasible |
 | `diversity_metrics` | object | unchanged |
 | `convergence` | object | see below |
@@ -38,7 +40,7 @@ interpolation, `numpy.percentile`). Only feasible runs (the ensemble members) ar
 
 ## `convergence`
 
-`{ "rule": "legacy_window" | "prd_default", "converged": bool, "checks": [check, ...] }`, one check per adaptive
+`{ "rule": "legacy_window" | "prd_default", "converged": bool | null, "checks": [check, ...] }`, one check per adaptive
 convergence check, in order (empty in fixed mode). A check:
 
 | key | meaning |

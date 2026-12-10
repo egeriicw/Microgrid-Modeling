@@ -497,7 +497,7 @@ def test_schema_doc_lists_exactly_the_temperature_block_keys():
     section = text.split("## `temperature` (FR-ENG-10)", 1)[1].split("\n## ", 1)[0]
     rows = [ln.split("|")[1].strip().strip("`") for ln in section.splitlines() if ln.startswith("| `")]
     assert set(rows) == BLOCK_KEYS
-    assert '`schema_version` | string | `"1.1"`' in text
+    assert '`schema_version` | string | `"1.2"`' in text
     assert '"temperature": "degC"' in text
 
 

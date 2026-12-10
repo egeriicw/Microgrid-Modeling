@@ -87,7 +87,7 @@ def _detail(api: TestClient, rid: str, who: str = "alice") -> dict[str, Any]:
 # --- A: count rules on every run input -----------------------------------------------------------------------------
 
 
-def test_predefined_composition_with_bad_counts_is_refused(tmp_path, synthetic_dataset, tiny_config):
+def test_predefined_composition_with_bad_counts_is_refused_at_startup(tmp_path, synthetic_dataset, tiny_config):
     bad = client_config(tiny_config)
     bad["composition"]["categories"] = {
         "mf_small": {"fixed_count": 1, "source": "resstock"},
@@ -96,11 +96,10 @@ def test_predefined_composition_with_bad_counts_is_refused(tmp_path, synthetic_d
     demo = tmp_path / "demo-bad-counts.yaml"
     demo.write_text(yaml.safe_dump({"compositions": {"short": bad}}))
     s = make_settings(tmp_path, synthetic_dataset, tiny_config, demo_compositions_file=demo)
-    with _client(s) as api:
-        r = _post(api, {"composition_id": "short"})
-        assert r.status_code == 422, r.text
-        assert "add up to 2" in r.json()["detail"]
-        assert api.app.state.enqueued == [] and _rows(api) == 0
+    # Since the engine enforces the count rule itself, a bad demo file stops the app at start-up (fail loudly),
+    # before any request could reach it.
+    with pytest.raises(Exception, match="add up to 2"), _client(s):
+        pass
 
 
 def test_raw_config_count_message_names_the_numbers(api, tiny_config):

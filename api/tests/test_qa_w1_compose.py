@@ -428,20 +428,17 @@ def test_raw_config_all_fixed_not_summing_to_total_is_refused(api, tiny_config):
     assert r.status_code == 422, r.text
 
 
-def test_raw_config_fixed_counts_above_total_really_oversamples_today(spy, tiny_config, tmp_path):
-    """Evidence for the ENGINE gap the API now guards against (engine fix pending the owner). Since the fix pass
-    the API refuses this config with 422, so the evidence calls the engine directly: 6 + 0 buildings for a total
-    of 4."""
-    from microgrid.community_load.synthetic.run import run_scenario
-
+def test_raw_config_fixed_counts_above_total_is_refused_by_the_engine(tiny_config, tmp_path):
+    """The engine gap the API used to guard alone is closed (ENG-COUNTS): the engine itself refuses 6 fixed
+    buildings for a total of 4, before any sampling."""
     cfg = copy.deepcopy(tiny_config)  # keeps the fixture's own data section
     cfg["composition"]["categories"]["mf_small"] = {"fixed_count": 6, "source": "resstock"}
     cfg["composition"]["categories"]["mf_mid"] = {"min_fraction": 0.0, "max_fraction": 1.0, "source": "resstock"}
     cfg["ensemble"] = {"mode": "fixed", "max_runs": 2}
     cfg["rng"] = dict(SEEDS)
     cfg["output"] = {"base_dir": str(tmp_path / "engine-out")}
-    run_scenario(config_from_dict(cfg, source="<engine evidence>"))
-    assert spy and all(sum(c.values()) == 6 for c in spy), spy
+    with pytest.raises(ValueError, match=r"add up to 6, more than composition\.total_buildings \(4\)"):
+        config_from_dict(cfg, source="<engine evidence>")
 
 
 def test_composition_with_a_type_that_has_no_buildings_is_refused_at_creation(api):
