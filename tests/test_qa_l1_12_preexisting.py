@@ -52,7 +52,7 @@ def test_fixed_run_reports_not_checked_everywhere(synthetic_dataset):
     doc = result.to_dict()
     assert result.converged is None and result.ensemble.converged is None
     assert doc["converged"] is None and doc["convergence"]["converged"] is None
-    assert doc["schema_version"] == SCHEMA_VERSION == "1.2" and doc["results"]["schema_version"] == "1.2"
+    assert doc["schema_version"] == SCHEMA_VERSION == "1.3" and doc["results"]["schema_version"] == "1.3"
     assert all(e.converged is None for e in events)
     assert "converged" not in events[-1].message.lower()
 

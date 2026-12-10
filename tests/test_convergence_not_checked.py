@@ -30,8 +30,8 @@ def _patch(monkeypatch):
     monkeypatch.setattr(ensemble, "_run_single", _fake_single())
 
 
-def test_schema_version_is_1_2():
-    assert SCHEMA_VERSION == "1.2"
+def test_schema_version_is_1_3():
+    assert SCHEMA_VERSION == "1.3"
 
 
 def test_fixed_run_ensemble_reports_not_checked(stub_pool):
@@ -45,7 +45,7 @@ def test_fixed_run_result_and_document_say_null(stub_pool):
     res = run.run_scenario(_raw(4), pool=stub_pool, data_dirs={})
     assert res.converged is None and res.ensemble.converged is None
     doc = json.loads(json.dumps(res.to_dict()))
-    assert doc["schema_version"] == "1.2"
+    assert doc["schema_version"] == "1.3"
     assert doc["converged"] is None
     assert doc["convergence"]["converged"] is None
     assert doc["convergence"]["checks"] == []
@@ -78,7 +78,7 @@ def test_adaptive_run_that_runs_out_is_false(stub_pool):
 def test_results_block_carries_the_same_schema_version(stub_pool):
     res = run.run_scenario(_raw(3), pool=stub_pool, data_dirs={})
     doc = res.to_dict()
-    assert doc["results"]["schema_version"] == doc["schema_version"] == "1.2"
+    assert doc["results"]["schema_version"] == doc["schema_version"] == "1.3"
 
 
 @pytest.mark.parametrize(

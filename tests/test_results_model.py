@@ -231,6 +231,9 @@ def test_result_is_strictly_json_serializable_with_stable_top_level_keys():
         "scalars",
         "energy_check",
         "temperature",  # schema 1.1 (FR-ENG-10)
+        "representative_cases",  # schema 1.3 (L2-1)
+        "composition_summary",  # schema 1.3 (L2-1)
+        "definitions",  # schema 1.3 (L2-1)
     }
     assert d["percentiles"] == [10, 50, 90]
 
