@@ -92,8 +92,9 @@ def _mixed_cfg(ds) -> dict:
 # ---- schema version -------------------------------------------------------------------------------------------
 
 
-def test_schema_version_is_1_1():
-    assert SCHEMA_VERSION == "1.1"
+def test_schema_version_has_the_temperature_block():
+    """Temperature arrived in 1.1; 1.2 (ENG-CONV, three-state ``converged``) keeps it."""
+    assert tuple(int(p) for p in SCHEMA_VERSION.split(".")) >= (1, 1)
 
 
 # ---- the switch: no declared source means an explicit "not available" ------------------------------------------
@@ -105,7 +106,7 @@ def test_default_config_declares_no_temperature_source():
 
 def test_no_source_is_reported_explicitly(synthetic_dataset):
     d = run.run_scenario(build_tiny_config(synthetic_dataset)).to_dict()
-    assert d["schema_version"] == "1.1" and d["results"]["schema_version"] == "1.1"
+    assert d["schema_version"] == SCHEMA_VERSION and d["results"]["schema_version"] == SCHEMA_VERSION
     t = d["results"]["temperature"]
     assert t["available"] is False
     assert "temperature_source" in t["reason"]

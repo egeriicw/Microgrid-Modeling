@@ -25,6 +25,8 @@ def stub_pool() -> ArchetypePool:
 def _raw(max_runs: int, mode: str, epsilon: float = 0.5) -> dict:
     return {
         "scenario": {"name": "qa"},
+        # The stubbed single run ignores the composition, but the engine refuses to run with no categories.
+        "composition": {"total_buildings": 1, "categories": {"stub": {"fixed_count": 1, "source": "resstock"}}},
         "rng": {"composition_seed": 11, "archetype_seed": 22, "perturbation_seed": 33},
         "ensemble": {"mode": mode, "max_runs": max_runs, "min_runs": 2, "check_every": 2},
         "convergence": {"lookback_window": 1, "min_stable_window": 1, "epsilon": epsilon},

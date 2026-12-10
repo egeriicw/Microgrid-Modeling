@@ -16,7 +16,7 @@ from typing import Any, Literal
 from microgrid import __version__
 from microgrid.community_load.synthetic import archetype, ensemble
 from microgrid.community_load.synthetic._types import ArchetypePool, EnsembleResult, NeighborhoodResult
-from microgrid.community_load.synthetic.config import ScenarioConfig, config_from_dict, config_to_dict
+from microgrid.community_load.synthetic.config import ScenarioConfig, check_runnable, config_from_dict, config_to_dict
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck
 from microgrid.community_load.synthetic.pool_preview import preview_pools
 from microgrid.community_load.synthetic.results import SCHEMA_VERSION, ResultsModel, build_results
@@ -53,6 +53,11 @@ class RunCancelled(Exception):
         return f"run cancelled after {self.n_attempted} attempted runs ({self.n_feasible} feasible)"
 
 
+def _tristate(value: bool | None) -> bool | None:
+    """JSON value of a convergence verdict: true, false, or null (fixed mode: not checked)."""
+    return None if value is None else bool(value)
+
+
 def _metrics_row(r: NeighborhoodResult) -> dict[str, Any]:
     return {
         "run_index": int(r.run_index),
@@ -81,7 +86,8 @@ class RunResult:
     results: ResultsModel | None = None
 
     @property
-    def converged(self) -> bool:
+    def converged(self) -> bool | None:
+        """True/False for an adaptive run; None for a fixed run (convergence not checked)."""
         return self.ensemble.converged
 
     def to_dict(self, *, include_results: bool = True) -> dict[str, Any]:
@@ -98,13 +104,13 @@ class RunResult:
             "pool_summary": {k: dict(v) for k, v in self.pool_summary.items()},
             "datasets": {k: dict(v) for k, v in self.datasets.items()},
             "metrics": [dict(m) for m in self.metrics],
-            "converged": bool(e.converged),
+            "converged": _tristate(e.converged),
             "n_attempted": int(e.n_attempted),
             "n_rejected": int(e.n_rejected),
             "diversity_metrics": {k: float(v) for k, v in e.diversity_metrics.items()},
             "convergence": {
                 "rule": self.config_snapshot.get("convergence", {}).get("rule", "legacy_window"),
-                "converged": bool(e.converged),
+                "converged": _tristate(e.converged),
                 "checks": [c.to_dict() for c in e.convergence_checks],
             },
         }
@@ -130,11 +136,14 @@ def run_scenario(
     check, and at the end. ``should_cancel``: polled before each run; True raises RunCancelled.
     """
     if isinstance(config, ScenarioConfig):
-        cfg = config
+        cfg, source = config, "<ScenarioConfig>"
     elif isinstance(config, Mapping):
-        cfg = config_from_dict(dict(config), source="<dict>")
+        cfg, source = config_from_dict(dict(config), source="<dict>"), "<dict>"
     else:
         raise TypeError(f"config must be a ScenarioConfig or a dict, got {type(config).__name__}")
+    # The same validation for a config built in code as for a dict (cheap, so the dict path simply repeats it), and
+    # no run with an empty category list. Before any file access.
+    check_runnable(cfg, source=source)
 
     for product in ("resstock", "comstock"):
         if getattr(cfg.data, f"dataset_{product}") is not None and getattr(cfg.data, f"{product}_load_basis") is None:

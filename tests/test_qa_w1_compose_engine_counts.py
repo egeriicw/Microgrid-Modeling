@@ -1,19 +1,18 @@
 """QA (W1-COMPOSE review): engine count rules for fixed counts vs ``total_buildings`` (FR-ENG-2, FR-ENG-3).
 
 The API's composition path refuses fixed counts above the total and all-fixed counts that do not add up to the
-total; the engine's own parser does not. These are library defects for the engine role, recorded strictly.
+total. Before ENG-COUNTS the engine's own parser accepted both and then sampled a neighbourhood of the wrong size
+(fixed counts kept as given, ranged categories set to 0, ``total_buildings`` ignored). The engine now refuses both
+with the same rule as the API; the former "evidence" test is turned into a check that the sampler is never reached
+with such a configuration.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-import pandas as pd
 import pytest
 
-from microgrid.community_load.synthetic._types import ArchetypePool
-from microgrid.community_load.synthetic.composition import sample_composition
 from microgrid.community_load.synthetic.config import config_from_dict
 
 
@@ -32,35 +31,19 @@ OVER_TOTAL = {
 ALL_FIXED_SHORT = {"a": {"fixed_count": 1, "source": "resstock"}, "b": {"fixed_count": 1, "source": "resstock"}}
 
 
-def _pool() -> ArchetypePool:
-    return ArchetypePool(residential={}, commercial={}, resstock_chars=pd.DataFrame(), comstock_chars=pd.DataFrame())
-
-
 @pytest.mark.parametrize("categories", [OVER_TOTAL, ALL_FIXED_SHORT], ids=["fixed above total", "all fixed short"])
-def test_engine_today_samples_a_neighbourhood_of_the_wrong_size(categories):
-    """Evidence: the parser accepts these and sample_composition returns counts that do not sum to the total."""
-    cfg = config_from_dict(_cfg(4, categories), source="<qa>")
-    counts = sample_composition(_pool(), cfg, np.random.default_rng(0)).counts
-    assert sum(counts.values()) != 4, counts
+def test_engine_no_longer_accepts_a_neighbourhood_of_the_wrong_size(categories):
+    """Was evidence of the defect (the parser accepted these and sample_composition returned 6 or 2 buildings for a
+    total of 4). Now the configuration never reaches the sampler."""
+    with pytest.raises(ValueError, match="total_buildings"):
+        config_from_dict(_cfg(4, categories), source="<qa>")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEFECT (MEDIUM, engine): config_from_dict accepts fixed counts that add up to more than "
-    "total_buildings; sample_composition then returns more buildings than total_buildings (the ranged categories "
-    "get 0). Fix in synthetic/config.py validation: sum(fixed_count) must not exceed total_buildings.",
-)
 def test_engine_refuses_fixed_counts_above_total():
     with pytest.raises(ValueError, match="total_buildings"):
         config_from_dict(_cfg(4, OVER_TOTAL), source="<qa>")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEFECT (MEDIUM, engine): config_from_dict accepts an all-fixed composition whose counts do not add up "
-    "to total_buildings; the sampled neighbourhood then has sum(fixed_count) buildings, not total_buildings "
-    "(FR-ENG-2 AC: counts sum exactly to total_buildings). Fix: require equality when no category is ranged.",
-)
 def test_engine_refuses_all_fixed_counts_not_equal_to_total():
     with pytest.raises(ValueError, match="total_buildings"):
         config_from_dict(_cfg(4, ALL_FIXED_SHORT), source="<qa>")

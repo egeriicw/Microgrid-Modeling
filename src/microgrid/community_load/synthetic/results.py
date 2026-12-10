@@ -26,7 +26,10 @@ from microgrid.community_load.synthetic._types import EnsembleResult, Neighborho
 from microgrid.community_load.synthetic.temperature import UNITS as TEMPERATURE_UNITS
 from microgrid.community_load.synthetic.temperature import not_available
 
-SCHEMA_VERSION = "1.1"  # 1.1: adds ``temperature`` and ``units.temperature`` (FR-ENG-10)
+# 1.1: adds ``temperature`` and ``units.temperature`` (FR-ENG-10).
+# 1.2: ``converged`` (top level and in ``convergence``) is true, false or null; null means a fixed-count run, where
+#      convergence is not checked (it used to read true).
+SCHEMA_VERSION = "1.2"
 PERCENTILES = (10, 50, 90)
 #: 15-minute and hourly energy must agree to this relative tolerance (float32 source data summed in float64).
 ENERGY_RTOL = 1e-5

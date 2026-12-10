@@ -124,7 +124,7 @@ class EnsembleResult:
     """Output of ensemble.run_ensemble(): all runs plus derived statistics."""
 
     runs: list[NeighborhoodResult]
-    converged: bool
+    converged: bool | None  # adaptive: True (stopped on the rule) / False (ran out); fixed mode: None (not checked)
     n_attempted: int
     n_rejected: int
     convergence_history: dict[str, list[float]] = field(default_factory=dict)

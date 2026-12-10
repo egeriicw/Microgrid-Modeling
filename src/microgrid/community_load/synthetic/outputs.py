@@ -190,13 +190,14 @@ def write_overview_txt(
     elapsed_minutes: float = 0.0,
 ) -> None:
     """Write a human-readable overview file."""
+    converged = "not checked (fixed number of runs)" if ensemble.converged is None else str(ensemble.converged)
     lines = [
         f"Scenario: {cfg.name}",
         f"Time taken: {elapsed_minutes:.2f} minutes",
         f"Runs attempted: {ensemble.n_attempted}",
         f"Runs feasible: {len(ensemble.runs)}",
         f"Runs rejected: {ensemble.n_rejected}",
-        f"Converged: {ensemble.converged}",
+        f"Converged: {converged}",
         f"Mode: {cfg.ensemble.mode}",
         "",
         f"TOTAL_BUILDINGS: {cfg.composition.total_buildings}",
