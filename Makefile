@@ -3,7 +3,7 @@ COMPOSE := docker compose --project-directory . --env-file deploy/.env -f deploy
 LITE := docker compose --project-directory . $(if $(wildcard deploy/.env),--env-file deploy/.env) -f deploy/docker-compose.lite.yml
 s ?=
 
-.PHONY: image-check up down logs ps config-check disk disk-plan prune-help nuke lite-nuke smoke test lint fmt preflight lite-up lite-down
+.PHONY: image-check up down logs ps config-check disk disk-plan prune-help nuke lite-nuke smoke e2e test lint fmt preflight lite-up lite-down
 
 deploy/.env:
 	cp deploy/.env.example deploy/.env
@@ -42,14 +42,15 @@ config-check: deploy/.env  ## validate the compose file and deploy/.env without 
 
 image-check:     ## print (never run) the commands that verify arm64 manifests and image sizes
 	@echo "Run these yourself on your Mac. This target only prints; it never pulls or builds."
-	@echo "The database image uses a floating tag; confirm it has an arm64 manifest before relying on it:"
-	@echo "  docker buildx imagetools inspect timescale/timescaledb-ha:pg17"
+	@echo "The database image and the uv installer are pinned to a tag AND digest; confirm each has an arm64 manifest:"
+	@echo "  docker buildx imagetools inspect timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1"
+	@echo "  docker buildx imagetools inspect ghcr.io/astral-sh/uv:0.11.32   # build stage of the api/worker image only"
 	@echo "  docker buildx imagetools inspect redis:7.4-alpine"
 	@echo "  docker buildx imagetools inspect nginxinc/nginx-unprivileged:1.27-alpine"
 	@echo "  docker buildx imagetools inspect node:22-bookworm-slim   # web build stage only"
 	@echo "Look for 'Platform: linux/arm64' in each. After make up, check sizes and architecture:"
 	@echo "  docker image ls --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}'"
-	@echo "  docker image inspect --format '{{.Architecture}}' timescale/timescaledb-ha:pg17 microgrid-api:dev microgrid-worker:dev microgrid-web:dev"
+	@echo "  docker image inspect --format '{{.Architecture}}' timescale/timescaledb-ha@sha256:834fc21ed9b7e861d81e1bccb86667b69bcdbd18807d4189cea6f1be55ba3887 microgrid-api:dev microgrid-worker:dev microgrid-web:dev"
 
 disk:            ## show Docker disk use and what to look at
 	docker system df
@@ -80,6 +81,9 @@ lite-nuke:       ## DESTRUCTIVE: remove the LITE containers AND LITE volumes onl
 	@echo "This permanently deletes the LITE stack's SQLite database and run outputs volumes (microgrid-lite_*). The full stack's volumes are not touched."
 	@read -p "Type DELETE to continue: " ans; [ "$$ans" = "DELETE" ] || { echo "Aborted; nothing deleted."; exit 1; }
 	$(LITE) down --volumes
+
+e2e:             ## browser test against the RUNNING stack (make up first; needs Node 22, npm --prefix web ci, a Playwright Chromium)
+	./deploy/tests/test_browser_e2e.sh
 
 smoke:           ## owner-run check: free-disk preflight first, then start all services, wait healthy, check API, web and worker, stop (volumes kept)
 	./deploy/tests/test_compose_smoke.sh

@@ -83,8 +83,11 @@ def test_dockerfile_copies_only_an_allowlist_and_never_add():
     assert not re.search(r"^ADD\b", text, re.M), "ADD can fetch URLs and unpack archives; use COPY"
     sources = set()
     for m in re.finditer(r"^COPY\s+(?:--\S+\s+)*(.+?)\s+\S+\s*$", text, re.M):
+        if "--from=" in m.group(0):  # L2-3: the uv binary from its pinned image, not from the build context
+            continue
         sources.update(m.group(1).split())
-    assert sources <= {"pyproject.toml", "README.md", "src", "api", "deploy/worker-entrypoint.sh"}, sources
+    allowed = {"pyproject.toml", "README.md", "uv.lock", "api/pyproject.toml", "api/uv.lock", "src", "api"}
+    assert sources <= allowed | {"deploy/worker-entrypoint.sh"}, sources
     assert "data" not in sources
 
 

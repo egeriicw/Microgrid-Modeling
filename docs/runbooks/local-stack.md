@@ -12,11 +12,13 @@
 > including the single quotes; it is the same line as in `deploy/.env.example`):
 >
 > ```
-> API_KEYS='[{"subject":"dev-admin","role":"admin","key":"dev-only-admin-key-change-me"},{"subject":"dev-client","role":"client","key":"dev-only-client-key-change-me"}]'
+> API_KEYS='[{"subject":"dev-admin","role":"admin","key":"dev-only-admin-key-change-me"},{"subject":"dev-client","role":"client","key":"dev-only-client-key-change-me"},{"subject":"dev-demo","role":"demo","key":"dev-only-demo-key-change-me"}]'
 > ```
 >
 > Then run `make up` again. Check with `grep -c '^API_KEYS=' deploy/.env` (it should print 1). Do not delete
 > `deploy/.env` to start over: it also holds your database password, which must match the existing database volume.
+> If your `API_KEYS` line has no `dev-demo` entry (a `deploy/.env` from before December 2026), replace it with the line
+> above to get the demo sign-in; nothing else changes.
 
 The stack has six services:
 
@@ -40,13 +42,40 @@ normally never edit these names; you edit the short names in `deploy/.env` (`POS
 `API_KEYS`, ...).
 
 **API keys (who may use the API).** `API_KEYS` in `deploy/.env` is a list of users, each with a name ("subject"), a role
-(`admin`, `client` or `demo`) and a secret key of at least 16 characters. The template has two development-only keys
-(`dev-admin` and `dev-client`). A program or the web app sends a key as the header `Authorization: Bearer <key>`. Keep
-the single quotes around the value in `deploy/.env`. Change the keys before anything is ever reachable beyond this laptop.
+(`admin`, `client` or `demo`) and a secret key of at least 16 characters. The template has three development-only
+PLACEHOLDER keys (`dev-admin`, `dev-client` and `dev-demo`). A program or the web app sends a key as the header
+`Authorization: Bearer <key>`. Keep the single quotes around the value in `deploy/.env`. Change the keys before anything
+is ever reachable beyond this laptop (create a long random key with
+`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`). Note: the app does NOT itself refuse the template's
+placeholder keys (or the placeholder database password and JWT secret); keeping the stack on `127.0.0.1` is what
+protects them today.
 
-**Floating database image tag.** `db` uses `timescale/timescaledb-ha:pg17`, a floating tag: it can change under you
-when you pull. Its arm64 build and size are not yet verified. Run `make image-check` (it only prints commands) and
-run what it prints on your Mac. Once confirmed, pin the full tag in `deploy/docker-compose.yml`.
+**Demo sign-in, out of the box.** The `dev-demo` key signs in with the `demo` role: it cannot describe its own
+neighbourhood, it can only run the ready-made ones in `deploy/demo-compositions.yaml` (three small examples: a quiet
+residential street, a mixed main street, homes around a school), with a fixed random seed and small size caps (at most
+50 buildings and 20 runs). Compose mounts that file read-only into `api` and `worker` at
+`/config/demo-compositions.yaml` (`MICROGRID_DEMO_COMPOSITIONS_FILE`). To change the list, edit the file and restart
+(`make down && make up`). **A mistake in that file stops the API at start-up, on purpose** (an unknown building type,
+fixed counts above the total, sizes over the demo caps, a `data` section): `make logs s=api` names the neighbourhood
+and the problem. The lite stack does not mount it: lite has no worker (nothing could run) and no keys (nobody can
+sign in), so a demo list there would only mislead.
+
+**Pinned images.** `db` is pinned to `timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1` plus its digest (PostgreSQL
+17.12, TimescaleDB 2.32.2), the same image the floating `pg17` tag pointed to on 2026-12-10. Docker Hub lists an arm64
+build for it, not yet confirmed on your Mac **[verify]**: run `make image-check` (it only prints commands) and run
+`docker buildx imagetools inspect timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1` (look for `linux/arm64`). To upgrade
+later, change both the tag and the digest in `deploy/docker-compose.yml`.
+
+**Reproducible Python image.** `deploy/api.Dockerfile` installs exactly the versions written in `api/uv.lock` (which
+covers both the API and the engine) with `uv sync --locked`. If someone changes a dependency in `pyproject.toml` or
+`api/pyproject.toml` without updating the lock file (`cd api && uv lock`), the image build stops with a message saying
+the lock file is out of date, instead of quietly picking new versions. (The root `uv.lock` is used for the engine's own
+development; on 2026-12-10 it differs from `api/uv.lock` by patch versions of pandas and pyarrow.)
+
+**Restarts.** `db`, `redis`, `api`, `worker` and `web` have `restart: unless-stopped`: after a crash or a Docker Desktop
+restart they come back by themselves, but after `make down` (or `docker compose stop`) they stay stopped. `migrate` runs
+once per start and is never restarted. A service that keeps failing at start-up (for example the API with a bad demo
+file) restarts in a loop with growing pauses; `make ps` shows `restarting` and `make logs s=api` shows why.
 
 ## Prerequisites
 - A Mac with Apple silicon (M-series) and Docker Desktop for Mac (Apple silicon build). In Docker Desktop settings,
@@ -79,6 +108,19 @@ at `WORKER_MEM_LIMIT` (default 8g). Its health check asks Celery whether the wor
 Run only one worker: it also schedules the reaper that marks runs whose worker died as failed. Watch it with
 `make logs s=worker`.
 
+**Worker memory: `MICROGRID_LOADER_CACHE_MB` and `WORKER_MEM_LIMIT`.** While a run samples buildings, the engine keeps
+recently read building load files in memory so it does not read the same file from disk again (a "cache"). Its size is
+`MICROGRID_LOADER_CACHE_MB`, in whole MiB (default 512 when the line stays commented out; `0` turns it off; one building
+takes about 0.4 MB, so 512 holds about 1,250 buildings). The limit is PER WORKER PROCESS, and the worker runs
+`WORKER_CONCURRENCY` processes (default 2), so the cache can use up to `MICROGRID_LOADER_CACHE_MB x WORKER_CONCURRENCY`
+(1 GiB with the defaults). That sits inside `WORKER_MEM_LIMIT` (default 8g), the hard ceiling for EVERYTHING the worker
+does: the cache plus each run's own working memory (the sampled neighbourhoods and their load curves). Keep the cache
+total well under the limit (a quarter or less is a sensible start **[estimate; to be measured on real data in the
+acceptance run]**). If the worker is killed for memory (exit code 137), lower `MICROGRID_LOADER_CACHE_MB` or
+`WORKER_CONCURRENCY` first; raise `WORKER_MEM_LIMIT` only if Docker Desktop has the memory to give. Only the worker
+receives this setting (the API never reads load files). `make up` refuses a value that is not a whole number; the
+worker itself only checks it when a run first reads a building.
+
 **Web.** The `web` image is built from `deploy/web.Dockerfile`: Node 22 runs `npm ci && npm run build` in `web/`, and only
 the finished files (`web/dist`) go into a small nginx image. nginx serves the app, sends every unknown path (for example
 `/runs/123`) to the app's `index.html` so browser links work, adds security headers, and forwards `/api/` to the API
@@ -109,6 +151,23 @@ the run is still running (a proxy that holds the stream back until the end fails
 custom-composition run as well, checks inside the `api` and `worker` containers that the optional settings the
 template leaves commented out are really absent there, and prints the container logs if anything fails. It uses its
 own project name (`microgrid-smoke`), so if you ever run it on your Mac it does not touch your database volume.
+It then signs in with the template's demo key, requires a non-empty list of ready-made neighbourhoods, runs the first
+one to `succeeded`, fetches its results, and downloads its hourly CSV through the web port
+(`/api/v1/runs/{id}/download?resolution=hourly`): the file must start with `# run_id:` and hold exactly 8,760 hourly
+rows after its header lines. (With `SMOKE_RUN=1` on your Mac the demo check runs too when your `API_KEYS` has a demo
+key, and is skipped with a message when it has none.)
+
+**Browser test against the real containers.** After the smoke test, the same CI job leaves the stack running and runs
+`./deploy/tests/test_browser_e2e.sh`, which drives a real Chromium through http://127.0.0.1:3000 (the web container,
+nginx, the API, the worker and the database; no mock): sign in with the template's client key, describe a 6-building
+neighbourhood (single-family detached and multifamily 1-3 stories, 5 runs), start it, wait for "Estimate finished",
+open the results and check the Summary (peak demand, annual energy), the "Load over the year" chart and the accuracy
+caveat, then open My runs and find the run, finished, under its name. If it fails, CI keeps the Playwright report and
+the container logs as a downloadable artifact for 7 days. It adds about 2 to 4 minutes to the job (Node packages,
+Chromium download, the test itself) **[estimate; read the real time from the CI run]**.
+On your Mac, with the stack up (`make up`): once, `npm --prefix web ci` and `npx --prefix web playwright install
+chromium`; then `make e2e`. It uses the first `client` key in your `deploy/.env` and your own data, which must have
+single-family detached and 1-3 story multifamily buildings.
 
 ## Telling the app which data files to use
 The app reads two "building characteristics" spreadsheets (one row per NREL sample building: its type, size, age,
@@ -160,6 +219,8 @@ Only you can verify these; the cloud environment has no Docker daemon or Apple s
 - The web page at http://127.0.0.1:3000 loads and shows live progress for a run.
 - `make image-check` output: arm64 manifest for every image, plus real image sizes (`make disk`).
 - `make smoke` ends with `SMOKE OK`.
+- After `make up`: `make e2e` passes (browser test; needs Node 22 and a Playwright Chromium, see above).
+- After `make up`: `make logs s=api` shows no error about the demo compositions file.
 - Memory and disk use under load (Docker Desktop settings, `docker stats`).
 
 ## Check disk use
@@ -267,7 +328,8 @@ so allow for both [verify on your Mac with `docker system df`].
 
 | Image (used by) | Compressed | On disk | Index digest (first 12) | Notes |
 |---|---|---|---|---|
-| timescale/timescaledb-ha:pg17 (full `db`) | 891.8 MB | about 2.1 to 3.0 GB ESTIMATE | 3f0b3f6bdf49 | PostgreSQL + PostGIS + TimescaleDB; floating tag |
+| timescale/timescaledb-ha:pg17 (full `db` until 2026-12-10) | 891.8 MB | about 2.1 to 3.0 GB ESTIMATE | 3f0b3f6bdf49 | PostgreSQL + PostGIS + TimescaleDB; floating tag, replaced by the pinned row below |
+| timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1 (full `db`, pinned) | 863.6 MB arm64 (Docker Hub tag API, 2026-12-10) | about 2.1 to 3.0 GB ESTIMATE | 834fc21ed9b7 | same image `pg17` pointed to on 2026-12-10 |
 | redis:7.4-alpine (full `redis`) | 16.9 MB | 40.7 MB (m) | 7b1753b4c5ad | |
 | nginxinc/nginx-unprivileged:1.27-alpine (full `web`) | 21.8 MB | about 55 MB ESTIMATE | 65e3e85dbaed | runtime base of `microgrid-web:dev` |
 | microgrid-web:dev (web; built locally) | not yet measured | not yet measured | n/a (built locally) | nginx base plus the built app files |

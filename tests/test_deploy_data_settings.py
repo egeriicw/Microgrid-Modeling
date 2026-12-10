@@ -49,6 +49,8 @@ PASS_THROUGH = (
     "MICROGRID_MAX_REQUEST_BYTES",
     "MICROGRID_PERMISSION_OVERRIDES",
 )
+# L2-3: passed through to the worker only (the API never reads building load files).
+WORKER_ONLY = ("MICROGRID_LOADER_CACHE_MB",)
 FULL_APP = ("migrate", "api", "worker")
 LITE_APP = ("migrate", "api")
 
@@ -79,7 +81,8 @@ def test_no_other_pass_through_variable_slipped_in():
     for compose, names in ((FULL, FULL_APP), (LITE, LITE_APP)):
         for name in names:
             nulls = {k for k, v in compose["services"][name]["environment"].items() if v is None}
-            assert nulls == set(PASS_THROUGH), (name, sorted(nulls))
+            extra = set(WORKER_ONLY) if compose is FULL and name == "worker" else set()
+            assert nulls == set(PASS_THROUGH) | extra, (name, sorted(nulls))
 
 
 # --- the template -----------------------------------------------------------------------------------------------
@@ -244,7 +247,7 @@ def test_check_env_list_matches_compose():
     text = CHECK_ENV.read_text()
     m = re.search(r"^KNOWN=\"([^\"]*)\"", text, re.M)
     assert m, "KNOWN=... list not found"
-    assert set(m.group(1).split()) == {*PASS_THROUGH, "MICROGRID_DATA_DIR"}
+    assert set(m.group(1).split()) == {*PASS_THROUGH, *WORKER_ONLY, "MICROGRID_DATA_DIR"}
 
 
 def test_check_env_runs_before_compose_in_make_and_smoke():

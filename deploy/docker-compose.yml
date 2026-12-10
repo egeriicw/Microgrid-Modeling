@@ -30,11 +30,23 @@ x-app-env: &app-env
   MICROGRID_MAX_REQUEST_BYTES:
   MICROGRID_PERMISSION_OVERRIDES:
 
+# The demo role's neighbourhoods (FR-WEB-5): deploy/demo-compositions.yaml, mounted read-only. The API validates the
+# file at start-up and REFUSES TO START if it is wrong (by design). Fixed path: edit the file, not this setting.
+x-demo-env: &demo-env
+  MICROGRID_DEMO_COMPOSITIONS_FILE: /config/demo-compositions.yaml
+
+# Long-running services restart after a crash or a Docker Desktop restart, but stay stopped after `make down` or
+# `docker compose stop` (unless-stopped). The one-shot `migrate` keeps restart "no".
+
 services:
   db:
-    # PostgreSQL + PostGIS + TimescaleDB in one multi-arch image [verify exact tag and arm64 manifest with
-    # `docker buildx imagetools inspect timescale/timescaledb-ha:pg17`; pin to a full tag once confirmed].
-    image: timescale/timescaledb-ha:pg17
+    # PostgreSQL 17.12 + PostGIS + TimescaleDB 2.32.2 in one multi-arch image, pinned to an immutable release tag AND
+    # its digest (the same image the floating `pg17` tag pointed to on 2026-12-10; Docker Hub lists linux/amd64 and
+    # linux/arm64 for it) [verify arm64 on the Mac with:
+    #   docker buildx imagetools inspect timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1 ].
+    # To upgrade: pick a newer pg17.*-ts*-r* tag, run the same command, and replace BOTH the tag and the digest.
+    image: timescale/timescaledb-ha:pg17.12-ts2.32.2-r637.1@sha256:834fc21ed9b7e861d81e1bccb86667b69bcdbd18807d4189cea6f1be55ba3887
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-microgrid}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
@@ -53,6 +65,7 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
     ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
     volumes:
@@ -86,11 +99,14 @@ services:
       dockerfile: deploy/api.Dockerfile
       target: api
     image: microgrid-api:dev
-    environment: *app-env
+    restart: unless-stopped
+    environment:
+      <<: [*app-env, *demo-env]
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     volumes:
       - ${MICROGRID_DATA_DIR:-./data}:/data:ro
       - outputs:/outputs
+      - ./deploy/demo-compositions.yaml:/config/demo-compositions.yaml:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -112,12 +128,17 @@ services:
       dockerfile: deploy/api.Dockerfile
       target: worker
     image: microgrid-worker:dev
+    restart: unless-stopped
     environment:
-      <<: *app-env
+      <<: [*app-env, *demo-env]
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      # Engine load cache, whole MiB per worker process (deploy/.env.example). Worker only: the API never loads load
+      # profiles. Pass-through like the settings above: absent unless set, so the engine default (512) applies.
+      MICROGRID_LOADER_CACHE_MB:
     volumes:
       - ${MICROGRID_DATA_DIR:-./data}:/data:ro
       - outputs:/outputs
+      - ./deploy/demo-compositions.yaml:/config/demo-compositions.yaml:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -140,6 +161,7 @@ services:
       dockerfile: deploy/web.Dockerfile
       target: web
     image: microgrid-web:dev
+    restart: unless-stopped
     ports: ["127.0.0.1:${WEB_PORT:-3000}:8080"]
     mem_limit: 64m
     cap_drop: [ALL]

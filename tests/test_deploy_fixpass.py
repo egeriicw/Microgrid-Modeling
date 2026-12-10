@@ -105,11 +105,11 @@ def test_smoke_script_fails_unless_ready_and_runs_migrate():
 
 
 def test_dockerfile_installs_engine_before_api_with_explanation():
-    engine = DOCKERFILE.index("RUN pip install .\n")
-    api = DOCKERFILE.index("RUN pip install ./api")
-    assert engine < api
-    between = DOCKERFILE[engine:api]
-    assert "microgrid-planner" in DOCKERFILE and "#" in between and "order" in DOCKERFILE.lower()
+    # L2-3: one locked install (api/uv.lock covers the engine as a path dependency) after the engine source is copied.
+    src = DOCKERFILE.index("COPY src ./src")
+    install = DOCKERFILE.index("RUN cd api && uv sync --locked --no-editable\n")
+    assert src < install
+    assert "microgrid-planner" in DOCKERFILE and "order" in DOCKERFILE.lower()
 
 
 @needs_make

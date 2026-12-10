@@ -215,8 +215,10 @@ def _settings_fields() -> set[str]:
 def test_every_microgrid_variable_in_compose_is_a_real_setting(name):
     fields = _settings_fields()
     assert {"api_keys", "redis_url", "data_dir", "output_dir"} <= fields
+    # L2-3: the worker also receives the ENGINE's loader cache bound, read by the engine itself, not by Settings.
+    engine_read = {"MICROGRID_LOADER_CACHE_MB"} if name == "worker" else set()
     for key in SERVICES[name]["environment"]:
-        if key.startswith("MICROGRID_"):
+        if key.startswith("MICROGRID_") and key not in engine_read:
             assert key.removeprefix("MICROGRID_").lower() in fields, f"{name}: {key} is not read by Settings"
 
 
@@ -475,7 +477,7 @@ def test_compose_smoke_job_generates_fixtures_then_runs_the_ci_mode_smoke():
     assert str(env.get("SMOKE_CI")) == "1"
     base = "docker compose --project-directory . --env-file deploy/.env.example"
     overlay = "-f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml"
-    failure = [s for s in steps if s.get("if") == "failure()"]
+    failure = [s for s in steps if s.get("if") == "failure()" and "run" in s]  # not the artifact upload (L2-3)
     assert failure and all(base in s["run"] and overlay in s["run"] and "logs" in s["run"] for s in failure)
     assert all("|| true" not in r for r in runs[: smoke + 1])
 
@@ -513,6 +515,12 @@ if url.endswith("/api/v1/health"):
 if url.endswith("/api/v1/ready"):
     sys.stdout.write('{{"ready":true,"checks":{{"db":"ok","schema":"ok","redis":"ok","data_files":"ok"}}}}')
     sys.exit(0)
+if url.endswith("/api/v1/me"):
+    sys.stdout.write('{{"subject":"dev-demo","role":"demo"}}'); sys.exit(0)
+if url.endswith("/api/v1/demo-compositions"):
+    sys.stdout.write('{{"items":["homes_around_a_school"]}}'); sys.exit(0)
+if "/download?resolution=hourly" in url:
+    sys.stdout.write("# run_id: %s\r\ntimestamp,total_mean_kw\r\n" % RID + "t,1\r\n" * 8760); sys.exit(0)
 if url.endswith("/results"):
     sys.stdout.write('{{"schema_version":"1.1","results":{{"n_runs":2,"time":{{"hourly":{{"count":2}}}},'
                      '"envelopes":{{"hourly":{{"total":{{"mean_kw":[1.5,2.5]}}}}}}}}}}'); sys.exit(0)
@@ -587,7 +595,10 @@ def test_smoke_script_ci_happy_path_with_stubs(tmp_path):
     assert "@deploy/tests/smoke-run.json" in post
     # W1-DEPLOY2: a second run from a custom composition, and the pass-through absence check in both containers
     posts = [ln for ln in curl_calls.splitlines() if "-X POST" in ln]
-    assert len(posts) == 2 and "@deploy/tests/smoke-composition.json" in posts[1]
+    # L2-3: a third run as the demo role, from a request file the script writes
+    assert len(posts) == 3 and "@deploy/tests/smoke-composition.json" in posts[1]
+    assert "Authorization: Bearer dev-only-demo-key-change-me" in posts[2] and "microgrid-smoke-demo." in posts[2]
+    assert "demo run succeeded" in r.stdout and "demo hourly CSV OK" in r.stdout
     assert "Authorization: Bearer dev-only-admin-key-change-me" in posts[1]
     assert "composition run succeeded" in r.stdout
     for svc in ("api", "worker"):

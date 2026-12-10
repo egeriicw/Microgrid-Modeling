@@ -92,15 +92,20 @@ jobs:
       - run: docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml build api
 
   # End to end on GitHub's Docker: build all images, start the whole stack with generated synthetic fixture data, and
-  # prove a run goes API -> Redis -> worker -> stored result, with the web image proxying /api/ (see the smoke script).
+  # prove a run goes API -> Redis -> worker -> stored result, with the web image proxying /api/ (see the smoke script),
+  # that the demo role works out of the box (list, run, results, hourly CSV download), and then (story L2-3) that a
+  # real browser can do the whole journey through the web container against the same running stack.
   compose-smoke:
     runs-on: ubuntu-latest
     needs: [engine]
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       SMOKE_CI: "1"
       SMOKE_TIMEOUT: "300"
       SMOKE_RUN_TIMEOUT: "300"
+      # Leave the stack up after the smoke test so the browser test uses the same containers (the runner is thrown
+      # away at the end of the job).
+      SMOKE_KEEP_UP: "1"
       # The runner's free disk is not the owner's Mac. The guard still runs and announces this lower threshold;
       # the df step below records what the runner really had [verify GitHub runner disk size].
       PREFLIGHT_MIN_FREE_GB: "8"
@@ -114,11 +119,39 @@ jobs:
         run: python deploy/ci/make_fixture_data.py tests/fixtures/data
       - name: free disk before
         run: df -h /
-      - name: smoke (build, start, health, ready incl. data files, unset settings absent, web proxy, run + custom composition to succeeded, results, SSE)
+      - name: smoke (build, start, health, ready incl. data files, unset settings absent, web proxy, run + custom composition to succeeded, results, SSE, demo role run + hourly CSV)
         run: ./deploy/tests/test_compose_smoke.sh
       - name: image sizes (linux/amd64 on the runner, not the owner's arm64 Mac)
         if: always()
         run: docker image ls --format 'table {{.Repository}}:{{.Tag}}\t{{.Size}}' && df -h /
+      # --- browser test against the real containers (web/e2e/real-stack.spec.ts), same running stack ---
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: install web dependencies
+        run: npm --prefix web ci
+      - name: install Chromium for Playwright
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: browser test (sign in, compose, run to finished, results summary + chart + caveat, My runs)
+        run: ./deploy/tests/test_browser_e2e.sh
       - name: container logs on failure
         if: failure()
-        run: docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml --project-name microgrid-smoke ps -a; docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml --project-name microgrid-smoke logs --no-color --timestamps
+        run: |
+          mkdir -p ci-logs
+          docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml --project-name microgrid-smoke ps -a | tee ci-logs/ps.txt
+          docker compose --project-directory . --env-file deploy/.env.example -f deploy/docker-compose.yml -f deploy/docker-compose.ci.yml --project-name microgrid-smoke logs --no-color --timestamps > ci-logs/containers.log 2>&1
+          tail -n 400 ci-logs/containers.log
+      - name: upload Playwright report and container logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compose-smoke-failure
+          path: |
+            web/playwright-report/real-stack/
+            web/test-results/real-stack/
+            ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7

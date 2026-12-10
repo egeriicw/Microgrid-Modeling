@@ -21,11 +21,18 @@
 # document the worker wrote to the outputs volume) and require a non-empty hourly time axis and total envelope; and
 # require the finished stream to hold progress events followed by a final `succeeded` status. Then a second, short run
 # from a custom `composition` (deploy/tests/smoke-composition.json: building types with counts or fraction ranges;
-# the server builds the scenario) must also succeed and serve a usable results document.
+# the server builds the scenario) must also succeed and serve a usable results document. Then the DEMO role
+# (story L2-3): its key (the first `demo` entry in API_KEYS) sees GET /api/v1/me role demo and a non-empty
+# GET /api/v1/demo-compositions (deploy/demo-compositions.yaml, mounted by compose); it runs the first one to
+# `succeeded`, fetches the results, and downloads the hourly CSV through the web proxy
+# (GET /api/v1/runs/{id}/download?resolution=hourly): the first line must start with `# run_id:` and, after the `#`
+# metadata lines, there must be one column-header line plus exactly 8760 hourly rows.
 # Every JSON reply is parsed with python3 (part of the Xcode command line tools on a Mac, preinstalled on CI runners).
 #
 # Env: SMOKE_TIMEOUT=300 (seconds per service health wait), SMOKE_RUN_TIMEOUT=300 (seconds for the run),
-#      SMOKE_KEEP_UP=0 (1 leaves the stack running), SMOKE_API_KEY (default: the first key in API_KEYS).
+#      SMOKE_KEEP_UP=0 (1 leaves the stack running; CI does, for the browser test), SMOKE_API_KEY (default: the first
+#      key in API_KEYS), SMOKE_DEMO_KEY (default: the first demo key in API_KEYS; without one the demo check is
+#      skipped in owner mode and FAILS in CI mode).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -70,10 +77,13 @@ STREAM_FILE=""
 RUN_ID=""
 # Optional settings Compose passes through only when set (deploy/docker-compose.yml, x-app-env).
 PASS_THROUGH=(MICROGRID_RESSTOCK_CHARS_FILE MICROGRID_COMSTOCK_CHARS_FILE MICROGRID_TEMPERATURE_SOURCE MICROGRID_TEMPERATURE_COLUMN MICROGRID_TEMPERATURE_UNITS MICROGRID_TEMPERATURE_WEATHER_FILE MICROGRID_TEMPERATURE_TIME_COLUMN MICROGRID_MAX_REQUEST_BYTES MICROGRID_PERMISSION_OVERRIDES)
+# Passed through to the worker only (also only when set).
+WORKER_PASS_THROUGH=(MICROGRID_LOADER_CACHE_MB)
 
 # check MODE [ARG]: reads a reply on stdin; exits non-zero with a reason on stderr unless it is what MODE requires.
 # Modes: health, ready, data-files-problem (prints the data_files check when it is present and not ok), field NAME
-# (prints a non-empty string field), first-key (from API_KEYS), results,
+# (prints a non-empty string field), first-key (from API_KEYS), role-key ROLE (the first key of that role in
+# API_KEYS), demo-list (prints the first name of a non-empty demo list), results, hourly-csv (the CSV download),
 # sse-progress (a complete progress event is present), sse-final (progress events, then a final `succeeded`).
 # shellcheck disable=SC2016
 CHECK_PY='
@@ -103,6 +113,14 @@ def sse_events(text, complete_only):
 
 if mode == "sse-progress":
     need(any(n == "progress" for n, _ in sse_events(raw, True)), "no progress event yet")
+    sys.exit(0)
+if mode == "hourly-csv":
+    lines = raw.splitlines()
+    need(bool(lines) and lines[0].startswith("# run_id:"), "the first line does not start with # run_id:")
+    body = [ln for ln in lines if not ln.startswith("#")]
+    need(bool(body) and body[0].startswith("timestamp,"), "no column-header line starting with timestamp,")
+    need(len(body) - 1 == 8760, "expected 8760 hourly rows after the header, got " + str(len(body) - 1))
+    print(str(len(lines) - len(body)) + " metadata lines, 1 header line, " + str(len(body) - 1) + " rows")
     sys.exit(0)
 if mode == "sse-final":
     events = sse_events(raw, False)
@@ -135,6 +153,14 @@ elif mode == "field":
 elif mode == "first-key":
     need(isinstance(d, list) and d and isinstance(d[0], dict) and isinstance(d[0].get("key"), str), "no key")
     print(d[0]["key"])
+elif mode == "role-key":
+    keys = [e.get("key") for e in d if isinstance(e, dict) and e.get("role") == sys.argv[2]] if isinstance(d, list) else []
+    need(bool(keys) and isinstance(keys[0], str), "no " + sys.argv[2] + " key")
+    print(keys[0])
+elif mode == "demo-list":
+    items = d.get("items") if isinstance(d, dict) else None
+    need(isinstance(items, list) and items and all(isinstance(i, str) and i for i in items), "the demo list is empty")
+    print(items[0])
 elif mode == "results":
     need(isinstance(d, dict) and d.get("schema_version"), "no schema_version")
     r = d.get("results")
@@ -230,6 +256,8 @@ sys.exit("set although deploy/.env.example leaves it unset: " + ", ".join(bad) i
     "${COMPOSE[@]}" exec -T "$svc" python -c "$ABSENT_PY" "${PASS_THROUGH[@]}" \
       || fail "$svc: an optional setting reached the container although deploy/.env.example leaves it unset" "$svc"
   done
+  "${COMPOSE[@]}" exec -T worker python -c "$ABSENT_PY" "${WORKER_PASS_THROUGH[@]}" \
+    || fail "worker: an optional worker setting reached the container although deploy/.env.example leaves it unset" worker
   echo "optional settings absent in api and worker (passed through only when set)"
 fi
 
@@ -339,6 +367,36 @@ the stream (or the run is too short to tell; it should take several seconds)" we
   echo "composition run $comp_id queued"
   wait_succeeded "$comp_id" "$(date +%s)" "composition run"
   check_results "$comp_id"
+
+  # --- the demo role: ready-made neighbourhoods out of the box, a run, its results and the hourly CSV ---
+  DEMO_KEY="${SMOKE_DEMO_KEY:-}"
+  if [ -z "$DEMO_KEY" ]; then
+    DEMO_KEY=$(printf '%s' "${API_KEYS:-}" | check role-key demo 2>/dev/null) || DEMO_KEY=""
+  fi
+  if [ -z "$DEMO_KEY" ]; then
+    [ "${SMOKE_CI:-0}" = "1" ] && fail "no demo key in API_KEYS of $ENV_FILE (the template must have one)"
+    echo "demo check skipped (no demo key in API_KEYS of $ENV_FILE)"
+  else
+    AUTH="Authorization: Bearer $DEMO_KEY"
+    me=$(curl -fsS -H "$AUTH" "$WEB/api/v1/me") || fail "GET /api/v1/me as demo failed" api web
+    [ "$(printf '%s' "$me" | check field role)" = "demo" ] || fail "GET /api/v1/me as demo: role is not demo: $me" api
+    demos=$(curl -fsS -H "$AUTH" "$WEB/api/v1/demo-compositions") || fail "GET /api/v1/demo-compositions failed" api web
+    demo_name=$(printf '%s' "$demos" | check demo-list) \
+      || fail "the demo role sees no ready-made neighbourhoods (is deploy/demo-compositions.yaml mounted?): $demos" api
+    echo "demo neighbourhoods: $demos"
+    DEMO_REQ=$(mktemp "${TMPDIR:-/tmp}/microgrid-smoke-demo.XXXXXX")
+    python3 -c 'import json, sys; print(json.dumps({"composition_id": sys.argv[1]}))' "$demo_name" >"$DEMO_REQ"
+    post_run "$DEMO_REQ"
+    rm -- "$DEMO_REQ"  # our own mktemp file only
+    demo_id=$RUN_ID
+    echo "demo run $demo_id ($demo_name) queued"
+    wait_succeeded "$demo_id" "$(date +%s)" "demo run"
+    check_results "$demo_id"
+    csv=$(curl -fsS -H "$AUTH" "$WEB/api/v1/runs/$demo_id/download?resolution=hourly") \
+      || fail "GET /api/v1/runs/$demo_id/download?resolution=hourly through the web proxy failed" api web
+    shape=$(printf '%s\n' "$csv" | check hourly-csv) || fail "the hourly CSV is not as expected: $(printf '%s' "$csv" | head -c 600)" api
+    echo "demo hourly CSV OK: $shape"
+  fi
 else
   echo "run checks skipped (SMOKE_RUN=1 to submit two small runs against your data)"
 fi
