@@ -28,12 +28,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from celery import Celery
+from celery import Celery, signals
+from microgrid.community_load.synthetic.loader import check_cache_setting
 from microgrid.community_load.synthetic.run import ProgressEvent, RunCancelled, run_scenario
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from microgrid_api.config import LOCAL_ENVIRONMENTS, ConfigurationError, Settings
+from microgrid_api.config import (
+    LOCAL_ENVIRONMENTS,
+    ConfigurationError,
+    Settings,
+    load_settings,
+    warn_if_placeholder_secrets_allowed,
+)
 from microgrid_api.db.models import Run, RunEvent, RunStatus
 from microgrid_api.services import runs as svc
 
@@ -50,12 +57,20 @@ def _now() -> datetime:
 # --- execution ---------------------------------------------------------------------------------------------------
 
 _settings_override: Settings | None = None  # tests inject Settings here
+
+
+def current_settings() -> Settings:
+    """The worker's settings: the test override, or the environment through load_settings (a clean, value-free
+    ConfigurationError on any problem)."""
+    return _settings_override or load_settings()
+
+
 _factory_cache: dict[str, SessionFactory] = {}
 _factory_lock = threading.Lock()
 
 
 def _session_factory() -> SessionFactory:
-    settings = _settings_override or Settings()
+    settings = current_settings()
     url = settings.require_database_url()
     with _factory_lock:
         if url not in _factory_cache:
@@ -148,7 +163,7 @@ def reap_once(settings: Settings, session_factory: SessionFactory) -> list[uuid.
 
 
 def _reap_task_body() -> int:
-    return len(reap_once(_settings_override or Settings(), _session_factory()))
+    return len(reap_once(current_settings(), _session_factory()))
 
 
 def execute_run(run_id: uuid.UUID | str, session_factory: SessionFactory) -> None:
@@ -187,7 +202,7 @@ def execute_run(run_id: uuid.UUID | str, session_factory: SessionFactory) -> Non
 
         try:
             # Defence in depth: the stored paths must still be inside the data root, and the files must exist.
-            svc.check_stored_data_section(config.get("data"), (_settings_override or Settings()).data_dir)
+            svc.check_stored_data_section(config.get("data"), current_settings().data_dir)
         except svc.DataSectionError as exc:
             logger.error("run %s refused before execution: %s", rid, exc)  # key names only
             session.rollback()
@@ -221,7 +236,7 @@ def execute_run(run_id: uuid.UUID | str, session_factory: SessionFactory) -> Non
 def _write_results(rid: uuid.UUID, config: dict[str, Any], full: dict[str, Any]) -> Path:
     """Write the full results document to ``<output.base_dir>/results.json`` (atomic rename). The directory must be
     inside MICROGRID_OUTPUT_DIR; anything else fails the run loudly (the API sets base_dir, never the client)."""
-    settings = _settings_override or Settings()
+    settings = current_settings()
     base = (config.get("output") or {}).get("base_dir")
     if settings.output_dir is None or not isinstance(base, str):
         raise ConfigurationError("results cannot be stored: MICROGRID_OUTPUT_DIR or output.base_dir is missing")
@@ -277,7 +292,25 @@ def make_celery(settings: Settings) -> Celery:
     return app
 
 
-celery_app = make_celery(Settings())
+def worker_startup_checks(settings: Settings) -> None:
+    """Run once when a worker starts (celeryd_init). A bad MICROGRID_LOADER_CACHE_MB stops the worker now with the
+    engine's own message, instead of failing the first run as "data could not be read". Placeholder secrets were
+    already refused by Settings unless allowed; when allowed, the WARNING is logged here, once per worker start."""
+    try:
+        check_cache_setting()
+    except ValueError as exc:
+        logger.critical("worker not started: %s", exc)
+        # SystemExit, not an ordinary exception: Celery logs and swallows those when raised from a signal handler.
+        raise SystemExit(f"worker not started: {exc}") from None
+    warn_if_placeholder_secrets_allowed(settings, logger)
+
+
+@signals.celeryd_init.connect(weak=False)
+def on_worker_init(**_: Any) -> None:
+    worker_startup_checks(current_settings())
+
+
+celery_app = make_celery(load_settings())
 app = celery_app  # `celery -A microgrid_api.worker` finds either name
 run_engine_task = celery_app.tasks[TASK_NAME]
 

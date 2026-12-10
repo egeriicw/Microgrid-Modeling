@@ -12,14 +12,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from microgrid_api.config import Settings
+from microgrid_api.config import ConfigurationError, load_settings
 from microgrid_api.main import create_app
 
 OPENAPI_PATH = Path(__file__).resolve().parents[2] / "openapi.json"
 
 
 def render() -> str:
-    app = create_app(Settings(environment="test", database_url="sqlite://", api_keys=[], _env_file=None))
+    app = create_app(load_settings(environment="test", database_url="sqlite://", api_keys=[], _env_file=None))
     try:
         return json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
     finally:
@@ -31,7 +31,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="fail if the file is stale instead of writing it")
     parser.add_argument("--path", type=Path, default=OPENAPI_PATH)
     args = parser.parse_args(argv)
-    text = render()
+    try:
+        text = render()
+    except ConfigurationError as exc:
+        print(f"openapi_export: {exc}", file=sys.stderr)
+        return 2
     if args.check:
         if not args.path.exists() or args.path.read_text() != text:
             print(f"{args.path} is stale; run: python -m microgrid_api.openapi_export", file=sys.stderr)

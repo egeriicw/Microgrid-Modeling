@@ -51,6 +51,13 @@ PASS_THROUGH = (
 )
 # L2-3: passed through to the worker only (the API never reads building load files).
 WORKER_ONLY = ("MICROGRID_LOADER_CACHE_MB",)
+# L2-4: full stack only (migrate, api, worker); tested in tests/test_deploy_l2_4.py. Kept out of PASS_THROUGH, which the
+# smoke script's in-container absence check and the lite stack also follow.
+FULL_STACK_ONLY = (
+    "MICROGRID_ALLOW_PLACEHOLDER_SECRETS",
+    "MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT",
+    "MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY",
+)
 FULL_APP = ("migrate", "api", "worker")
 LITE_APP = ("migrate", "api")
 
@@ -82,6 +89,7 @@ def test_no_other_pass_through_variable_slipped_in():
         for name in names:
             nulls = {k for k, v in compose["services"][name]["environment"].items() if v is None}
             extra = set(WORKER_ONLY) if compose is FULL and name == "worker" else set()
+            extra |= set(FULL_STACK_ONLY) if compose is FULL else set()
             assert nulls == set(PASS_THROUGH) | extra, (name, sorted(nulls))
 
 
@@ -247,7 +255,7 @@ def test_check_env_list_matches_compose():
     text = CHECK_ENV.read_text()
     m = re.search(r"^KNOWN=\"([^\"]*)\"", text, re.M)
     assert m, "KNOWN=... list not found"
-    assert set(m.group(1).split()) == {*PASS_THROUGH, *WORKER_ONLY, "MICROGRID_DATA_DIR"}
+    assert set(m.group(1).split()) == {*PASS_THROUGH, *WORKER_ONLY, *FULL_STACK_ONLY, "MICROGRID_DATA_DIR"}
 
 
 def test_check_env_runs_before_compose_in_make_and_smoke():

@@ -29,6 +29,10 @@ x-app-env: &app-env
   MICROGRID_TEMPERATURE_TIME_COLUMN:
   MICROGRID_MAX_REQUEST_BYTES:
   MICROGRID_PERMISSION_OVERRIDES:
+  # L2-4: placeholder-secret escape hatch (laptop only) and per-caller run limits. Same pass-through form.
+  MICROGRID_ALLOW_PLACEHOLDER_SECRETS:
+  MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT:
+  MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY:
 
 # The demo role's neighbourhoods (FR-WEB-5): deploy/demo-compositions.yaml, mounted read-only. The API validates the
 # file at start-up and REFUSES TO START if it is wrong (by design). Fixed path: edit the file, not this setting.

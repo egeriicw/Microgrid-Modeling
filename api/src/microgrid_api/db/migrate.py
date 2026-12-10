@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from microgrid_api.config import ConfigurationError, Settings
+from microgrid_api.config import ConfigurationError, load_settings
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "migrations"
 
@@ -39,7 +39,7 @@ def upgrade_to_head(url: str | None = None) -> None:
 
 def main() -> int:
     try:
-        url = Settings().require_database_url()
+        url = load_settings().require_database_url()
     except ConfigurationError as exc:
         print(f"migrate: {exc}", file=sys.stderr)
         return 2

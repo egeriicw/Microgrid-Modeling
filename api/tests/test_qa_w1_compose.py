@@ -501,7 +501,11 @@ def _input_body(kind: str, tiny_config: dict[str, Any]) -> dict[str, Any]:
 def test_me_matches_server_enforcement_for_every_role_input_and_filter_use(
     tmp_path, synthetic_dataset, tiny_config, overrides
 ):
-    s = make_settings(tmp_path, synthetic_dataset, tiny_config, permission_overrides=overrides)
+    # Queued runs never finish here (stub queue), so the L2-4 per-subject active-run limits are lifted.
+    s = make_settings(
+        tmp_path, synthetic_dataset, tiny_config, permission_overrides=overrides,
+        max_active_runs_per_subject={"client": None, "demo": None},
+    )  # fmt: skip
     with _client(s) as api:
         for who in ("admin", "alice", "demo"):
             me = api.get("/api/v1/me", headers=bearer(who)).json()

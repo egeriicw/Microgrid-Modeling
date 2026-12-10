@@ -7,7 +7,20 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Integer, String, Uuid, false, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Uuid,
+    false,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from microgrid_api.db.base import Base
@@ -61,6 +74,11 @@ class Composition(Base):
 
 class Run(Base):
     __tablename__ = "runs"
+    # Added in 0005 (L2-4): the per-caller run-limit counts (queued/running per owner; created per owner in 24 h).
+    __table_args__ = (
+        Index("ix_runs_owner_status", "owner", "status"),
+        Index("ix_runs_owner_created_at", "owner", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     composition_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)

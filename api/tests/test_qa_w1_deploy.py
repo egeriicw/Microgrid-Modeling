@@ -65,7 +65,39 @@ def test_rendered_compose_env_builds_valid_production_settings(service, monkeypa
     assert s.redis_url == "redis://redis:6379/0"
     assert s.jwt_secret is not None
     assert {k.subject: k.role for k in s.api_keys} == {"dev-admin": "admin", "dev-client": "client", "dev-demo": "demo"}
+    # L2-4: the template's placeholder keys start only because it allows them on purpose
+    assert s.allow_placeholder_secrets is True
+    assert s.max_active_runs_per_subject == {"admin": None, "client": 4, "demo": 2}
+    assert s.max_runs_per_subject_per_day == {"admin": None, "client": 200, "demo": 50}
     assert s.data_dir == Path("/data") and s.output_dir == Path("/outputs")
+
+
+@pytest.mark.parametrize("service", PROD_SERVICES)
+def test_without_the_laptop_line_the_template_secrets_stop_every_app_service(service, monkeypatch, tmp_path):
+    from microgrid_api.config import ConfigurationError
+
+    template = (REPO_ROOT / "deploy" / ".env.example").read_text()
+    assert "\nMICROGRID_ALLOW_PLACEHOLDER_SECRETS=true\n" in template
+    env_file = tmp_path / "deploy.env"
+    env_file.write_text(template.replace("\nMICROGRID_ALLOW_PLACEHOLDER_SECRETS=true\n", "\n"))
+    rendered = _rendered_compose(env_file=env_file)["services"][service]["environment"]
+    assert rendered.get("MICROGRID_ALLOW_PLACEHOLDER_SECRETS") is None
+    with pytest.raises(ConfigurationError) as exc:
+        _settings_from_rendered(rendered, monkeypatch, tmp_path)
+    assert "MICROGRID_JWT_SECRET" in str(exc.value) and "dev-only-" not in str(exc.value)
+
+
+def test_run_limits_set_in_deploy_env_reach_the_api(monkeypatch, tmp_path):
+    env_file = tmp_path / "deploy.env"
+    env_file.write_text(
+        (REPO_ROOT / "deploy" / ".env.example").read_text()
+        + """\nMICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT='{"client":6}'\n"""
+        + """MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY='{"demo":10,"admin":1000}'\n"""
+    )
+    s = _settings_from_rendered(_rendered_compose(env_file=env_file)["services"]["api"]["environment"], monkeypatch,
+                                tmp_path)  # fmt: skip
+    assert s.max_active_runs_per_subject == {"admin": None, "client": 6, "demo": 2}
+    assert s.max_runs_per_subject_per_day == {"admin": 1000, "client": 200, "demo": 10}
 
 
 def test_host_data_dir_variable_never_leaks_into_the_containers():
