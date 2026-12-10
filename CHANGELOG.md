@@ -8,6 +8,16 @@ marked **[numbers change]**.
 ### Decided, not yet implemented (owner, 2026-11-19)
 - Convergence: `prd_default` becomes the default rule when convergence is on. **[numbers change]** for adaptive runs that name no rule, once implemented. Waiting on the owner: both files in `configs/scenarios/` use the old rule's settings without naming a rule and would be refused.
 
+### Added (Wave L2, 2026-12-10)
+- Web: download buttons on the results screen (hourly and 15-minute CSV).
+- Engine: results schema 1.3 adds the 15-minute peak, coincidence factor, representative cases, a composition summary, definitions and time conventions. No existing number changed.
+- API: per-caller run limits (HTTP 429 with a plain reason; `MICROGRID_MAX_ACTIVE_RUNS_PER_SUBJECT`, `MICROGRID_MAX_RUNS_PER_SUBJECT_PER_DAY`); `GET /api/v1/meta`; `GET /runs` items carry a short neighbourhood description; database migration 0005 (indexes).
+- Deploy: demo sign-in works out of the box (`deploy/demo-compositions.yaml`); a real-browser test against the running containers in CI; images built from the lock file and pinned.
+### Changed (Wave L2)
+- **Action needed on an existing install:** the app refuses to start on the template's example secrets unless `MICROGRID_ALLOW_PLACEHOLDER_SECRETS=true` is in `deploy/.env` (see the top of `docs/runbooks/local-stack.md`).
+- Settings errors no longer print the offending value (an API key could appear in a start-up error before).
+- The worker checks `MICROGRID_LOADER_CACHE_MB` at start instead of failing the first run.
+
 ### Added (Wave L1, 2026-12-10)
 - API: `GET /api/v1/runs/{id}/download?resolution=hourly|15min`: CSV of the stored load profiles with a metadata header (run, versions, seeds, composition, data used, weather year, caveat). Responses are gzip-compressed on request.
 - Web: results screen drawn from the engine's own figures (headline peak, annual energy and load factor with their P10 to P90 range; load-duration, seasonal and building-type views); "My runs" page.

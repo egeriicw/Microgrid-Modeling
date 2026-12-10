@@ -1,5 +1,16 @@
 # Runbook: local Docker stack
 
+> **Read this too if your `deploy/.env` is older than 2026-12-10.** The app now refuses to start while its secrets
+> are still the example ones from the template (anyone who has read the template could use them). `make up` then
+> shows the API, worker and migrate containers stopping with "Refusing to start: these settings still hold a
+> placeholder secret". On a laptop nobody else can reach, add this line to `deploy/.env` and run `make up` again:
+>
+> ```
+> MICROGRID_ALLOW_PLACEHOLDER_SECRETS=true
+> ```
+>
+> Before the stack is reachable by anyone else, replace the secrets instead (the message says how) and remove that line.
+
 > **Read this first if you ran the stack in Sprint 1.** Your `deploy/.env` was copied from the template back then
 > and has no `API_KEYS` line. `make up` (and every other `make` target that calls Docker Compose: `ps`, `logs`, `down`,
 > `smoke`) now stops immediately, before any container starts, with messages like:

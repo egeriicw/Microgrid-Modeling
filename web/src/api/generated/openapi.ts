@@ -158,6 +158,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accuracy caveat and versions */
+        get: operations["meta_api_v1_meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ready": {
         parameters: {
             query?: never;
@@ -489,6 +506,39 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** Meta */
+        Meta: {
+            /** Accuracy Caveat */
+            accuracy_caveat: string;
+            /** Api Version */
+            api_version: string;
+            /** Engine Version */
+            engine_version: string;
+        };
+        /** Neighbourhood */
+        Neighbourhood: {
+            /** Building Types */
+            building_types: components["schemas"]["NeighbourhoodType"][];
+            /** Name */
+            name: string | null;
+            /** Summary */
+            summary: string;
+            /** Total Buildings */
+            total_buildings: number | null;
+        };
+        /** NeighbourhoodType */
+        NeighbourhoodType: {
+            /** Building Type */
+            building_type: string | null;
+            /** Fixed Count */
+            fixed_count: number | null;
+            /** Label */
+            label: string;
+            /** Max Fraction */
+            max_fraction: number | null;
+            /** Min Fraction */
+            min_fraction: number | null;
+        };
         /** OfferedAttribute */
         OfferedAttribute: {
             /** Building Types */
@@ -553,6 +603,26 @@ export interface components {
             filter_selections?: {
                 [key: string]: components["schemas"]["Selection"][];
             } | null;
+        };
+        /**
+         * QuotaRefusal
+         * @description 429 body: which limit, the caller's current count, the limit, and (daily limit only) seconds to wait, also sent
+         *     as the Retry-After header.
+         */
+        QuotaRefusal: {
+            /** Current */
+            current: number;
+            /** Detail */
+            detail: string;
+            /**
+             * Limit
+             * @enum {string}
+             */
+            limit: "active_runs" | "runs_per_day";
+            /** Maximum */
+            maximum: number;
+            /** Retry After S */
+            retry_after_s: number | null;
         };
         /** ReadyOut */
         ReadyOut: {
@@ -661,13 +731,52 @@ export interface components {
         /** RunList */
         RunList: {
             /** Items */
-            items: components["schemas"]["RunOut"][];
+            items: components["schemas"]["RunListItem"][];
             /** Limit */
             limit: number;
             /** Offset */
             offset: number;
             /** Total */
             total: number;
+        };
+        /** RunListItem */
+        RunListItem: {
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Engine Version */
+            engine_version: string;
+            /** Error Message */
+            error_message: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            neighbourhood: components["schemas"]["Neighbourhood"] | null;
+            /** Owner */
+            owner: string | null;
+            /** Progress */
+            progress: {
+                [key: string]: unknown;
+            };
+            /** Seeds */
+            seeds: {
+                [key: string]: unknown;
+            };
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
         };
         /** RunOut */
         RunOut: {
@@ -1112,6 +1221,26 @@ export interface operations {
             };
         };
     };
+    meta_api_v1_meta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Meta"];
+                };
+            };
+        };
+    };
     ready_api_v1_ready_get: {
         parameters: {
             query?: never;
@@ -1204,6 +1333,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description a per-caller run limit is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaRefusal"];
+                };
+            };
+            /** @description the database is busy (Retry-After), or data, output or the queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

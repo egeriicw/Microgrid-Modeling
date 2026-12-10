@@ -1,7 +1,7 @@
 # Launch Plan: from today's build to a deployable product
 
 **Written:** 2026-12-10 by the project lead, from a fresh audit of the code (not of the documents).
-**Status:** Wave L1 merged 2026-12-10 except the default-rule half of L1-2 (decision 7). See `docs/sprints/wave-L1-progress.md`. Items marked **OWNER** wait for a decision.
+**Status:** Wave L1 merged 2026-12-10 except the default-rule half of L1-2 (decision 7). See `docs/sprints/wave-L1-progress.md`. Wave L2 mostly merged the same day (`docs/sprints/wave-L2-progress.md`). Items marked **OWNER** wait for a decision.
 **Relation to other plans:** this supersedes the schedule in `agent-deployment-plan.md` section 6 (its Day 30 was
 2026-12-06 and has passed). Its team rules (sections 4 and 5: roster, models, criticality, gates) still bind.
 
