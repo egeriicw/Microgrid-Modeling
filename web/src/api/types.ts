@@ -157,7 +157,7 @@ export type RunEvent =
   | { type: "progress"; id: string; stage: string; message: string; payload: ProgressPayload; ts: string }
   | { type: "status"; status: RunState };
 
-/** A year of data. Arrays are parallel and have the same length (35,040 for a full year at 15 minutes). */
+/** A year of data at one resolution. Arrays are parallel and have the same length (8,760 hourly, 35,040 at 15 min). */
 export interface LoadSeries {
   /** ms since epoch; the engine's local wall-clock time is encoded as if it were UTC so no browser time zone shifts it; labels say "local time" (the results document gives no zone). */
   ts: Float64Array;
@@ -166,11 +166,57 @@ export interface LoadSeries {
   total: Float64Array;
   residential: Float64Array;
   commercial: Float64Array;
+  /** kW, total load: 10th / 50th / 90th percentile across the simulated neighbourhoods at each step (engine values). */
   p10: Float64Array;
   p50: Float64Array;
   p90: Float64Array;
   /** degrees C, aligned with `ts`; null when the results do not include temperature. */
   temperature: Float64Array | null;
+  /** Daily view only (derived in the browser, labelled so on screen): the highest hourly mean of each day, kW. */
+  dailyPeak?: Float64Array;
+}
+
+/** An engine envelope (`mean_kw`, `p10_kw`, `p50_kw`, `p90_kw`), kW. A null in the document becomes NaN. */
+export interface Envelope {
+  mean: Float64Array;
+  p10: Float64Array;
+  p50: Float64Array;
+  p90: Float64Array;
+}
+
+/** One engine scalar's spread across the simulated neighbourhoods (`results.scalars.<name>`). */
+export interface Spread {
+  mean: number;
+  p10: number;
+  p50: number;
+  p90: number;
+  min: number;
+  max: number;
+  n: number;
+}
+
+export type Season = "winter" | "spring" | "summer" | "fall";
+export const SEASONS: readonly Season[] = ["winter", "spring", "summer", "fall"];
+export type LoadPart = "total" | "residential" | "commercial";
+
+/** The engine's convergence answer. "not_checked" covers a fixed number of runs and an unreported answer. */
+export interface ConvergenceInfo {
+  state: "converged" | "not_converged" | "not_checked";
+  /**
+   * Why "not checked" (from `config_snapshot.ensemble.mode` and `convergence`): "fixed" = a fixed number of runs;
+   * "no_check_reached" = adaptive, but the run ended before any check was due; "not_reported" = the document does not
+   * say. Null when a check was made.
+   */
+  notCheckedBecause: "fixed" | "no_check_reached" | "not_reported" | null;
+  rule: string | null;
+}
+
+export interface BuildingTypeLoad {
+  /** The composition category name as the engine reports it. */
+  name: string;
+  source: string | null;
+  meanAnnualEnergyKwh: number;
+  hourly: Envelope;
 }
 
 export interface ResultsData {
@@ -179,9 +225,53 @@ export interface ResultsData {
   weatherYear: string | null;
   /** Null when the API does not report it. */
   calibrationStatus: string | null;
-  series: LoadSeries;
+  /** `results.envelopes.hourly` (with the hourly temperature). Always present when there are results. */
+  hourly: LoadSeries;
+  /** `results.envelopes["15min"]`; null when the run has no 15-minute data. Never derived from the hourly data. */
+  quarterHour: LoadSeries | null;
   /** Why the results have no temperature (the server's reason, shown as text); null when they have it. */
   temperatureNote: string | null;
+  /** `results.n_runs`: simulated neighbourhoods summarized (feasible runs only). */
+  nRuns: number;
+  /** Top-level `n_rejected`; null when not reported. */
+  nRejected: number | null;
+  convergence: ConvergenceInfo;
+  /** `results.scalars`; null when the document has none. */
+  scalars: {
+    peakKw: Spread;
+    annualEnergyKwh: Spread;
+    loadFactor: Spread;
+    annualEnergyResidentialKwh: Spread;
+    annualEnergyCommercialKwh: Spread;
+  } | null;
+  /** `results.load_duration.hourly`: index 0 = highest hour. Null when the document has none. */
+  loadDuration: Record<LoadPart, Envelope> | null;
+  /** `results.seasonal_daily.profiles`: 24 hourly values per season. Null when the document has none. */
+  seasonal: Record<LoadPart, Record<Season, Envelope>> | null;
+  /** `results.by_building_type`, in document order; null when the document has none. */
+  byType: BuildingTypeLoad[] | null;
+}
+
+/** One row of `GET /runs` (RunOut). */
+export interface RunSummary {
+  runId: string;
+  state: RunState;
+  /**
+   * ISO date-time when the run was requested (`created_at`). The API stores UTC; a stamp the server sends without a
+   * zone (SQLite) is given a "Z" by the mapping, so this is always an unambiguous instant.
+   */
+  createdAt: string;
+  /** Same convention as `createdAt`. */
+  finishedAt: string | null;
+  owner: string | null;
+  errorMessage: string | null;
+}
+
+export interface RunListPage {
+  items: RunSummary[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 /** One field-level message from a 422 response (`loc` joined with "."). */
@@ -226,4 +316,6 @@ export interface ApiClient {
   watchRun(runId: string, onEvent: (e: RunEvent) => void, signal: AbortSignal): Promise<void>;
   cancelRun(runId: string): Promise<void>;
   getResults(runId: string): Promise<ResultsData>;
+  /** `GET /runs`: the caller's runs, newest first (an admin sees everyone's). */
+  listRuns(page?: { limit?: number; offset?: number; status?: RunState }): Promise<RunListPage>;
 }

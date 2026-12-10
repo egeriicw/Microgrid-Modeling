@@ -1,32 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { generateDataset } from "../../api/fixtures";
-import {
-  LOAD_DEFS,
-  OKABE_ITO,
-  buildLoadDurationOption,
-  buildSeasonalOption,
-  buildSplitOption,
-  buildTimeSeriesOption,
-  formatTooltip,
-  viewAtResolution,
-} from "./chartOptions";
+import { generateResultsDocument } from "../../api/fixtures";
+import { resultsFromApi } from "../../api/mapping";
+import type { LoadSeries } from "../../api/types";
+import { LOAD_DEFS, OKABE_ITO, buildTimeSeriesOption, dailyView, formatTooltip, viewAt } from "./chartOptions";
 
-const series = generateDataset({ points: 96 * 30, seed: 7 });
+const data = resultsFromApi("x", generateResultsDocument({ points: 96 * 30, seed: 7 }));
+const series = data.quarterHour!;
+const temp = series.temperature!;
+const at15 = (s: LoadSeries) => ({ hourly: data.hourly, quarterHour: s });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Opt = any;
 
-describe("viewAtResolution", () => {
-  it("returns the same object at 15 minutes and a 4x shorter hourly mean view", () => {
-    expect(viewAtResolution(series, "15min")).toBe(series);
-    const h = viewAtResolution(series, "1h");
-    expect(h.ts.length).toBe(series.ts.length / 4);
-    expect(h.stepMs).toBe(3_600_000);
-    expect(h.total[0]).toBeCloseTo((series.total[0] + series.total[1] + series.total[2] + series.total[3]) / 4, 9);
-    expect(h.temperature![1]).toBeCloseTo((series.temperature[4] + series.temperature[5] + series.temperature[6] + series.temperature[7]) / 4, 9);
-  });
-  it("caches the hourly view", () => {
-    expect(viewAtResolution(series, "1h")).toBe(viewAtResolution(series, "1h"));
+describe("viewAt: each resolution is its own engine series", () => {
+  it("returns the engine's hourly and 15-minute series as they are; daily is derived from hourly and cached", () => {
+    expect(viewAt(data, "15min")).toBe(data.quarterHour);
+    expect(viewAt(data, "1h")).toBe(data.hourly);
+    expect(viewAt(data, "1d")).toBe(dailyView(data.hourly));
+    expect(viewAt(data, "1d").ts).toHaveLength(30);
   });
 });
 
@@ -38,7 +29,7 @@ describe("formatTooltip: load and temperature at the SAME timestamp", () => {
     expect(t.time).not.toContain("UTC");
     expect(t.loads.map((l) => l.name)).toEqual(["Total", "Residential"]);
     expect(t.loads[0].kw).toBeCloseTo(series.total[i], 9);
-    expect(t.temperatureC).toBeCloseTo(series.temperature[i], 9);
+    expect(t.temperatureC).toBeCloseTo(temp[i], 9);
   });
   it("clamps outside the range and rejects non-finite timestamps", () => {
     expect(formatTooltip(-1e15, series, ["total"]).loads[0].kw).toBeCloseTo(series.total[0], 9);
@@ -48,23 +39,22 @@ describe("formatTooltip: load and temperature at the SAME timestamp", () => {
 
 describe("results without temperature (the real API does not send it yet)", () => {
   const noTemp = { ...series, temperature: null };
-  it("keeps the hourly view and the tooltip working, with temperature reported as missing", () => {
-    expect(viewAtResolution(noTemp, "1h").temperature).toBeNull();
+  it("keeps the tooltip working, with temperature reported as missing", () => {
     expect(formatTooltip(noTemp.ts[3], noTemp, ["total"]).temperatureC).toBeNull();
   });
   it("draws no temperature series even when the overlay is switched on", () => {
-    const o: Opt = buildTimeSeriesOption({ series: noTemp, resolution: "15min", showBand: false, showTemperature: true });
+    const o: Opt = buildTimeSeriesOption({ results: at15(noTemp), resolution: "15min", showBand: false, showTemperature: true });
     expect(o.series.filter((s: Opt) => s.yAxisIndex === 1)).toHaveLength(0);
     expect(o.dataset.source.temperature).toBeUndefined();
     expect(o.legend.data).not.toContain("Temperature (°C)");
     expect(o.yAxis).toHaveLength(1); // no empty °C axis
-    expect((buildTimeSeriesOption({ series, resolution: "15min", showBand: false, showTemperature: false }) as Opt).yAxis).toHaveLength(2);
+    expect((buildTimeSeriesOption({ results: data, resolution: "15min", showBand: false, showTemperature: true }) as Opt).yAxis).toHaveLength(2);
   });
 });
 
 describe("buildTimeSeriesOption", () => {
   const opt = (o: Partial<Parameters<typeof buildTimeSeriesOption>[0]> = {}): Opt =>
-    buildTimeSeriesOption({ series, resolution: "15min", showBand: false, showTemperature: true, ...o });
+    buildTimeSeriesOption({ results: data, resolution: "15min", showBand: false, showTemperature: true, ...o });
 
   it("is tuned for 35k points: no animation, no symbols, lttb sampling, own tooltip, zoom inside + slider", () => {
     const o = opt();
@@ -91,7 +81,7 @@ describe("buildTimeSeriesOption", () => {
     expect(stacked).toHaveLength(2);
     expect(stacked[0].areaStyle.opacity).toBe(0);
     expect(stacked[1].areaStyle.opacity).toBeGreaterThan(0);
-    expect(o.series.some((s: Opt) => s.name === "P50 (the median run)")).toBe(true);
+    expect(o.series.some((s: Opt) => s.name === "P50 (the median at each time step, not a single run)")).toBe(true);
     const span = o.dataset.source.span;
     expect(span[3]).toBeCloseTo(series.p90[3] - series.p10[3], 9);
   });
@@ -128,30 +118,15 @@ describe("buildTimeSeriesOption", () => {
   });
 
   it("uses the hourly dataset when asked", () => {
-    expect(opt({ resolution: "1h" }).dataset.source.ts).toHaveLength(series.ts.length / 4);
+    expect(opt({ resolution: "1h" }).dataset.source.ts).toHaveLength(data.hourly.ts.length);
   });
-});
 
-describe("other chart options", () => {
-  it("load-duration: one curve per load series, x is percent of time", () => {
-    const o = buildLoadDurationOption(series) as Opt;
-    expect(o.series).toHaveLength(3);
-    expect(o.xAxis.max).toBe(100);
-    const y = o.series[0].data.map((p: number[]) => p[1]);
-    expect(y[0]).toBeGreaterThanOrEqual(y[y.length - 1]);
-  });
-  it("seasonal profile: four seasons by time of day", () => {
-    const o = buildSeasonalOption(series) as Opt;
-    expect(o.series).toHaveLength(4);
-    expect(o.xAxis.data).toHaveLength(96);
-    expect(o.xAxis.data[0]).toBe("00:00");
-  });
-  it("split: residential vs commercial annual energy in MWh", () => {
-    const o = buildSplitOption(series) as Opt;
-    expect(o.xAxis.data).toEqual(["Residential", "Commercial"]);
-    const [r, c] = o.series[0].data as number[];
-    expect(r).toBeGreaterThan(0);
-    expect(c).toBeGreaterThan(0);
+  it("the daily view uses lttb too and has its own (dash-dot) line for the highest hour", () => {
+    const o = opt({ resolution: "1d" });
+    const peak = o.series.find((s: Opt) => s.name === "Total, highest hour of the day");
+    expect(peak.sampling).toBe("lttb");
+    expect(Array.isArray(peak.lineStyle.type)).toBe(true);
+    expect(o.dataset.source.ts).toHaveLength(30);
   });
 });
 
@@ -165,7 +140,7 @@ describe("time-series readability (U4): band under the lines, contrast, chosen l
     return (x + 0.05) / (y + 0.05);
   };
   const opt = (o: Partial<Parameters<typeof buildTimeSeriesOption>[0]> = {}): Opt =>
-    buildTimeSeriesOption({ series, resolution: "15min", showBand: true, showTemperature: false, ...o });
+    buildTimeSeriesOption({ results: data, resolution: "15min", showBand: true, showTemperature: false, ...o });
 
   it("draws the band first and the load lines over it", () => {
     const o = opt();
@@ -187,7 +162,7 @@ describe("time-series readability (U4): band under the lines, contrast, chosen l
   it("the median line (inside the band) contrasts at least 3:1 with the band, and keeps a dash style", () => {
     const o = opt();
     const band = o.series.find((s: Opt) => s.name === "Uncertainty band (P10 to P90)");
-    const p50 = o.series.find((s: Opt) => s.name === "P50 (the median run)");
+    const p50 = o.series.find((s: Opt) => s.name === "P50 (the median at each time step, not a single run)");
     expect(contrast(p50.lineStyle.color, band.areaStyle.color)).toBeGreaterThanOrEqual(3);
     expect(p50.lineStyle.type).toBe("dashed");
   });

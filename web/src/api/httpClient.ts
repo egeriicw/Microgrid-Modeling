@@ -2,9 +2,9 @@
 // Auth is a bearer API key; the role is decided by the server. The key lives in memory and sessionStorage only
 // (gone when the tab closes), never localStorage. All HTTP in the app goes through this file.
 import type { components } from "./generated/openapi";
-import { buildingTypesFromApi, compositionToApi, resultsFromApi, runEventFrom, runStatusFromApi, sessionFromMe } from "./mapping";
+import { buildingTypesFromApi, compositionToApi, resultsFromApi, runEventFrom, runStatusFromApi, runSummaryFromApi, sessionFromMe } from "./mapping";
 import { SseParser } from "./sse";
-import { ApiError, type ApiClient, type BuildingType, type FieldError, type RunEvent, type RunRequest, type Session } from "./types";
+import { ApiError, type ApiClient, type BuildingType, type FieldError, type RunEvent, type RunListPage, type RunRequest, type RunState, type Session } from "./types";
 
 type Schemas = components["schemas"];
 
@@ -239,6 +239,17 @@ export class HttpApiClient implements ApiClient {
   async getResults(runId: string) {
     const doc = await this.json<unknown>(this.runPath(runId, "/results"));
     return resultsFromApi(runId, doc);
+  }
+
+  async listRuns(page: { limit?: number; offset?: number; status?: RunState } = {}): Promise<RunListPage> {
+    const q = new URLSearchParams();
+    if (page.limit !== undefined) q.set("limit", String(page.limit));
+    if (page.offset !== undefined) q.set("offset", String(page.offset));
+    if (page.status !== undefined) q.set("status", page.status);
+    const qs = q.toString();
+    const out = await this.json<Schemas["RunList"]>(`/runs${qs ? `?${qs}` : ""}`);
+    if (!out || !Array.isArray(out.items)) throw new ApiError(0, "The list of runs from the server could not be read.");
+    return { items: out.items.map(runSummaryFromApi), total: out.total, limit: out.limit, offset: out.offset };
   }
 
   async watchRun(runId: string, onEvent: (e: RunEvent) => void, signal: AbortSignal): Promise<void> {

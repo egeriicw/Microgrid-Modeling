@@ -1,8 +1,8 @@
 // Mock ApiClient driven by fixtures, for tests and offline work (VITE_API_MODE=mock). It plays the server's part
 // for roles (401/403/404) with the SAME rules and shapes as the real API (api/src/microgrid_api/routers/runs.py),
 // so the UI is exercised against realistic behaviour. All HTTP lives in src/api/httpClient.ts.
-import { BUILDING_TYPES, FILTER_OPTIONS, FULL_YEAR_POINTS, generateDataset } from "./fixtures";
-import { applyProgress } from "./mapping";
+import { BUILDING_TYPES, FILTER_OPTIONS, FULL_YEAR_POINTS, generateResultsDocument } from "./fixtures";
+import { applyProgress, isTerminal, resultsFromApi } from "./mapping";
 import { MAX_NAME, hasForbiddenNameChar, pyBlank, pyLength } from "./serverText";
 import {
   ApiError,
@@ -15,7 +15,9 @@ import {
   type Role,
   type RunEvent,
   type RunRequest,
+  type RunState,
   type RunStatus,
+  type RunSummary,
   type ScenarioConfig,
   type Seeds,
   type Session,
@@ -84,6 +86,11 @@ function writeStored(s: Session | null): void {
 
 const unprocessable = (message: string) => new ApiError(422, message);
 
+/** `GET /runs` query bounds, as in api/openapi.json (checked by runsBounds.test.ts; the generated types omit them). */
+export const RUNS_LIMIT_MIN = 1;
+export const RUNS_LIMIT_MAX = 200;
+export const RUNS_OFFSET_MAX = 1_000_000;
+
 /** The API's composition rules (services/compositions.py, routers/runs.py caps), with the API's own wording. */
 function checkComposition(c: Composition): void {
   // The API schema's own rules first (composition_schemas.py: pydantic answers 422 before any sum is checked).
@@ -146,6 +153,9 @@ interface RunRecord {
   seeds: Seeds;
   config: ScenarioConfig;
   mode: "adaptive" | "fixed";
+  createdAt: string;
+  finishedAt: string | null;
+  owner: string;
 }
 
 function stageFor(fraction: number): string {
@@ -178,12 +188,10 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
     return r;
   };
   const results = (runId: string): ResultsData => {
+    // An engine-shaped results document, read by the SAME mapping as the real API's (no shortcut for the mock).
     cached ??= {
-      runId,
-      weatherYear: "AMY2018",
+      ...resultsFromApi(runId, generateResultsDocument({ points, seed: 2018 })),
       calibrationStatus: "Not calibrated: no site data uploaded for this run",
-      series: generateDataset({ points, seed: 2018 }),
-      temperatureNote: null,
     };
     return { ...cached, runId };
   };
@@ -239,8 +247,15 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
       seeds,
       config: structuredClone(config),
       mode: ensemble.mode === "adaptive" ? "adaptive" : "fixed",
+      createdAt: new Date().toISOString(),
+      finishedAt: null,
+      owner: need().subject,
     });
     return { runId };
+  };
+  const summaryOf = (runId: string, r: RunRecord): RunSummary => {
+    const st = statusOf(runId, r);
+    return { runId, state: st.state, createdAt: r.createdAt, finishedAt: isTerminal(st.state) ? r.finishedAt : null, owner: r.owner, errorMessage: null };
   };
 
   return {
@@ -316,13 +331,17 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
         if (signal.aborted || r.cancelled) continue;
         r.started = true;
         r.completed = Math.min(r.maxRuns, r.completed + runsPerTick);
+        if (r.completed >= r.maxRuns) r.finishedAt = new Date().toISOString();
         const p = payloadOf(r);
         onEvent({ type: "progress", id: String(++id), stage: p.stage, message: p.message, payload: p, ts: new Date().toISOString() });
       }
     },
     async cancelRun(runId: string) {
       const r = record(runId);
-      if (r.completed < r.maxRuns || !r.started) r.cancelled = true;
+      if (r.completed < r.maxRuns || !r.started) {
+        r.cancelled = true;
+        r.finishedAt = new Date().toISOString();
+      }
     },
     async getResults(runId: string) {
       need();
@@ -330,6 +349,21 @@ export function createMockClient(options: MockOptions = {}): ApiClient {
       const r = record(runId);
       if (r.cancelled || !r.started || r.completed < r.maxRuns) throw new ApiError(404, "results not available");
       return results(runId);
+    },
+    async listRuns(page: { limit?: number; offset?: number; status?: RunState } = {}) {
+      const s = need();
+      // Like GET /runs: own runs (admin: all), newest first, default limit 50, the API's bounds and status filter.
+      const limit = page.limit ?? 50;
+      const offset = page.offset ?? 0;
+      if (!Number.isInteger(limit) || limit < RUNS_LIMIT_MIN || limit > RUNS_LIMIT_MAX) {
+        throw unprocessable(`limit: Input should be between ${RUNS_LIMIT_MIN} and ${RUNS_LIMIT_MAX}`);
+      }
+      if (!Number.isInteger(offset) || offset < 0 || offset > RUNS_OFFSET_MAX) throw unprocessable(`offset: Input should be between 0 and ${RUNS_OFFSET_MAX}`);
+      const mine = [...runs.entries()]
+        .filter(([, r]) => s.role === "admin" || r.owner === s.subject)
+        .filter(([id, r]) => page.status === undefined || statusOf(id, r).state === page.status)
+        .reverse();
+      return { items: mine.slice(offset, offset + limit).map(([id, r]) => summaryOf(id, r)), total: mine.length, limit, offset };
     },
   };
 }

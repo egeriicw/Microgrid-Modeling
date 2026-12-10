@@ -6,6 +6,7 @@ import { DEMO_RUN_ID } from "./api/mockClient";
 import { useAuth } from "./auth/AuthContext";
 import { CompositionPage } from "./features/composition/CompositionPage";
 import { RunPage } from "./features/run/RunPage";
+import { RunsPage } from "./features/runs/RunsPage";
 import { LoginPage } from "./pages/LoginPage";
 
 // ECharts lives in this chunk so the sign-in and form screens load without it.
@@ -51,6 +52,9 @@ function Layout() {
                 <Button color="inherit" component={RouterLink} to="/composition" sx={{ minHeight: 44 }}>
                   Compose
                 </Button>
+                <Button color="inherit" component={RouterLink} to="/runs" sx={{ minHeight: 44 }}>
+                  My runs
+                </Button>
                 {client.kind === "mock" && (
                   <Button color="inherit" component={RouterLink} to={`/results/${DEMO_RUN_ID}`} sx={{ minHeight: 44 }}>
                     Demo results
@@ -88,6 +92,7 @@ export function AppRoutes({ pollMs = 1000 }: { pollMs?: number }) {
       <Route element={<Layout />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/composition" element={<RequireAuth><CompositionPage /></RequireAuth>} />
+        <Route path="/runs" element={<RequireAuth><RunsPage /></RequireAuth>} />
         <Route path="/runs/:runId" element={<RequireAuth><RunPage pollMs={pollMs} /></RequireAuth>} />
         <Route
           path="/results/:runId"

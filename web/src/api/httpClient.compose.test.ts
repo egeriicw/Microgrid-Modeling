@@ -267,26 +267,27 @@ describe("results: temperature block (schema 1.1)", () => {
   it("uses the 15-minute temperature with 15-minute load", async () => {
     const { c } = await signedIn(() => json(200, doc(available)));
     const r = await c.getResults(RUN_ID);
-    expect(Array.from(r.series.temperature!)).toEqual([1.5, 2.5]);
+    expect(Array.from(r.quarterHour!.temperature!)).toEqual([1.5, 2.5]);
+    expect(Array.from(r.hourly.temperature!)).toEqual([5, 6]);
     expect(r.temperatureNote).toBeNull();
   });
 
   it("uses the hourly temperature with hourly load", async () => {
     const { c } = await signedIn(() => json(200, doc({ ...available, "15min": null }, false)));
-    expect(Array.from((await c.getResults(RUN_ID)).series.temperature!)).toEqual([5, 6]);
+    expect(Array.from((await c.getResults(RUN_ID)).hourly.temperature!)).toEqual([5, 6]);
   });
 
   it("has no temperature, with the server's reason, when available is false", async () => {
     const { c } = await signedIn(() => json(200, doc({ available: false, reason: "no temperature source declared", hourly: null, "15min": null })));
     const r = await c.getResults(RUN_ID);
-    expect(r.series.temperature).toBeNull();
+    expect(r.hourly.temperature).toBeNull();
     expect(r.temperatureNote).toBe("no temperature source declared");
   });
 
   it("treats a schema 1.0 document (no temperature key) as not available", async () => {
     const { c } = await signedIn(() => json(200, doc(undefined)));
     const r = await c.getResults(RUN_ID);
-    expect(r.series.temperature).toBeNull();
+    expect(r.hourly.temperature).toBeNull();
     expect(r.temperatureNote).toMatch(/1\.0/);
   });
 
@@ -319,6 +320,6 @@ describe("results: temperature block (schema 1.1)", () => {
       await expect(c.getResults(RUN_ID), start).rejects.toThrow(/time zone/);
     }
     const ok = await signedIn(() => json(200, withTime("2018-01-01T00:00:00.000")));
-    expect((await ok.c.getResults(RUN_ID)).series.ts[0]).toBe(Date.UTC(2018, 0, 1));
+    expect((await ok.c.getResults(RUN_ID)).hourly.ts[0]).toBe(Date.UTC(2018, 0, 1));
   });
 });

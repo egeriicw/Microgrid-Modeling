@@ -361,31 +361,48 @@ describe("HttpApiClient: results", () => {
     ...over,
   });
 
-  it("maps the 15-minute envelopes into a LoadSeries (no temperature in the API results)", async () => {
+  it("maps the 15-minute envelopes into the 15-minute series and the hourly ones into the hourly series", async () => {
     const { c, calls } = await signedIn(() => json(200, doc()));
     const r = await c.getResults(RUN_ID);
     expect(calls[0].url).toBe(`/api/v1/runs/${RUN_ID}/results`);
-    expect(r.series.stepMs).toBe(15 * 60_000);
-    expect(Array.from(r.series.ts)).toEqual([Date.UTC(2018, 0, 1), Date.UTC(2018, 0, 1, 0, 15)]);
-    expect(Array.from(r.series.total)).toEqual([10, 11]);
-    expect(Array.from(r.series.residential)).toEqual([6, 7]);
-    expect(Array.from(r.series.commercial)).toEqual([4, 5]);
-    expect(Array.from(r.series.p10)).toEqual([9, 10]);
-    expect(Array.from(r.series.p50)).toEqual([10, 11]);
-    expect(Array.from(r.series.p90)).toEqual([11, 12]);
-    expect(r.series.temperature).toBeNull();
+    const q = r.quarterHour!;
+    expect(q.stepMs).toBe(15 * 60_000);
+    expect(Array.from(q.ts)).toEqual([Date.UTC(2018, 0, 1), Date.UTC(2018, 0, 1, 0, 15)]);
+    expect(Array.from(q.total)).toEqual([10, 11]);
+    expect(Array.from(q.residential)).toEqual([6, 7]);
+    expect(Array.from(q.commercial)).toEqual([4, 5]);
+    expect(Array.from(q.p10)).toEqual([9, 10]);
+    expect(Array.from(q.p50)).toEqual([10, 11]);
+    expect(Array.from(q.p90)).toEqual([11, 12]);
+    expect(q.temperature).toBeNull();
+    expect(r.hourly.stepMs).toBe(3_600_000);
+    expect(Array.from(r.hourly.total)).toEqual([100, 101]);
+    expect(Array.from(r.hourly.p10)).toEqual([99, 100]);
     expect(r.weatherYear).toBeNull();
     expect(r.calibrationStatus).toBeNull();
+    // A document without the summary blocks: each one is reported as not available, never recomputed.
+    expect(r.loadDuration).toBeNull();
+    expect(r.seasonal).toBeNull();
+    expect(r.scalars).toBeNull();
+    expect(r.byType).toBeNull();
   });
 
-  it("falls back to hourly when there is no 15-minute block", async () => {
+  it("has no 15-minute series when there is no 15-minute block", async () => {
     const d = doc();
     (d.results.time as Record<string, unknown>)["15min"] = null;
     (d.results.envelopes as Record<string, unknown>)["15min"] = null;
     const { c } = await signedIn(() => json(200, d));
     const r = await c.getResults(RUN_ID);
-    expect(r.series.stepMs).toBe(3_600_000);
-    expect(Array.from(r.series.total)).toEqual([100, 101]);
+    expect(r.quarterHour).toBeNull();
+    expect(Array.from(r.hourly.total)).toEqual([100, 101]);
+  });
+
+  it("lists runs with GET /runs?limit&offset and maps each item", async () => {
+    const item = { id: RUN_ID, status: "running", created_at: "2026-12-01T10:00:00Z", finished_at: null, owner: "me", error_message: null, cancel_requested: false, engine_version: "1", progress: {}, seeds: {}, started_at: null };
+    const { c, calls } = await signedIn(() => json(200, { items: [item], total: 41, limit: 20, offset: 20 }));
+    const page = await c.listRuns({ limit: 20, offset: 20 });
+    expect(calls[0].url).toBe("/api/v1/runs?limit=20&offset=20");
+    expect(page).toEqual({ items: [{ runId: RUN_ID, state: "running", createdAt: "2026-12-01T10:00:00Z", finishedAt: null, owner: "me", errorMessage: null }], total: 41, limit: 20, offset: 20 });
   });
 
   it("reads the weather year from the dataset ids when they agree", async () => {
