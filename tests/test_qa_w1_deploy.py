@@ -38,6 +38,7 @@ SMOKE_FILES = (
 BASE_COMMIT = "4ab1fa5"
 RID = "0b6c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3"
 ADMIN_KEY = "dev-only-admin-key-change-me"
+DEMO_KEY = "dev-only-demo-key-change-me"
 
 
 # --- smoke script against a configurable stub ----------------------------------------------------------------------
@@ -71,7 +72,8 @@ method = opts.get("-X", "GET")
 host, _, path = url[len("http://"):].partition("/")
 path = "/" + path
 side = "web" if host.endswith(":3000") else "api"
-auth_ok = "Authorization: Bearer {key}" in headers
+# L2-3: the smoke also signs in with the template's demo key (demo role) after the admin runs.
+auth_ok = "Authorization: Bearer {key}" in headers or "Authorization: Bearer {demo_key}" in headers
 RID = "{rid}"
 html = '<!doctype html><html><head></head><body><div id="root"></div></body></html>'
 default = {{
@@ -84,6 +86,10 @@ default = {{
     "events": (200, 'event: progress\r\nid: 1\r\ndata: {{"stage":"run"}}\r\n\r\nevent: status\r\ndata: {{"status": "succeeded"}}\r\n\r\n'),
     "unauth": (401, '{{"detail":"not authenticated"}}'),
     "post": (202, '{{"id":"%s","status":"queued","owner":"dev-admin"}}' % RID),
+    "web /api/v1/me": (200, '{{"subject":"dev-demo","role":"demo"}}'),
+    "web /api/v1/demo-compositions": (200, '{{"items":["homes_around_a_school","mixed_main_street"]}}'),
+    "download": (200, "# run_id: %s\r\n# resolution: hourly\r\ntimestamp,total_mean_kw\r\n" % RID
+                 + "".join("2018-01-01T00:00:00,%d\r\n" % i for i in range(8760))),
 }}
 if path == "/api/v1/runs" and method == "GET":
     route = "unauth" if not auth_ok else "web /api/v1/runs-authed"
@@ -91,6 +97,8 @@ elif path == "/api/v1/runs" and method == "POST":
     route = "post" if auth_ok else "unauth"
 elif path.endswith("/results"):
     route = "results"
+elif "/download?" in path:
+    route = "download"
 elif path.endswith("/events"):
     route = "events"
 elif path.startswith("/api/v1/runs/"):
@@ -171,7 +179,15 @@ def _smoke(
     dlog, clog = tmp_path / "docker.log", tmp_path / "curl.log"
     py = sys.executable
     (bindir / "curl").write_text(
-        _CURL.format(python=py, scen=str(scen), log=str(clog), state=str(tmp_path / "polls"), key=ADMIN_KEY, rid=RID)
+        _CURL.format(
+            python=py,
+            scen=str(scen),
+            log=str(clog),
+            state=str(tmp_path / "polls"),
+            key=ADMIN_KEY,
+            demo_key=DEMO_KEY,
+            rid=RID,
+        )
     )
     (bindir / "docker").write_text(_DOCKER.format(python=py, scen=str(scen), log=str(dlog)))
     (bindir / "sleep").write_text("#!/bin/sh\nexit 0\n")
@@ -390,12 +406,13 @@ def test_ci_runs_both_runs_and_checks_absence_in_both_containers(tmp_path):
     r, docker_calls, curl_calls, _ = _smoke(tmp_path)
     assert r.returncode == 0, r.stdout + r.stderr
     posts = [c for c in curl_calls if "POST" in c]
-    assert [c[c.index("--data-binary") + 1] for c in posts] == [
-        "@deploy/tests/smoke-run.json",
-        "@deploy/tests/smoke-composition.json",
-    ]
-    assert all("http://127.0.0.1:3000/api/v1/runs" in c for c in posts), "both through the web proxy"
-    assert "composition run succeeded" in r.stdout
+    bodies = [c[c.index("--data-binary") + 1] for c in posts]
+    assert bodies[:2] == ["@deploy/tests/smoke-run.json", "@deploy/tests/smoke-composition.json"]
+    # L2-3: a third run as the demo role, from a request file the script writes ({"composition_id": ...})
+    assert len(bodies) == 3 and re.search(r"/microgrid-smoke-demo\.[^/]+$", bodies[2]), bodies
+    assert f"Authorization: Bearer {DEMO_KEY}" in posts[2]
+    assert all("http://127.0.0.1:3000/api/v1/runs" in c for c in posts), "all through the web proxy"
+    assert "composition run succeeded" in r.stdout and "demo run succeeded" in r.stdout
     joined = "\n".join(docker_calls)
     for svc in ("api", "worker"):
         assert f"exec -T {svc} python -c" in joined, svc
@@ -404,7 +421,7 @@ def test_ci_runs_both_runs_and_checks_absence_in_both_containers(tmp_path):
 def test_owner_mode_with_smoke_run_also_runs_the_composition_but_skips_the_ci_only_env_check(tmp_path):
     r, docker_calls, curl_calls, _ = _smoke(tmp_path, ci=False, extra_env={"SMOKE_RUN": "1"})
     assert r.returncode == 0, r.stdout + r.stderr
-    assert sum("POST" in c for c in curl_calls) == 2
+    assert sum("POST" in c for c in curl_calls) == 3  # admin run, custom composition, demo run (L2-3)
     assert not any(" exec " in f" {c} " for c in docker_calls), "the owner's own deploy/.env may set them"
 
 
@@ -658,7 +675,8 @@ _LITE_PASS_THROUGH = {
 
 
 def test_lite_stack_and_destructive_targets_unchanged():
-    for rel in ("deploy/preflight.sh", "deploy/api.Dockerfile"):
+    # deploy/api.Dockerfile left this list in L2-3 (installs the locked versions with uv; see test_deploy_l2_3.py).
+    for rel in ("deploy/preflight.sh",):
         assert (ROOT / rel).read_text() == _at_base(rel), rel
     # W1-DEPLOY2 added ONLY the owner pass-through settings (value-less) to the lite environment; nothing else moved.
     old_lite = yaml.safe_load(_at_base("deploy/docker-compose.lite.yml"))

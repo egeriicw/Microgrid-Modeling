@@ -1,0 +1,67 @@
+# Neighbourhoods the `demo` role may run (FR-WEB-5). The demo role cannot define its own mix: it picks one of these by
+# name (the key under `compositions`) and the server uses its fixed seed (MICROGRID_DEMO_SEED, default 20260101).
+#
+# Mounted READ-ONLY into the api and worker containers at /config/demo-compositions.yaml by deploy/docker-compose.yml
+# (MICROGRID_DEMO_COMPOSITIONS_FILE). Edit it here, then restart: make down && make up.
+#
+# THE API REFUSES TO START if this file is wrong (by design: no half-configured demo). Each entry must:
+#   - be an engine scenario WITHOUT `data`, path fields or `output.base_dir` (the server adds them);
+#   - give each building type its registry default sampling filter under `archetype_filters` (the same filter the
+#     server builds for a custom neighbourhood) and NO `attributes` filters (the demo role may not use them);
+#   - use building types from src/microgrid/community_load/building_types.yaml (active ones only);
+#   - keep fixed counts at or below total_buildings, and ranged fractions able to sum to 1;
+#   - stay within the demo caps: total_buildings <= 50 (MICROGRID_DEMO_MAX_BUILDINGS) and
+#     ensemble.max_runs <= 20 (MICROGRID_DEMO_MAX_RUNS).
+# tests/test_deploy_l2_3.py checks every entry with the engine's own parser and the API's count rules.
+# The building types used here all exist in the CI fixture data (deploy/ci/make_fixture_data.py), so CI runs them.
+compositions:
+  quiet_residential_street:
+    scenario:
+      name: Quiet residential street
+      description: About 20 homes, mostly detached houses with a few small apartment buildings.
+    composition:
+      total_buildings: 20
+      categories:
+        sf_detached: {source: resstock, min_fraction: 0.6, max_fraction: 0.9}
+        mf_small: {source: resstock, min_fraction: 0.1, max_fraction: 0.4}
+    archetype_filters:
+      resstock:
+        sf_detached: {building_type_heights: ["Single-Family Detached"]}
+        mf_small: {building_type_heights: ["Multi-Family with 2 - 4 Units", "Multi-Family with 5+ Units, 1-3 Stories"]}
+    ensemble: {mode: fixed, max_runs: 20}
+
+  mixed_main_street:
+    scenario:
+      name: Mixed main street
+      description: About 25 buildings, apartments over and around two small office buildings.
+    composition:
+      total_buildings: 25
+      categories:
+        commercial_private: {source: comstock, fixed_count: 2}
+        mf_small: {source: resstock, min_fraction: 0.4, max_fraction: 0.8}
+        mf_mid: {source: resstock, min_fraction: 0.2, max_fraction: 0.6}
+    archetype_filters:
+      resstock:
+        mf_small: {building_type_heights: ["Multi-Family with 2 - 4 Units", "Multi-Family with 5+ Units, 1-3 Stories"]}
+        mf_mid: {building_type_heights: ["Multi-Family with 5+ Units, 4-7 Stories"]}
+      comstock:
+        commercial_private: {building_types: [SmallOffice, MediumOffice, Outpatient], include_public: false}
+    ensemble: {mode: fixed, max_runs: 20}
+
+  homes_around_a_school:
+    scenario:
+      name: Homes around a school
+      description: About 30 buildings, one school surrounded by houses and mid-rise apartments.
+    composition:
+      total_buildings: 30
+      categories:
+        institutional_school: {source: comstock, fixed_count: 1}
+        sf_detached: {source: resstock, min_fraction: 0.5, max_fraction: 0.8}
+        mf_mid: {source: resstock, min_fraction: 0.2, max_fraction: 0.5}
+    archetype_filters:
+      resstock:
+        sf_detached: {building_type_heights: ["Single-Family Detached"]}
+        mf_mid: {building_type_heights: ["Multi-Family with 5+ Units, 4-7 Stories"]}
+      comstock:
+        institutional_school: {building_types: [PrimarySchool, SecondarySchool], include_public: true}
+    ensemble: {mode: fixed, max_runs: 20}
