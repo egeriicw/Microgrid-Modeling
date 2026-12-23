@@ -306,15 +306,40 @@ def _parse_output(d: dict) -> OutputConfig:
     )
 
 
-def load_config(path: Path | str) -> ScenarioConfig:
-    """Load a YAML scenario config file and return a typed ScenarioConfig."""
-    path = Path(path)
+def _read_layered(path: Path, stack: tuple[Path, ...] = ()) -> dict:
+    """Read a YAML file, resolving `extends:` (a path or list of paths, relative to this file).
+
+    Parents merge first, in order; this file's keys then deep-merge on top. Mappings merge
+    key by key; scalars and lists are replaced wholesale.
+    """
+    path = path.resolve()
+    if path in stack:
+        chain = " -> ".join(p.name for p in (*stack, path))
+        raise ValueError(f"Circular 'extends' in scenario config: {chain}")
     with path.open() as f:
         raw = yaml.safe_load(f) or {}
+    parents = raw.pop("extends", None) or []
+    if isinstance(parents, str):
+        parents = [parents]
+    merged: dict = {}
+    for parent in parents:
+        merged = _deep_merge(merged, _read_layered(path.parent / parent, (*stack, path)))
+    return _deep_merge(merged, raw)
+
+
+def _text(v: object) -> str:
+    """Scenario name/description may be written as a one-item YAML list."""
+    return " ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+
+def load_config(path: Path | str) -> ScenarioConfig:
+    """Load a YAML scenario config (following any `extends:` chain) into a ScenarioConfig."""
+    path = Path(path)
+    raw = _read_layered(path)
 
     cfg = ScenarioConfig(
-        name=raw.get("scenario", {}).get("name", path.stem),
-        description=raw.get("scenario", {}).get("description", ""),
+        name=_text(raw.get("scenario", {}).get("name", path.stem)),
+        description=_text(raw.get("scenario", {}).get("description", "")),
     )
     if "rng" in raw:
         cfg.rng = _parse_rng(raw["rng"])

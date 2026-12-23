@@ -75,3 +75,10 @@ PYTHONPATH=src uv run pytest -q          # 50 pass (+ RED placeholders skip/xfai
 | `scripts/` | OEDI downloader + seed (planned) + test skeletons |
 | `docs/` | PRD + all specs |
 | `Makefile` | `up`, `test`, `db-upgrade`, `seed`, ... |
+
+## Scenario configs
+
+`configs/scenarios/dc_multifamily_baseline.yaml` is the baseline. Other scenarios are
+overlays that name it with `extends:` and list only what differs (see
+`dc_mixed_adaptive.yaml`). Mappings merge key by key; scalars and lists replace. `extends`
+takes one path or a list (later wins) and may chain; cycles are rejected.

@@ -88,7 +88,7 @@ error — never silently ignored.
   and probabilistic-adoption fields) OR raise
   `ValueError("unknown archetype filter key: ...")`.
 - **AC2** `scenario.name` / `scenario.description` given as a YAML list
-  (as in `dc_multifamily_baseline_2.yaml`) is normalised to a string, not
+  (as in `dc_mixed_adaptive.yaml`) is normalised to a string, not
   `"['DC Multifamily Baseline 2']"`.
 - **AC3** `ensemble.mode` accepts only `fixed`/`adaptive`; anything else
   raises.
