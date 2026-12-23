@@ -52,6 +52,9 @@ def write_run_outputs(
             "source": sel.source,
             "bldg_id": sel.bldg_id,
             "unit_count_multiplier": sel.unit_multiplier,
+            "n_donor_units": len(sel.donor_ids),
+            "donor_ids": ";".join(str(i) for i in sel.donor_ids),
+            "donor_match_level": sel.match_level if sel.donor_ids else "",
         })
     pd.DataFrame(rows).to_csv(
         run_dir / f"{timestamp_str}_{run_label}_building_selections.csv",

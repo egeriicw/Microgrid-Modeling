@@ -151,6 +151,30 @@ class DataConfig:
 # Top-level config
 # ---------------------------------------------------------------------------
 
+_MF_DEFAULT_MATCH = [
+    "in.geometry_building_type_height",
+    "in.hvac_heating_type_and_fuel",
+    "in.vintage",
+]
+
+
+@dataclass
+class MultifamilyConfig:
+    """How a multifamily building's load is built from ResStock dwelling-unit models.
+
+    copy     one sampled unit's profile x the building's unit count (every unit peaks together)
+    sampled  sum N distinct ResStock units matched to the building (real unit-to-unit diversity)
+
+    match_on lists columns a donor unit must share with the anchor, strictest first; if the
+    pool has fewer than min_pool units the last column is dropped, and so on (the first column
+    is never dropped). unit_mix maps bedroom count -> fraction of the building's units.
+    """
+    mode: Literal["copy", "sampled"] = "copy"
+    match_on: list[str] = field(default_factory=lambda: list(_MF_DEFAULT_MATCH))
+    min_pool: int = 30
+    unit_mix: dict[int, float] = field(default_factory=dict)
+
+
 @dataclass
 class ScenarioConfig:
     name: str = "unnamed"
@@ -165,6 +189,7 @@ class ScenarioConfig:
     convergence: ConvergenceConfig = field(default_factory=ConvergenceConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    multifamily: MultifamilyConfig = field(default_factory=MultifamilyConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +320,18 @@ def _parse_validation(d: dict) -> ValidationConfig:
     )
 
 
+def _parse_multifamily(d: dict) -> MultifamilyConfig:
+    def col(c: str) -> str:
+        return c if c.startswith("in.") else f"in.{c}"
+
+    return MultifamilyConfig(
+        mode=d.get("mode", "copy"),
+        match_on=[col(c) for c in d.get("match_on", _MF_DEFAULT_MATCH)],
+        min_pool=int(d.get("min_pool", 30)),
+        unit_mix={int(k): float(v) for k, v in (d.get("unit_mix") or {}).items()},
+    )
+
+
 def _parse_output(d: dict) -> OutputConfig:
     return OutputConfig(
         base_dir=str(d.get("base_dir", "../data/output/scenario_runs")),
@@ -361,6 +398,8 @@ def load_config(path: Path | str) -> ScenarioConfig:
         cfg.validation = _parse_validation(raw["validation"])
     if "output" in raw:
         cfg.output = _parse_output(raw["output"])
+    if "multifamily" in raw:
+        cfg.multifamily = _parse_multifamily(raw["multifamily"])
 
     validate_config(cfg)
     return cfg
@@ -385,6 +424,21 @@ def validate_config(cfg: ScenarioConfig) -> None:
             errors.append(
                 f"Sum of max_fraction values ({p_max_sum:.4f}) is below 1.0 — "
                 "no feasible composition exists."
+            )
+
+    mf = cfg.multifamily
+    if mf.mode not in ("copy", "sampled"):
+        errors.append(f"multifamily.mode must be 'copy' or 'sampled', got {mf.mode!r}.")
+    if not mf.match_on:
+        errors.append("multifamily.match_on must list at least one column.")
+    if mf.min_pool < 1:
+        errors.append("multifamily.min_pool must be at least 1.")
+    if mf.unit_mix:
+        if any(v <= 0 for v in mf.unit_mix.values()):
+            errors.append("multifamily.unit_mix fractions must be positive.")
+        if abs(sum(mf.unit_mix.values()) - 1.0) > 1e-6:
+            errors.append(
+                f"multifamily.unit_mix fractions sum to {sum(mf.unit_mix.values()):.4f}, not 1.0."
             )
 
     if errors:

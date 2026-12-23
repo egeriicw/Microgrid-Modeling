@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from microgrid.community_load.synthetic._types import BuildingId, BuildingSelection, PerturbedProfile
+from microgrid.community_load.synthetic.aggregation import add_profiles
 from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
 from microgrid.community_load.synthetic.config import ScenarioConfig
 
@@ -40,6 +41,23 @@ def _load_parquet_cached(path: str) -> pd.DataFrame:
             table = pq.read_table(path, types_mapper=_no_extension_types_mapper)
             return table.to_pandas()
         raise
+
+
+@functools.lru_cache(maxsize=None)
+def _hourly_cached(path: str, elec_col: str) -> pd.Series:
+    """Hourly series for one building file, cached. Reads only the two columns it needs and
+    keeps the small hourly Series (not the 15-min frame), so hundreds of donor units stay cheap."""
+    try:
+        df = pd.read_parquet(path, columns=["timestamp", elec_col])
+    except Exception as e:
+        if "type extension" in str(e) or "ExtensionType" in str(e):
+            import pyarrow.parquet as pq
+            df = pq.read_table(
+                path, columns=["timestamp", elec_col], types_mapper=_no_extension_types_mapper
+            ).to_pandas()
+        else:
+            raise
+    return resample_to_hourly(df, elec_col)
 
 
 def _resolve_parquet_path(
@@ -144,18 +162,28 @@ def load_and_scale_profile(
     no end-use factors). The perturbation module replaces this with
     actual perturbations when enabled.
     """
-    df = load_building_profile(
-        selection.bldg_id,
-        selection.source,
-        data_dirs,
-        cfg.data.upgrade,
-        cfg.data.state,
-    )
     elec_col = _get_electricity_col(selection.source)
 
-    df = apply_mf_unit_multiplier(df, selection.unit_multiplier, building_type, elec_col)
-
-    hourly = resample_to_hourly(df, elec_col)
+    if selection.donor_ids:
+        # Sampled multifamily building: sum N distinct dwelling units; no unit multiplier.
+        hourly = None
+        for donor in selection.donor_ids:
+            path = _resolve_parquet_path(
+                donor, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state
+            )
+            unit = _hourly_cached(str(path), elec_col)
+            hourly = unit if hourly is None else add_profiles(hourly, unit, f"donor unit {donor}")
+        hourly = hourly.copy()
+    else:
+        df = load_building_profile(
+            selection.bldg_id,
+            selection.source,
+            data_dirs,
+            cfg.data.upgrade,
+            cfg.data.state,
+        )
+        df = apply_mf_unit_multiplier(df, selection.unit_multiplier, building_type, elec_col)
+        hourly = resample_to_hourly(df, elec_col)
     annual_kwh = float(hourly.sum())
 
     return PerturbedProfile(

@@ -22,6 +22,9 @@ class RNGBundle:
     composition: np.random.Generator
     archetype: np.random.Generator
     perturbation: np.random.Generator
+    # Multifamily donor draws. Separate so switching multifamily.mode never moves the
+    # composition, archetype or perturbation streams.
+    donor: np.random.Generator = None  # type: ignore[assignment]
 
 
 def make_rng_bundle(
@@ -34,6 +37,7 @@ def make_rng_bundle(
         composition=np.random.default_rng(composition_seed),
         archetype=np.random.default_rng(archetype_seed),
         perturbation=np.random.default_rng(perturbation_seed),
+        donor=np.random.default_rng(np.random.SeedSequence([archetype_seed, 0xD0])),
     )
 
 
@@ -53,5 +57,8 @@ def derive_run_rng(root: RNGBundle, run_index: int) -> RNGBundle:
         ),
         perturbation=np.random.default_rng(
             int(root.perturbation.integers(2**31)) + run_index
+        ),
+        donor=np.random.default_rng(
+            np.random.SeedSequence([int(root.donor.integers(2**31)), run_index])
         ),
     )

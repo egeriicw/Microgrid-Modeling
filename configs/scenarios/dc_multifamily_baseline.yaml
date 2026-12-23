@@ -127,3 +127,8 @@ output:
   representative_cases: true
   validation_report: true
   preserve_legacy_format: true
+
+# How multifamily building load is built. 'copy' multiplies one sampled apartment by the
+# building's unit count (the original method). Overlays can switch to 'sampled'.
+multifamily:
+  mode: copy

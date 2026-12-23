@@ -53,6 +53,8 @@ class BuildingSelection:
     category: str
     source: str              # "resstock" or "comstock"
     unit_multiplier: float   # 1.0 for non-MF; MF unit count otherwise
+    donor_ids: tuple[int, ...] = ()   # multifamily 'sampled' mode: distinct units summed for this building
+    match_level: int = 0              # 0 = strictest donor match; higher = more relaxed
 
 
 # ---------------------------------------------------------------------------

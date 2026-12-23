@@ -54,8 +54,9 @@ Total energy is conserved either way.
 ## 4. Still open
 
 - **Multifamily units are copies.** Multiplying one unit's load by the unit count makes every unit
-  identical, which overstates coincident peaks. It also assumes each ResStock multifamily file is one
-  unit. This is a method assumption to validate, not a bug.
+  identical, which overstates coincident peaks. An opt-in alternative now exists
+  (`multifamily.mode: sampled`, see [`multifamily-unit-model.md`](./multifamily-unit-model.md));
+  the default is still `copy` for parity.
 - **ResStock sample weights are ignored** in the uniform draw, if the characteristics file carries them.
 - **Single-family filter keys are not parsed:** `arealimit`, `garage`, `heatpump`, `electric_vehicle`,
   `solar_pv`. The draw is therefore not restricted by them (engine-reference gap G-1).

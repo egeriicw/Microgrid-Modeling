@@ -20,6 +20,7 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodComposition,
 )
 from microgrid.community_load.synthetic.config import ScenarioConfig
+from microgrid.community_load.synthetic.multifamily import draw_donors
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +191,7 @@ def sample_buildings(
     cfg: ScenarioConfig,
     rng: np.random.Generator,
     resstock_chars: "pd.DataFrame | None" = None,
+    donor_rng: np.random.Generator | None = None,
 ) -> list[BuildingSelection]:
     """Draw building instances for each category using Layer 2 RNG.
 
@@ -235,11 +237,29 @@ def sample_buildings(
                 elif _is_multifamily(resstock_chars, bldg_id):
                     _warn_missing_units(bldg_id)
 
+            donors: tuple[BuildingId, ...] = ()
+            match_level = 0
+            if (
+                source == "resstock"
+                and cfg.multifamily.mode == "sampled"
+                and unit_multiplier >= 2
+                and _is_multifamily(resstock_chars, bldg_id)
+            ):
+                if donor_rng is None:
+                    raise ValueError("multifamily.mode='sampled' needs a donor_rng stream.")
+                draw = draw_donors(
+                    bldg_id, int(round(unit_multiplier)), bldg_pool,
+                    resstock_chars, cfg.multifamily, donor_rng,
+                )
+                donors, match_level = draw.donor_ids, draw.match_level
+
             selections.append(BuildingSelection(
                 bldg_id=bldg_id,
                 category=cat,
                 source=source,
                 unit_multiplier=unit_multiplier,
+                donor_ids=donors,
+                match_level=match_level,
             ))
 
     return selections

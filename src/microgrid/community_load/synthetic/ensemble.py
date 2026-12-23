@@ -54,6 +54,7 @@ def _run_single(
     selections = sample_buildings(
         comp, pool, cfg, run_rng.archetype,
         resstock_chars=pool.resstock_chars,
+        donor_rng=run_rng.donor,
     )
 
     # --- Load profiles + Layer 3 perturbations ---
