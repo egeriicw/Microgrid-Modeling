@@ -40,10 +40,15 @@ def read_structures(path: Path | str, mapping: AttributeMapping | None = None) -
     Non-polygon features are skipped. A MultiPolygon yields one Structure per part
     (id suffixed `#n`). Footprint area is computed from geometry, never read from attributes.
     """
-    mapping = mapping or AttributeMapping()
     data = json.loads(Path(path).read_text())
+    return structures_from_features(data.get("features", []), mapping)
+
+
+def structures_from_features(features: list[dict], mapping: AttributeMapping | None = None) -> list[Structure]:
+    """GeoJSON-style features (WGS84 lon/lat) -> Structures. Shared by every vector reader."""
+    mapping = mapping or AttributeMapping()
     out: list[Structure] = []
-    for i, feat in enumerate(data.get("features", [])):
+    for i, feat in enumerate(features):
         props = feat.get("properties") or {}
         rings = _outer_rings(feat.get("geometry") or {})
         base_id = str(props.get(mapping.id, feat.get("id", i))) if mapping.id else str(i)

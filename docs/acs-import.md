@@ -33,3 +33,10 @@ The overlay records the year, retrieval date, geography and source URL (never th
 - Unavailable estimates (null or Census sentinels like -666666666) raise an error rather than becoming zero.
 
 Tests (`tests/test_acs.py`) use a fake fetcher. A live query to api.census.gov without a key returned a "Missing Key" HTML page, so a free key (https://api.census.gov/data/key_signup.html) in `CENSUS_API_KEY` is required; the live path has not yet succeeded here.
+
+## Footprint layers: GeoJSON and Shapefile
+`build_neighborhood(name, path, boundary, mapping, crs=None)` reads `.shp` as a Shapefile and anything else as GeoJSON.
+A shapefile is reprojected to WGS84 from its `.prj`; with no `.prj` it is refused unless you pass `crs="EPSG:xxxx"`
+(guessing would silently misplace every building). Only polygon shapefiles are accepted; null shapes are skipped; holes
+are ignored (outer ring only), as in the GeoJSON reader. Shapefile attribute names are limited to 10 characters, so
+set `AttributeMapping` to the truncated names. Not covered: file geodatabases, GeoPackage, and zipped shapefiles.

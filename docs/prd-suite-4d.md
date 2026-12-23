@@ -66,7 +66,7 @@ Draw/choose boundary → load footprints → review classification and unmodeled
 ### 3.2 Input specification (GIS)
 | Field | Required | Format | Notes |
 |---|---|---|---|
-| Footprint polygon | Yes | GeoJSON Polygon/MultiPolygon, WGS84 | Area computed from geometry, never from attributes |
+| Footprint polygon | Yes | GeoJSON (WGS84) or Shapefile (any CRS with a .prj; reprojected to WGS84) Polygon/MultiPolygon | Area computed from geometry, never from attributes |
 | Use/building type | Recommended | string, mapped by `classify_use` | Unknown → `UNKNOWN`, never guessed |
 | Stories | Recommended | int | Drives MF size category; default documented and counted |
 | Dwelling units, year built, height | Optional | int / year / m | Reserved for archetype matching |
