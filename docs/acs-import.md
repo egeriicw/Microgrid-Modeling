@@ -32,4 +32,4 @@ The overlay records the year, retrieval date, geography and source URL (never th
 - Estimates only; margins of error are not used.
 - Unavailable estimates (null or Census sentinels like -666666666) raise an error rather than becoming zero.
 
-Tests (`tests/test_acs.py`) use a fake fetcher; the live query path has not been run against api.census.gov from this environment.
+Tests (`tests/test_acs.py`) use a fake fetcher. A live query to api.census.gov without a key returned a "Missing Key" HTML page, so a free key (https://api.census.gov/data/key_signup.html) in `CENSUS_API_KEY` is required; the live path has not yet succeeded here.

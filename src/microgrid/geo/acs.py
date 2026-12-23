@@ -174,7 +174,14 @@ def fetch_acs(
         if cache_file.exists():
             return read_acs_json(cache_file, year, select_geoids)
     body = fetch(url)
-    rows = json.loads(body)
+    try:
+        rows = json.loads(body)
+    except ValueError:
+        hint = (" The API wants a key: get a free one at https://api.census.gov/data/key_signup.html "
+                "and set CENSUS_API_KEY." if b"Missing Key" in body or b"Invalid Key" in body else "")
+        raise RuntimeError(
+            f"Census API did not return JSON (first bytes: {body[:80]!r}).{hint}"
+        ) from None
     profile = parse_acs_json(rows, year, select_geoids, source=url.split("&key=")[0])
     if cache_file is not None:
         cache_file.parent.mkdir(parents=True, exist_ok=True)

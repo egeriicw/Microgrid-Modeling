@@ -134,3 +134,8 @@ def test_overlay_extends_the_real_baseline_and_validates(tmp_path):
 def test_bad_spread_rejected():
     with pytest.raises(ValueError, match="spread"):
         overlay_dict(acs.parse_acs_json(ROWS, 2023), extends="x.yaml", spread=2)
+
+
+def test_html_missing_key_page_gives_actionable_error():
+    with pytest.raises(RuntimeError, match="CENSUS_API_KEY"):
+        acs.fetch_acs(2023, "state:11", fetch=lambda u: b"<html><title>Missing Key</title></html>")
