@@ -8,6 +8,9 @@ Both produce integer building counts that sum exactly to total_buildings.
 """
 from __future__ import annotations
 
+import functools
+import logging
+
 import numpy as np
 
 from microgrid.community_load.synthetic._types import (
@@ -17,6 +20,8 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodComposition,
 )
 from microgrid.community_load.synthetic.config import ScenarioConfig
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +166,24 @@ def sample_composition(
     return NeighborhoodComposition(counts=counts, proportions=proportions)
 
 
+def _is_multifamily(resstock_chars: "pd.DataFrame", bldg_id: BuildingId) -> bool:
+    from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
+
+    t = resstock_chars.loc[
+        resstock_chars["bldg_id"] == bldg_id, "in.geometry_building_type_height"
+    ].values
+    return len(t) > 0 and t[0] in MF_BUILDING_TYPES
+
+
+@functools.lru_cache(maxsize=None)
+def _warn_missing_units(bldg_id: BuildingId) -> None:
+    """Warn once per building: a multifamily file with no unit count is modelled as 1 unit."""
+    logger.warning(
+        "Multifamily building %s has no in.geometry_building_number_units_mf; "
+        "treating it as a single unit, which understates its load.", bldg_id,
+    )
+
+
 def sample_buildings(
     composition: NeighborhoodComposition,
     pool: ArchetypePool,
@@ -209,6 +232,8 @@ def sample_buildings(
                 ].values
                 if len(match) > 0 and not pd.isna(match[0]):
                     unit_multiplier = float(match[0])
+                elif _is_multifamily(resstock_chars, bldg_id):
+                    _warn_missing_units(bldg_id)
 
             selections.append(BuildingSelection(
                 bldg_id=bldg_id,

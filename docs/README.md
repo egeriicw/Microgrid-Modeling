@@ -7,6 +7,7 @@ Start here. Read in this order.
 | 1 | [`PRD.md`](./PRD.md) | Why the project exists, goals/non-goals, the 4 locked design decisions, feature list, success criteria, risks. **Entry point for the implementing agent.** |
 | 2 | [`domain-glossary.md`](./domain-glossary.md) | The ubiquitous language. Use these exact terms in code/API/UI. |
 | 3 | [`engine-reference.md`](./engine-reference.md) | Faithful documentation of the **existing** `src/microgrid/community_load/synthetic/` engine + notebook, module by module, plus the 13 known gaps to fix. (PRD goal G2.) |
+| – | [`original-notebook-review.md`](./original-notebook-review.md) | What the original monolithic notebook did, the defects found in it, and their fix status. |
 | 4 | [`architecture.md`](./architecture.md) | Target system: containers, components, sequence diagrams, repo layout, tech stack, cross-cutting concerns. |
 | 5 | [`requirements.md`](./requirements.md) | Numbered FR/NFR with acceptance criteria and the test file that verifies each. Traceability table at the end. |
 | 6 | [`api-spec.md`](./api-spec.md) | REST contract: every endpoint, request/response schema, status codes, the `ScenarioConfigBody` shape. |

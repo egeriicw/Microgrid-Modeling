@@ -94,9 +94,20 @@ def apply_mf_unit_multiplier(
 
 
 def resample_to_hourly(df: pd.DataFrame, elec_col: str) -> pd.Series:
-    """Resample 15-min timeseries to hourly by summing within each hour."""
+    """Resample a sub-hourly kWh timeseries to hourly by summing within each hour.
+
+    ResStock/ComStock stamp each interval at its END (first row 00:15, last row 00:00 of
+    the next year). Summing those stamps as-is puts the 00:00 interval in the wrong hour,
+    shifts every hour by one interval and yields 8,761 rows. When the first stamp is
+    exactly one step after midnight, shift stamps back one step so each interval is
+    labelled by its start; a full year then resamples to 8,760 hours with 4 intervals each.
+    """
     df = df.copy()
     df.index = pd.to_datetime(df["timestamp"])
+    if len(df.index) > 1:
+        step = df.index[1] - df.index[0]
+        if step < pd.Timedelta(hours=1) and df.index[0] - df.index[0].normalize() == step:
+            df.index = df.index - step
     return df.resample("h")[elec_col].sum()
 
 

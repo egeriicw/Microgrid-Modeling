@@ -31,12 +31,26 @@ def aggregate_profiles(
         # Return an empty series with a placeholder index
         return pd.Series(dtype=float)
 
-    # Align on the common index (inner join handles any edge-case mismatches)
     total = profiles[0].hourly_kwh.copy()
     for p in profiles[1:]:
-        total = total.add(p.hourly_kwh, fill_value=0.0)
+        total = add_profiles(total, p.hourly_kwh, f"building {p.bldg_id}")
 
     return total
+
+
+def add_profiles(a: pd.Series, b: pd.Series, what: str = "profile") -> pd.Series:
+    """Add two hourly profiles, refusing to guess when their time indexes differ.
+
+    A union join with zero fill would silently drop or invent hours, e.g. when ResStock
+    and ComStock files cover different years.
+    """
+    if not a.index.equals(b.index):
+        raise ValueError(
+            f"Cannot add {what}: hourly indexes differ "
+            f"({a.index.min()}..{a.index.max()}, n={len(a)} vs "
+            f"{b.index.min()}..{b.index.max()}, n={len(b)})."
+        )
+    return a + b
 
 
 def compute_metrics(total_profile: pd.Series) -> dict[str, float]:

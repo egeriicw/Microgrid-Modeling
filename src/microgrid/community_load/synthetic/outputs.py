@@ -30,17 +30,17 @@ def write_run_outputs(
 
     # Residential profile
     res = result.residential_profile.copy()
-    res.rename(f"Resstock_Run {result.run_index + 1}", inplace=True)
+    res = res.rename(f"Resstock_Run {result.run_index + 1}")
     res.to_csv(run_dir / f"{timestamp_str}_{run_label}_residential_merged_community_load_profile.csv")
 
     # Commercial profile
     com = result.commercial_profile.copy()
-    com.rename(f"Comstock_Run {result.run_index + 1}", inplace=True)
+    com = com.rename(f"Comstock_Run {result.run_index + 1}")
     com.to_csv(run_dir / f"{timestamp_str}_{run_label}_comstock_merged_community_load_profile.csv")
 
     # Total profile
     total = result.total_profile.copy()
-    total.rename(f"Total_Run {result.run_index + 1}", inplace=True)
+    total = total.rename(f"Total_Run {result.run_index + 1}")
     total.to_csv(run_dir / f"{timestamp_str}_{run_label}_total_merged_community_load_profile.csv")
 
     # Building selections

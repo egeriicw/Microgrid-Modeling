@@ -97,7 +97,9 @@ def _run_single(
     elif commercial_hourly.empty:
         total_hourly = residential_hourly
     else:
-        total_hourly = residential_hourly.add(commercial_hourly, fill_value=0.0)
+        total_hourly = aggregation.add_profiles(
+            residential_hourly, commercial_hourly, "residential + commercial"
+        )
 
     metrics = aggregation.compute_metrics(total_hourly)
 
