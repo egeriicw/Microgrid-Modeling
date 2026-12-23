@@ -5,6 +5,11 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
+## 0a. Direction change (2026-12-23)
+The owner asked to step back from the web app and build an underlying community energy model in four stages.
+Read `docs/stage-1-design.md` (DRAFT, awaiting approval) before anything below. The launch plan is on hold. Working
+branch: `claude/intelligent-curie-nk1lb4`, started from `claude/nice-cori-evszjp`. No code has been written for stage 1.
+
 ## 0. Paused by the owner (2026-12-10)
 The owner asked to pause. Everything merged is pushed. Three built-but-unmerged stories (L2-5, L2-6, L2-8) are saved
 as patches with their status and to-do list in `docs/handoff/wip/README.md`: start there. The scientific tests (L2-7)

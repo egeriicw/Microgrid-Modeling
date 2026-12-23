@@ -12,6 +12,7 @@ Superseded v1 documents are in [`archive/`](./archive/README.md) and are history
 | 3 | [`architecture-and-stack.md`](./architecture-and-stack.md) | Technology choices and system structure. |
 | 4 | [`sprint-plan.md`](./sprint-plan.md) | The 30-day MVP plan. |
 | 5 | [`engine-reference.md`](./engine-reference.md) | How the load engine (`src/microgrid/community_load/synthetic/`) works, module by module. Written early; check the code for current details. |
+| 6 | [`stage-1-design.md`](./stage-1-design.md) | DRAFT (2026-12-23): the building stock layer, first of four stages of the community energy model. Awaits the owner's approval. |
 
 ## Running and checking things
 
