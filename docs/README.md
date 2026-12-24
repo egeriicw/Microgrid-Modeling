@@ -10,6 +10,7 @@ Start here. Read in this order.
 | – | [`original-notebook-review.md`](./original-notebook-review.md) | What the original monolithic notebook did, the defects found in it, and their fix status. |
 | – | [`multifamily-unit-model.md`](./multifamily-unit-model.md) | Building multifamily load from distinct ResStock apartments (`multifamily.mode: sampled`). |
 | – | [`acs-import.md`](./acs-import.md) | Import ACS housing counts and turn them into scenario composition and unit-mix settings. |
+| – | [`placement-and-selection.md`](./placement-and-selection.md) | Select a neighborhood from a footprint layer; place rooftop PV and batteries on structures. |
 | 4 | [`architecture.md`](./architecture.md) | Target system: containers, components, sequence diagrams, repo layout, tech stack, cross-cutting concerns. |
 | 5 | [`requirements.md`](./requirements.md) | Numbered FR/NFR with acceptance criteria and the test file that verifies each. Traceability table at the end. |
 | 6 | [`api-spec.md`](./api-spec.md) | REST contract: every endpoint, request/response schema, status codes, the `ScenarioConfigBody` shape. |

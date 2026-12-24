@@ -1,7 +1,7 @@
 """A Study chains Neighborhood -> load -> DER adjustments into one reproducible result."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Sequence
 
 import pandas as pd
@@ -32,10 +32,14 @@ class Study:
 
     def run(self) -> StudyResult:
         load = self.load_source.profile(self.neighborhood)
-        results = [m.simulate(self.neighborhood, load) for m in self.der_models]
+        # Models run in order and each sees the net load left by the ones before it, so a battery
+        # placed after PV shaves the post-PV peak.
+        results: list[DERResult] = []
         net = load.profile_kw.copy()
-        for r in results:
+        for m in self.der_models:
+            r = m.simulate(self.neighborhood, replace(load, profile_kw=net))
             if not r.net_kw.index.equals(net.index):
                 raise ValueError(f"DER '{r.name}' index does not match the load profile index")
+            results.append(r)
             net = net + r.net_kw
         return StudyResult(self.neighborhood, load, results, net)
