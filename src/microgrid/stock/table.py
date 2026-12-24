@@ -252,7 +252,7 @@ def _check_import(rel: str, result: ImportResult, selection: Selection) -> None:
 
 def _source_fields(path: Path, product: str) -> pd.DataFrame:
     """The product's own columns (``design.py``), as they are, in the order of the file's rows."""
-    fields = list(SAMPLE_DESIGNS[product].source_fields)
+    fields = list(SAMPLE_DESIGNS[product].strata)
     if not fields:
         return pd.DataFrame()
     absent = sorted(set(fields) - set(pq.read_schema(path).names))

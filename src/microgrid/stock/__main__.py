@@ -17,7 +17,13 @@ from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.stock.errors import StockError
 from microgrid.stock.output import check_destination, format_summary, write_summary
-from microgrid.stock.summary import DEFAULT_MIN_MODELS, DEFAULT_RESAMPLES, DEFAULT_SEED, summarize
+from microgrid.stock.summary import (
+    DEFAULT_MAX_SINGLE_MODEL_SHARE,
+    DEFAULT_MIN_MODELS,
+    DEFAULT_RESAMPLES,
+    DEFAULT_SEED,
+    summarize,
+)
 from microgrid.stock.table import build_stock_table
 
 DEFAULT_MEASURES = ("floor_area", "annual_energy.electricity.total", "annual_energy.natural_gas.total")
@@ -42,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--min-models", type=int, default=DEFAULT_MIN_MODELS, help="fewer models give no range (default %(default)s)"
     )
+    ap.add_argument(
+        "--max-single-model-share",
+        type=float,
+        default=DEFAULT_MAX_SINGLE_MODEL_SHARE,
+        help="mark a figure when more than this share of it rests on groups of one model (default %(default)s)",
+    )
     ap.add_argument("--out", type=Path, default=None, help="also write the figures to this .csv or .json file")
     ap.add_argument("--force", action="store_true", help="replace the --out file if it exists")
     args = ap.parse_args(argv)
@@ -61,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
             resamples=args.resamples,
             seed=args.seed,
             min_models=args.min_models,
+            max_single_model_share=args.max_single_model_share,
         )
         if args.out is not None:
             write_summary(summary, stock.provenance, args.out, overwrite=args.force)

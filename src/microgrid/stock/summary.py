@@ -6,12 +6,17 @@ replacement. Each draw brings all rows of its model, with their weights as they 
 the drawn rows: a share or a mean is divided inside the resample, never derived from two separate ranges. The range
 runs from the 5th to the 95th percentile of the resamples (linear interpolation between neighbouring values).
 
-**What is shown.** Where a product's totals were fixed before its models were drawn (``design.py``), this method
-overstates their ranges, so they are withheld while the method is under review. Means and energy per floor area keep
-theirs.
+**Floor area allocated in advance** (owner's decision, 2026-12-24; ``design.py`` says for which products). NREL gave
+each allocation (a census tract, building type and size) its floor area first and then chose models to fill it, from a
+pool (a stratum: sampling region, building type and size). So models are drawn only within their own stratum, as many
+as it has, and floor area is held: in each resample every allocation uses its own floor area at the intensity of the
+models drawn for its stratum, weighted by their floor area. Added over the allocations of a stratum, that is the drawn
+models' sum times one factor, the stratum's floor area over the drawn floor area, which is how it is computed. A stratum
+with one model cannot vary; the share of each figure that rests on such strata is reported.
 
-The draws depend only on the seed and the number of models, so the same table gives the same resamples for any grouping
-or measure. Sums are taken one by one in a fixed order, so results do not depend on the number of processor threads.
+The draws depend only on the seed, the models and their strata, so the same table gives the same resamples for any
+grouping or measure. Sums are taken one by one in a fixed order, so results do not depend on the number of processor
+threads.
 """
 
 from __future__ import annotations
@@ -38,6 +43,9 @@ DEFAULT_SEED = 20261224
 # simulated samples of five groups: 51 to 75% for n = 5, 72 to 86% for 20, 76 to 87% for 30, 78 to 89% for 50. Below 30
 # it falls quickly. 30 is a floor, not a promise: a few heavy models can dominate a larger group (``effective_models``).
 DEFAULT_MIN_MODELS = 30
+# With this share f of a figure on strata of one model, and equally large models, the range is too narrow by the factor
+# sqrt(1 - f): 5% at 0.1, 11% at 0.2, 29% at 0.5. Up to 0.1 that is lost in the rounding of a printed percentage.
+DEFAULT_MAX_SINGLE_MODEL_SHARE = 0.1
 FEW_EFFECTIVE_MODELS = 15  # below this a figure is marked, not withheld (review of 2026-12-24, section 3)
 PERCENTILES = (5, 95)
 _AREA = "floor_area"
@@ -46,8 +54,7 @@ _BASIS = {"dwelling_unit": ("dwelling unit", "dwelling units"), "building": ("bu
 SAMPLING_ONLY = "sampling only"
 TOO_FEW = "too few models"
 UNDEFINED = "undefined in some resamples"
-FIXED_TOTALS = "no range: totals are fixed by NREL's allocation; method under review"
-_TOTALS = ("count", "share_of_count", "total")
+NO_ALLOCATION = "no range: floor_area or NREL's allocation is not in the table"
 
 
 @dataclass(frozen=True)
@@ -65,6 +72,10 @@ class Summary:
       (sum squared over sum of squares). Far below ``models`` means that a few models carry the figure. For a figure
       that is a division, the smaller of its two parts.
     - ``carried_by_few_models``: whether ``effective_models`` is below 15
+    - ``single_model_share``: share of the figure that rests on strata with one model, whose sampling variation the
+      range does not capture; for a division, the larger of its two parts. Empty where whole models are resampled.
+    - ``range_too_narrow``: whether that share exceeds ``max_single_model_share``, where there is a range. Never
+      for a fixed floor area.
     - ``estimated_rows``: rows where a value used is marked as an estimate
     """
 
@@ -85,14 +96,17 @@ def summarize(
     resamples: int = DEFAULT_RESAMPLES,
     seed: int = DEFAULT_SEED,
     min_models: int = DEFAULT_MIN_MODELS,
+    max_single_model_share: float = DEFAULT_MAX_SINGLE_MODEL_SHARE,
     ontology: Ontology | None = None,
 ) -> Summary:
     """Weighted figures for each combination of the category concepts ``by`` found in ``table``, and for all rows.
 
     ``table`` is a StockTable; for part of one use ``StockTable.subset``, which keeps a description of the filter. Its
     ``table`` alone is accepted too, but then the summary cannot say what was left out. Only the models present are
-    resampled. A group with fewer than ``min_models`` distinct models gets no range. Raises StockError for a table of
-    more than one dataset or with rows twice, and for any gap or invalid value in a number that would be added up.
+    resampled, and strata are formed from the rows present. A group with fewer than ``min_models`` distinct models gets
+    no range; a figure with more than ``max_single_model_share`` on strata of one model is marked. Raises StockError for
+    a table of more than one dataset or with rows twice, for a model in more than one stratum, and for any gap or
+    invalid value in a number that would be added up.
     """
     filters: tuple[str, ...] | None = None
     if isinstance(table, StockTable):
@@ -105,6 +119,9 @@ def summarize(
     ):
         if isinstance(value, bool) or not isinstance(value, int | np.integer) or value < least:
             raise StockError(f"{name} must be a whole number of at least {least}, got {value!r}")
+    limit = max_single_model_share
+    if isinstance(limit, bool) or not isinstance(limit, int | float | np.number) or not 0 <= limit <= 1:
+        raise StockError(f"max_single_model_share must be a number from 0 to 1, got {limit!r}")
     if not len(table):
         raise StockError("the table has no rows")
     if not table.columns.is_unique:
@@ -123,13 +140,16 @@ def summarize(
 
     notes = [
         f"Ranges run from the {PERCENTILES[0]}th to the {PERCENTILES[1]}th percentile of {resamples:,} resamples of "
-        "whole models. These ranges answer one question: how much could the figure move if NREL had happened to draw "
-        "other models? They leave out errors in the models, the weights and the source data, which may be larger. Do "
-        "not read them as the accuracy of the figure.",
+        f"{'models within strata' if design.floor_area_allocated else 'whole models'}. "
+        "These ranges answer one question: how much could the figure move if NREL had happened to draw other models? "
+        "They leave out errors in the models, the weights and the source data, which may be larger. Do not read them "
+        "as the accuracy of the figure.",
         "Models carrying the figure: if this is far below models, a few models carry the figure.",
     ]
     if design.note:
         notes.insert(1, design.note)
+    if design.subset_note and filters:
+        notes.append(design.subset_note)
     weight = _numbers(table, ontology.concept("weight"))
     if not weight.sum() > 0:
         raise StockError("weight: the weights add up to zero")
@@ -147,6 +167,16 @@ def summarize(
 
     group_of_row, labels = _groups(table, groupings)
     model_of_row, models = _models(table, ontology.concept("model_id"))
+    strata = None
+    if design.floor_area_allocated:
+        unusable = [c for c in design.strata if c not in table]
+        if _AREA not in table or table[_AREA].isna().any():
+            unusable.insert(0, _AREA)
+        if unusable:
+            notes.append(f"There are no ranges: they need a value in every row of {', '.join(unusable)}.")
+        else:
+            area = _numbers(table, ontology.concept(_AREA)) * weight
+            strata = _Strata(_stratum_of_model(table, design.strata, model_of_row, models), model_of_row, area)
     cells = _Cells(group_of_row, model_of_row, len(labels), models, {"weight": weight, **columns})
     needed = resamples * (len(labels) + 1) * (1 + len(columns)) * 8
     if needed > MAX_MEMORY:
@@ -154,7 +184,8 @@ def summarize(
             f"{resamples:,} resamples of {len(labels):,} groups need {needed / 2**30:.1f} GB of memory; the limit is "
             f"{MAX_MEMORY / 2**30:.0f} GB. Use fewer resamples, groupings or measures"
         )
-    drawn = cells.resample(resamples, int(seed))
+    drawn = cells.resample(resamples, int(seed), strata)
+    single = strata.single if strata else None
     used = [*by, *measures, "weight", *([_AREA] if area_used else [])]
     counts = _row_counts(group_of_row, len(labels), _estimated(table, used)) | {"models": cells.models_per_group()}
 
@@ -178,12 +209,14 @@ def summarize(
         for figure, measure, figure_unit, top, bottom in figures:
             value = _figure(cells.point, top, bottom, g)[0]
             low, high, status = _range(value, _figure(drawn, top, bottom, g), counts["models"][g] >= min_models)
-            if design.totals_fixed_by_design and figure in _TOTALS:
-                low, high, status = np.nan, np.nan, FIXED_TOTALS
-            effective = cells.effective_models(top, g)
+            if design.floor_area_allocated and strata is None and status != TOO_FEW:
+                low, high, status = np.nan, np.nan, NO_ALLOCATION
+            parts = [(top, g)]
             if bottom is not None:
-                part = ("weight", len(labels)) if bottom == "all" else (bottom, g)
-                effective = min(effective, cells.effective_models(*part))
+                parts.append(("weight", len(labels)) if bottom == "all" else (bottom, g))
+            effective = min(cells.effective_models(*part) for part in parts)
+            alone = max(cells.share_of(single, *part) for part in parts) if single is not None else np.nan
+            shown = status == SAMPLING_ONLY and not (figure == "total" and measure == _AREA and low == high)
             few = effective < FEW_EFFECTIVE_MODELS * (1 - 1e-9)  # 15 equal models may add up to 14.999...
             records.append(
                 dict(zip(by, label, strict=True))
@@ -191,10 +224,12 @@ def summarize(
                 | {"value": value, "low": low, "high": high, "range": status}
                 | {name: int(n[g]) for name, n in counts.items()}
                 | {"effective_models": effective, "carried_by_few_models": few}
+                | {"single_model_share": alone, "range_too_narrow": bool(alone > limit) and shown}
             )
     names = [*by, "figure", "measure", "unit", "value", "low", "high", "range"]
-    names += ["rows", "models", "effective_models", "carried_by_few_models", "estimated_rows"]
-    if models >= min_models and not design.totals_fixed_by_design and cells.equal_model_weights():
+    names += ["rows", "models", "effective_models", "carried_by_few_models"]
+    names += ["single_model_share", "range_too_narrow", "estimated_rows"]
+    if models >= min_models and not design.floor_area_allocated and cells.equal_model_weights():
         notes.append(
             f"Every model has the same weight, so the total count of {units} is the same in every resample. Its range "
             "has no width by construction; that does not mean the count is certain."
@@ -203,7 +238,8 @@ def summarize(
                 * bool(filters)
             )
         )
-    method = {
+    method: dict[str, Any] = {
+        "name": "models within strata, floor area held fixed" if design.floor_area_allocated else "whole models",
         "resampled": "model_id",
         "rows": len(table),
         "models": models,
@@ -215,6 +251,25 @@ def summarize(
         "pandas": pd.__version__,
         "pyarrow": pa.__version__,
     }
+    if strata is not None:
+        everywhere = len(labels)
+        shares = {_AREA: strata.single_share()} | {
+            c.key: cells.share_of(strata.single, c.key, everywhere) for c in measured if c.key != _AREA
+        }
+        method |= {
+            "held_fixed": _AREA,
+            "strata_fields": list(design.strata),
+            "allocation_fields": list(design.allocation),
+            "strata": len(strata.sizes),
+            "single_model_strata": int((strata.sizes == 1).sum()),
+            "single_model_share": shares,
+            "max_single_model_share": float(limit),
+        }
+        others = [f"{_percent(share)} of {key}" for key, share in shares.items() if key != _AREA]
+        notes.append(
+            f"{_percent(shares[_AREA])} of floor area rests on strata with one model; its sampling variation is not "
+            "captured." + (f" The same holds for {' and '.join(others)}." if others else "")
+        )
     return Summary(
         pd.DataFrame(records, columns=names), tuple(by), tuple(measures), units, method, tuple(notes), filters
     )
@@ -302,6 +357,34 @@ def _models(table: pd.DataFrame, concept: Concept) -> tuple[np.ndarray, int]:
     return codes, len(names)
 
 
+def _stratum_of_model(
+    table: pd.DataFrame, fields: tuple[str, ...], model_of_row: np.ndarray, models: int
+) -> np.ndarray:
+    """Each model's stratum as a number, in the order of the fields' values as text."""
+    code = np.zeros(len(table), dtype=np.int64)
+    for field in fields:
+        gaps = int(table[field].isna().sum())
+        if gaps:
+            raise StockError(
+                f"{field}: {gaps} row{'s have' if gaps > 1 else ' has'} no value, so its models have no pool"
+            )
+        values, own = np.unique(table[field].astype(str).to_numpy(dtype=object), return_inverse=True)
+        code = code * len(values) + own
+    found, stratum = np.unique(code, return_inverse=True)
+    pairs = np.unique(model_of_row * len(found) + stratum)
+    model, stratum = np.divmod(pairs, len(found))
+    several = int((np.bincount(model, minlength=models) > 1).sum())
+    if several:
+        raise StockError(f"{several} model{'s are' if several > 1 else ' is'} in more than one group of {list(fields)}")
+    return stratum
+
+
+def _percent(share: float) -> str:
+    if 0 < share < 0.001:
+        return "less than 0.1%"
+    return f"{share:.0%}" if share == 0 or share >= 0.1 else f"{share:.1%}"
+
+
 def _groups(table: pd.DataFrame, concepts: list[Concept]) -> tuple[np.ndarray, list[tuple[str, ...]]]:
     """Each row's group as a number, and the groups found, in the order of the ontology's values, missing last."""
     code = np.zeros(len(table), dtype=np.int64)
@@ -345,6 +428,34 @@ def _row_counts(group: np.ndarray, groups: int, estimated: np.ndarray) -> dict[s
 # --- adding up and resampling ------------------------------------------------------------
 
 
+class _Strata:
+    """The pools that models are drawn within, and the floor area that each keeps in every resample."""
+
+    def __init__(self, of_model: np.ndarray, model_of_row: np.ndarray, area: np.ndarray):
+        self.of_model = of_model
+        self.sizes = np.bincount(of_model)
+        self.single = self.sizes[of_model] == 1  # per model
+        self._area = np.bincount(model_of_row, weights=area, minlength=len(of_model))
+        self._held = np.bincount(of_model, weights=self._area)
+        self._order = np.argsort(of_model, kind="stable")  # models by stratum
+        self._size = self.sizes[of_model[self._order]]
+        self._start = (np.cumsum(self.sizes) - self.sizes)[of_model[self._order]]
+
+    def draw(self, rng: np.random.Generator) -> np.ndarray:
+        """How much each model counts in one resample: the times it was drawn, times its stratum's factor."""
+        drawn = self._order[self._start + rng.integers(0, self._size)]
+        times = np.bincount(drawn, minlength=len(self.of_model))
+        got = np.bincount(self.of_model, weights=times * self._area)
+        # Not a number where the drawn models have no floor area to scale. A stratum of no floor area at all is either
+        # empty (no weight, so that its factor does not matter) or cannot be held.
+        factor = np.divide(self._held, got, out=np.full(len(got), np.nan), where=got > 0)
+        return times * factor[self.of_model]
+
+    def single_share(self) -> float:
+        total = self._area.sum()
+        return float(self._area[self.single].sum() / total) if total > 0 else 0.0
+
+
 class _Cells:
     """Weighted sums per model and group. A resample only changes how many times each model's sums are counted.
 
@@ -362,18 +473,27 @@ class _Cells:
         by_group = np.bincount(self.group, weights=per_cell, minlength=self.groups)
         return np.append(by_group, by_group.sum())
 
-    def resample(self, resamples: int, seed: int) -> dict[str, np.ndarray]:
+    def resample(self, resamples: int, seed: int, strata: _Strata | None = None) -> dict[str, np.ndarray]:
         rng = np.random.default_rng(seed)
         out = {name: np.empty((resamples, self.groups + 1)) for name in self.sums}
         for r in range(resamples):
-            drawn = rng.integers(0, self.models, self.models)
-            times = np.bincount(drawn, minlength=self.models)[self.model]
+            if strata is None:
+                times = np.bincount(rng.integers(0, self.models, self.models), minlength=self.models)
+            else:
+                times = strata.draw(rng)
             for name, v in self.sums.items():
-                out[name][r] = self._add_up(times * v)
+                # A cell that adds nothing stays zero, even where its stratum has no factor.
+                out[name][r] = self._add_up(np.multiply(times[self.model], v, out=np.zeros(len(v)), where=v != 0))
         return out
 
     def models_per_group(self) -> np.ndarray:
         return np.append(np.bincount(self.group, minlength=self.groups), self.models)
+
+    def share_of(self, chosen: np.ndarray, name: str, g: int) -> float:
+        """The share of a sum that comes from the chosen models."""
+        parts = np.abs(self.sums[name]) * (1 if g == self.groups else self.group == g)
+        total = parts.sum()
+        return float(parts[chosen[self.model]].sum() / total) if total > 0 else 0.0
 
     def _per_model(self, name: str) -> np.ndarray:
         return np.bincount(self.model, weights=self.sums[name], minlength=self.models)
