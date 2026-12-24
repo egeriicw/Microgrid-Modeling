@@ -23,6 +23,10 @@ Screen drafts for both are on the owner's design canvas ("Community energy model
 | Apartment buildings | One modeled dwelling unit times the unit count |
 | Single-building actions | A selector wheel on a selected building: view details, edit details, define from scratch, energy profile, upload data, remove |
 | Energy profile per building | Every building's profile can be viewed; the user's own data can replace it where available |
+| Time stamps | Fix the end-of-interval time-stamp error (launch plan D1). This changes hourly results and is approved as a methodology change |
+| When sources disagree | Order of preference: user edit, hand-entered list, SEED export, parcel records, footprint attributes, census mix |
+| SEED | SEED exports are a fifth input, with a shipped mapping profile |
+| Column mapping | The model proposes a meaning for each column and each value; the user confirms. A proposal is marked as a guess until confirmed and is never applied silently |
 
 ## 3. Rule for user edits and uploads
 
@@ -46,11 +50,9 @@ Edits and uploads change results, so they follow one rule.
 
 ## 5. Open with the owner
 
-1. Fix the end-of-interval time-stamp error (launch plan D1). Lead recommends yes.
-2. Order of preference when sources disagree about a building. Lead recommends: user edit, hand-entered list, SEED export, parcel records, footprint attributes, census mix.
-3. Add SEED exports as a fifth input with a shipped mapping profile. Lead recommends yes.
-4. Where the line falls between a close, fair and loose match.
-5. Whether the model proposes column meanings for the user to confirm (as drawn), or the user maps every column.
+1. Where the line falls between a close, fair and loose match. The lead will propose thresholds from real DC matches once the score exists.
+
+Settled 2026-12-24 and moved to section 2: the time-stamp fix, the order of preference between sources, SEED exports as an input, and the model proposing column meanings.
 
 ## 6. Not yet written
 
