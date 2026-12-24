@@ -161,6 +161,36 @@ def test_a_home_in_the_wrong_place_is_a_failure(root, run, place, what):
     assert what in failures(run)
 
 
+def test_a_place_in_another_state_is_a_failure(root, run):
+    write_homes(root, HOME, HOME | {"in.city": "OH, Cleveland"})
+    assert "location_place is in MD: wrong in 1 rows" in failures(run)
+
+
+def test_homes_without_a_named_place_pass_and_places_are_listed(root, run):
+    nowhere = [HOME | {"in.city": c, "weight": 100.0} for c in ("In another census Place", "Not in a census Place")]
+    write_homes(root, HOME, HOME, *nowhere)
+    code, _, out = run()
+    assert code == 0
+    assert "Bethesda, MD: 2 rows, 505 units (71.63%)" in out
+    assert "no named place: 2 rows, 200 units (28.37%)" in out
+
+
+def test_a_state_where_no_home_has_a_named_place_passes(root, run):
+    write_homes(root, HOME | {"in.city": "Not in a census Place"})
+    assert run()[0] == 0
+
+
+def test_a_real_place_or_an_empty_field_read_as_no_place_is_a_failure(root, run, edit):
+    write_homes(root, HOME, HOME | {"in.city": None})
+    assert "location_place is missing exactly where" in failures(run)
+    write_homes(root, HOME, HOME | {"in.city": "MD, Rockville"})
+    edit(
+        RESSTOCK,
+        ("missing_tokens: [In another census Place,", 'missing_tokens: ["MD, Rockville", In another census Place,'),
+    )
+    assert "location_place is missing exactly where" in failures(run)
+
+
 # --- categories ---------------------------------------------------------------------------------------------------------
 
 
