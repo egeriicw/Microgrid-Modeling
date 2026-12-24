@@ -26,7 +26,6 @@ NOT_RUNTIME = {
     "pvlib",
     "xlsxwriter",
     "matplotlib",
-    "scipy",  # not imported anywhere in src/ (add back when used)
 }
 
 EXPECTED_PUBLIC_SURFACE = {

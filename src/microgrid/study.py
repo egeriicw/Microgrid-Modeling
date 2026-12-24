@@ -39,4 +39,22 @@ class Study:
             if not r.net_kw.index.equals(net.index):
                 raise ValueError(f"DER '{r.name}' index does not match the load profile index")
             net = net + r.net_kw
+        self._refuse_gross_load_dispatch_beside_other_ders(results)
         return StudyResult(self.neighborhood, load, results, net)
+
+    def _refuse_gross_load_dispatch_beside_other_ders(self, results: list[DERResult]) -> None:
+        """A model flagged `dispatches_against_gross_load` (the optimal battery) only sees the gross load, so its
+        promise of a minimum bill fails if any other DER changes the net load. Refuse rather than mislead."""
+        flagged = [m.name for m in self.der_models if getattr(m, "dispatches_against_gross_load", False)]
+        if not flagged:
+            return
+        others = [
+            r.name
+            for m, r in zip(self.der_models, results, strict=True)
+            if not getattr(m, "dispatches_against_gross_load", False) and bool((r.net_kw != 0).any())
+        ]
+        if len(flagged) > 1 or others:
+            raise ValueError(
+                f"{flagged} would be dispatched against the gross load, ignoring {others or flagged[1:]}, which also "
+                "change the net load; its bill would not be optimal. Run the battery alone in a Study for now."
+            )

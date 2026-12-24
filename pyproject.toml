@@ -16,6 +16,7 @@ dependencies = [
     "openpyxl>=3.1.5",   # pandas.read_excel for the ResStock/ComStock characteristics workbooks
     "pyproj>=3.7.1",
     "pyshp>=3.2.0",
+    "scipy>=1.13",
 ]
 
 [project.optional-dependencies]
