@@ -5,6 +5,29 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
+## 0b. Reconciliation of three branches (2026-12-24, in progress)
+The owner said "Resume and resolve against other projects", then "keep going until morning. Approve what you think I
+want" (decision log, 2026-12-24). `claude/nice-cori-evszjp` is now the trunk: it fast-forwarded to the stage 1 branch
+and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) by port, not merge.
+- **Merged and pushed:** census (ACS) and shapefile inputs, reviewed.
+- **In worktrees, NOT merged (lost if the container is recycled):**
+  - Engine port, worktree `agent-a977a23e6d806d53d`: `extends`, multifamily `sampled` mode, louder failures, the
+    owner-approved end-stamp alignment (D1), results schema 1.4. Reviewed: "merge after fixes"; fix pass running
+    (non-15-minute files refused, distinct donors, text `'None'` unit counts, anchor weighting, scenario files to
+    OTHER's tip with `dc_mixed_adaptive.yaml` edited to load).
+  - Economics and battery dispatch port, worktree `agent-a54c943dbac3746fc`: started.
+  - S1-5 stock table, worktree `agent-a63754841240e5b46`: built; statistical review running. Lead still owes the
+    choice of default uncertainty method and thin-data rule.
+  - S1-4 mapping-profile review, worktree `agent-a7c9557943455eaa6`: running.
+- **Next:** port OTHER's end-use perturbation wiring and run-seed change (commit 65c93e8; the seed change alters every
+  result: analyse first); refuse `multifamily` in raw API configs until reviewed; then S1-6 outside checks and S1-7
+  reports. OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
+- **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with
+  the runbook), plus five real DC 15-minute building files in `qa-timeseries/`. They are end-stamped.
+- **Lesson:** five Opus agents at once exhausted the five-hour usage allowance on 2026-12-24 and stopped all of them.
+  Keep to three or four, and write this section before launching a wave.
+- Web and API stay paused (three stories saved in `docs/handoff/wip/`).
+
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.
 Read `docs/stage-1-design.md` (DRAFT, awaiting approval) before anything below. The launch plan is on hold. Working
