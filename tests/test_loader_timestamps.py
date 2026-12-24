@@ -5,11 +5,10 @@ The owner's real ResStock files stamp each 15-minute interval at its END (first 
 the first interval of the next hour, and the year has 8,761 hours. The default fixtures stamp at interval START,
 so no other test sees this.
 
-The fix changes real-data numbers and waits for the owner's decision (launch plan section 7, item 2). Until then:
-
-* ``test_today_*`` documents today's behaviour and PASSES; it must be changed when the fix lands.
-* the ``xfail(strict=True)`` tests state the target behaviour; they fail today and will XPASS (and so fail the
-  suite) the moment the fix lands, forcing whoever lands it to remove the marks.
+The fix changes real-data numbers; the owner approved it. The loader now detects the stamping of every file
+(``loader.align_interval_stamps``) and relabels end-stamped intervals by their start. The three target-behaviour
+tests below were strict expected failures until the fix landed; their marks were removed and nothing else in them
+changed. More cases (leap year, mixed stampings, refusals) are in ``tests/test_interval_stamps.py``.
 
 Every test loads through ``_hourly`` (the engine path), so a fix that needs a declared per-dataset convention only
 has to change ``_cfg``.
@@ -27,10 +26,6 @@ from microgrid.community_load.synthetic.config import ScenarioConfig, config_fro
 from tests.fixtures.synthetic_data import build_synthetic_dataset
 from tests.test_run_facade import build_tiny_config
 
-D1 = (
-    "launch plan D1: end-stamped 15-minute data is summed by clock hour (8,761 hours, each borrowing 15 minutes "
-    "from the next); the fix waits for the owner"
-)
 YEAR_START = pd.Timestamp("2018-01-01 00:00")
 YEAR_END = pd.Timestamp("2019-01-01 00:00")
 
@@ -85,26 +80,23 @@ def test_default_fixture_is_still_start_stamped(synthetic_dataset):
     assert raw["timestamp"].iloc[-1] == pd.Timestamp("2018-12-31 23:45")
 
 
-# --- today's behaviour (passes; update it when D1 is fixed) ---------------------------------------------------
+# --- the old behaviour is gone (D1 fixed with the owner's approval) --------------------------------------------
 
 
-def test_today_an_end_stamped_year_gives_8761_hours(end_stamped):
-    """Documents the defect: 8,761 hourly rows, the first holding 3 intervals and the last holding 1."""
+def test_an_end_stamped_year_no_longer_gives_8761_hours(end_stamped):
+    """Replaces ``test_today_an_end_stamped_year_gives_8761_hours``, which pinned the defect before the fix."""
     bid = end_stamped.resstock_ids[0]
-    hourly = _hourly(end_stamped, bid)
+    p = _profile(end_stamped, bid)
     v = _raw(end_stamped, bid)[loader.RESSTOCK_KWH_COL].to_numpy(dtype="float64")
-    assert len(hourly) == 8761
-    assert hourly.index[0] == YEAR_START and hourly.index[-1] == YEAR_END
-    assert hourly.iloc[0] == pytest.approx(v[:3].sum(), rel=1e-6)  # 00:15, 00:30, 00:45 only
-    assert hourly.iloc[1] == pytest.approx(v[3:7].sum(), rel=1e-6)  # 01:00 (belongs to hour 0) + three of hour 1
-    assert hourly.iloc[-1] == pytest.approx(v[-1], rel=1e-6)  # 2019-01-01 00:00 alone
-    assert float(hourly.sum()) == pytest.approx(v.sum(), rel=1e-6)  # energy is conserved, just misplaced
+    assert len(p.hourly_kwh) == 8760
+    assert p.hourly_kwh.iloc[0] == pytest.approx(v[:4].sum(), rel=1e-6)  # 00:15, 00:30, 00:45, 01:00
+    assert p.kwh_15min.index[0] == YEAR_START and p.kwh_15min.index[-1] == pd.Timestamp("2018-12-31 23:45")
+    assert float(p.hourly_kwh.sum()) == pytest.approx(v.sum(), rel=1e-6)
 
 
 # --- target behaviour (strict expected failures until the owner approves the D1 fix) ---------------------------
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=D1)
 def test_end_stamped_year_gives_8760_hours_of_2018_and_conserves_energy(end_stamped):
     for bid in end_stamped.resstock_ids:
         hourly = _hourly(end_stamped, bid)
@@ -115,7 +107,6 @@ def test_end_stamped_year_gives_8760_hours_of_2018_and_conserves_energy(end_stam
         assert float(hourly.sum()) == pytest.approx(v.sum(), rel=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=D1)
 def test_end_stamped_hour_h_is_the_four_intervals_ending_in_it(end_stamped):
     """Hour h (labelled h:00) = intervals stamped h:15, h:30, h:45 and (h+1):00."""
     bid = end_stamped.resstock_ids[0]
@@ -135,7 +126,6 @@ def test_end_stamped_hour_h_is_the_four_intervals_ending_in_it(end_stamped):
     np.testing.assert_allclose(hourly.to_numpy(), v.reshape(-1, 4).sum(axis=1), rtol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=D1)
 def test_start_and_end_stamped_copies_give_identical_hourly_series(synthetic_dataset, end_stamped):
     for bid in synthetic_dataset.resstock_ids:
         a = _hourly(synthetic_dataset, bid)

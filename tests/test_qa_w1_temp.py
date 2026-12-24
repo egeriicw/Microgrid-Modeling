@@ -462,8 +462,9 @@ def _two_building_case(tmp_path, edit):
 
 
 def test_buildings_with_different_time_stamps_fail_loudly(tmp_path):
+    # Since the per-file stamp rule (D1), a shortened file is refused before the comparison; either way it is loud.
     cfg, runs, dirs = _two_building_case(tmp_path, lambda df, col: df.iloc[:-4])
-    with pytest.raises(ValueError, match="different temperature time stamps"):
+    with pytest.raises(ValueError, match="different temperature time stamps|fit neither"):
         temp_mod._from_buildings(cfg, runs, dirs)  # type: ignore[arg-type]
 
 

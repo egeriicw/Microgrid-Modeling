@@ -275,10 +275,12 @@ def test_returned_series_share_no_index_or_memory_with_the_cache(wide_dataset):
 
 
 def test_zero_bound_keeps_nothing_not_even_an_empty_file(monkeypatch, tmp_path):
+    # An empty FILE is now refused by the per-file stamp rule (D1), so the zero-byte entry is supplied directly.
     path = tmp_path / "empty.parquet"
-    pd.DataFrame(
-        {"timestamp": pd.DatetimeIndex([], dtype="datetime64[us]"), loader.RESSTOCK_KWH_COL: np.array([], "float32")}
-    ).to_parquet(path, index=False)
+    empty = np.array([], dtype="datetime64[ns]")
+    monkeypatch.setattr(
+        loader, "_read_needed", lambda p, c: loader._Needed(empty, None, "timestamp", np.array([], "float32"), 0)
+    )
     monkeypatch.setenv(loader.CACHE_ENV, "0")
     entry = loader._load_needed_columns(str(path), loader.RESSTOCK_KWH_COL)
     assert entry.nbytes == 0
