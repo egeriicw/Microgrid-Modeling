@@ -17,7 +17,7 @@ import yaml
 from microgrid.mapping.errors import MappingError
 from microgrid.mapping.functions import get_transform
 from microgrid.mapping.units import conversion_factor
-from microgrid.mapping.values import distinct, too_large, value_key
+from microgrid.mapping.values import too_large, value_key
 from microgrid.ontology import Concept, Ontology, OntologyError, load_ontology
 
 _TOP_REQUIRED = ("profile", "profile_version", "source", "ontology_version", "unmapped_values", "fields")
@@ -35,6 +35,9 @@ _RULE_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
 }
 _ON_UNMAPPED = ("fail", "report")
+
+# A leading zero, or a hexadecimal, binary or octal prefix.
+_ODD_NUMBER = re.compile(r"[+-]?0([0-9][0-9_]*(\.[0-9_]*)?([eE][+-]?[0-9]+)?|[xX][0-9a-fA-F_]+|[bB][01_]+|[oO][0-7_]+)")
 
 Pairs = tuple[tuple[str, str], ...]
 Tokens = tuple[tuple[str | None, Any], ...]  # (source field, or None for all of them; value)
@@ -115,16 +118,22 @@ class _StrictLoader(yaml.SafeLoader):
                 seen[key] = key
         return super().construct_mapping(node, deep)
 
-    def construct_number(self, node: yaml.ScalarNode) -> Any:
-        """YAML reads 15_25 as 1525 and 1:30 as 90. Neither is ever meant here."""
-        if "_" in node.value or ":" in node.value:
-            raise MappingError(f"{node.value} would be read as a number; put it in quotes{node.start_mark}")
-        is_int = node.tag == "tag:yaml.org,2002:int"
-        return self.construct_yaml_int(node) if is_int else self.construct_yaml_float(node)
+    def construct_plain(self, node: yaml.ScalarNode) -> Any:
+        """Text and numbers, except unquoted ones that YAML reads as a different number (010 as 8, 15_25 as 1525, 1:30
+        as 90) or that only look like one it would convert (08, 0o17).
+        """
+        kind = node.tag.rpartition(":")[2]
+        if _ODD_NUMBER.fullmatch(node.value) and node.style is None or kind != "str" and re.search("[_:]", node.value):
+            raise MappingError(
+                f"{node.value} may be read as a different number; put it in quotes if it is text, or write the number "
+                f"in full{node.start_mark}"
+            )
+        read = {"int": self.construct_yaml_int, "float": self.construct_yaml_float, "str": self.construct_yaml_str}
+        return read[kind](node)
 
 
-for _tag in ("int", "float"):
-    _StrictLoader.add_constructor(f"tag:yaml.org,2002:{_tag}", _StrictLoader.construct_number)
+for _kind in ("int", "float", "str"):
+    _StrictLoader.add_constructor(f"tag:yaml.org,2002:{_kind}", _StrictLoader.construct_plain)
 
 
 def _mapping(raw: Any, where: str, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -158,7 +167,7 @@ def _source_values(raw: Any, where: str) -> tuple[Any, ...]:
     """A list of values as they stand in the source: text or numbers. Text and a number never match each other."""
     if not isinstance(raw, list) or not raw or not all(_is_scalar(v) and not isinstance(v, bool) for v in raw):
         raise MappingError(f"{where}: must be a non-empty list of text or numbers, got {raw!r}")
-    repeated = [shown for _, shown, n in distinct(raw) if n > 1]
+    repeated = [v for v, n in Counter(raw).items() if n > 1]
     if repeated:
         raise MappingError(f"{where}: listed twice: {repeated}")
     return tuple(raw)
@@ -205,12 +214,13 @@ def _args(raw: Any, where: str) -> tuple[tuple[str, Any], ...]:
             isinstance(v, dict)
             and all(isinstance(k, str) and _is_scalar(x) for k, x in v.items())
             or isinstance(v, list)
-            and all(isinstance(x, list) and all(map(_is_scalar, x)) for x in v)
+            and all(isinstance(x, list) and all(_is_scalar(y) and not isinstance(y, bool) for y in x) for x in v)
         )
 
     if not isinstance(raw, dict) or not all(isinstance(k, str) and ok(v) for k, v in raw.items()):
         raise MappingError(
-            f"{where}: must map names to plain values, to one table of them or to a list of lists, got {raw!r}"
+            f"{where}: must map names to plain values, to one table of them or to a list of lists, got {raw!r}; "
+            "in a list, put yes, no, true and false in quotes"
         )
     return tuple(raw.items())
 
@@ -289,10 +299,12 @@ def _parse_rule(key: Any, raw: Any, ontology: Ontology) -> FieldRule:
         if out.get("is_estimate"):
             raise MappingError(f"{where}: estimate_when has no effect when is_estimate is true; give one of them")
         out["estimate_when"] = _source_values(doc["estimate_when"], f"{where}: estimate_when")
+        # Only where the value is discarded from every input: in a per-field list another input may still hold it.
+        discarded = {(f, value_key(t)) for f, t in out.get("missing_tokens", ())}
         both = [
             v
             for v in out["estimate_when"]
-            if value_key(v) in {value_key(t) for f, t in out.get("missing_tokens", ()) if f is None}
+            if (None, value_key(v)) in discarded or all((f, value_key(v)) in discarded for f in out["inputs"])
         ]
         if both:
             raise MappingError(f"{where}: {both} is in both estimate_when and missing_tokens")

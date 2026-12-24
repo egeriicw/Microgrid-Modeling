@@ -120,6 +120,8 @@ class Concept:
         dtype = series.dtype
         if self.dtype not in ("number", "integer") or not isinstance(dtype, np.dtype) or dtype.kind not in "iuf":
             return False
+        if not all(_is_exact(limit, dtype) for limit in (self.minimum, self.maximum) if limit is not None):
+            return False
         v = series.to_numpy()
         v = v[~np.isnan(v)]
         ok = np.isfinite(v)
@@ -184,6 +186,17 @@ def _count(values: list[Any]) -> list[tuple[Any, str, int]]:
         first.setdefault(k, (v, shown))
         counts[k] += 1
     return [(*first[k], n) for k, n in counts.most_common()]
+
+
+def _is_exact(limit: float, dtype: np.dtype) -> bool:
+    """Whether numpy compares a column of ``dtype`` with ``limit`` as if neither had been rounded."""
+    if dtype.kind in "iu":  # against a float limit the column becomes float64, which is exact below 2**53
+        return isinstance(limit, int) or abs(limit) < 2**53
+    try:
+        with np.errstate(over="ignore"):
+            return dtype.type(limit).item() == limit
+    except OverflowError:
+        return False
 
 
 def _is_missing(v: Any) -> bool:
