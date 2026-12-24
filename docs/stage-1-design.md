@@ -213,3 +213,36 @@ Not verified:
   is expected to stop at county and census microdata area.
 - That NREL publishes state totals in a form the checks in section 6 can use directly `[verify]`.
 - BEDES term names `[verify]`.
+
+## 12. Corrections from the real data (2026-12-24)
+
+Found when the real DC and Maryland tables were downloaded and reviewed. Where this section disagrees with sections 3
+to 6, this section is right; the code in `src/microgrid/ontology/` is the current definition.
+
+| # | The design said | What is true | Consequence |
+|---|---|---|---|
+| 1 | "One row per modeled building" | ResStock: one row per modeled **dwelling unit**. ComStock: one modeled building repeats **once per census tract**, each row with its own weight (DC: 19,216 rows, 1,662 distinct models) | Rows are not independent samples. Uncertainty in S1-5 must count distinct models (`model_id`), not rows |
+| 2 | One `weight` and one `floor_area` | ResStock weight counts dwelling units and its floor area is one unit's; ComStock weight counts buildings and its floor area is the whole building. ResStock also mixes bases in a row: stories, unit count and building use describe the building | Each concept carries a `basis` per product (`dwelling_unit` or `building`). The two sectors are never added as "buildings" |
+| 3 | NREL location stops at the census microdata area | True for ResStock. ComStock carries a census tract | Commercial stock can be placed by tract. The tract codes appear to mix two census vintages `[verify]` |
+| 4 | Shared key means shared meaning | Heating electricity excluded heat-pump backup in ResStock and included it in ComStock | `heating` is defined as including backup; ResStock sums two source fields per fuel |
+| 5 | Category names are enough | "Furnace" and "boiler" can be electric in ResStock and never in ComStock | `heating_system` and `cooling_system` values are defined by how heat or cooling is made |
+| 6 | All fuels are covered | ResStock reports no energy for wood or "other fuel" heating | `all_fuels` understates wood-heated homes; stated on the concept |
+| 7 | Location of a model | Most ComStock DC rows were simulated in another state and assigned to DC (2,107 of 19,216 simulated in DC) | Use the `in.state` and `in.nhgis_*` fields, never `in.as_simulated_*`. Worth stating in any stock report |
+| 8 | Renames, units and lookups cover the mapping | Several fields need text-to-number, a sum of fields, the first present of several, or a split of one field | The import engine needs these as rules or registered functions (S1-2 review) |
+
+Added to the ontology beyond section 4: `model_id`; `vintage` separate from `year_built`; four location concepts;
+`grocery`, `wood`, `solar_thermal`, `chiller`, district heating and cooling; `vacant` under `tenure`.
+
+## 13. Status (2026-12-24)
+
+| # | Work package | Status |
+|---|---|---|
+| S1-1 | Ontology v1 and strict loader | Built, independently reviewed, review conditions fixed, merged |
+| S1-2 | Mapping profiles, functions, import step and report | Built; lead has read the core; independent review running; not yet merged |
+| S1-3 | Downloader | Built, independently reviewed, review conditions fixed, merged. Real DC and MD tables downloaded and verified |
+| S1-4 to S1-7 | NREL profiles, stock table, outside checks, reports | Not started |
+| Map trial | Stage 2 question, not stage 1 | Done: `docs/research/map-selection-spike.md` |
+
+Real tables (baseline): ResStock DC 1,259 rows, MD 9,940; ComStock DC 19,216 rows, MD 134,266. Sums of weights: DC
+319,665 dwelling units and 10,040 commercial buildings; MD 2,523,803 and 72,163. Not yet checked against outside
+figures (S1-6).

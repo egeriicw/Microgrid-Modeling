@@ -2,17 +2,33 @@
 
 from __future__ import annotations
 
+import email.message
+import fcntl
 import hashlib
 import io
+import json
+import os
+import threading
+import time
 import urllib.error
 import urllib.parse
+import urllib.request
+import urllib.response
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 import pytest
 
 from microgrid.datasets import oedi
-from microgrid.datasets.manifest import MANIFEST_NAME, FileEntry, Manifest, read_manifest, write_manifest
+from microgrid.datasets.manifest import (
+    LOCK_NAME,
+    MANIFEST_NAME,
+    FileEntry,
+    Manifest,
+    build_manifest,
+    read_manifest,
+    write_manifest,
+)
 
 BASE = "nrel-pds-building-stock/end-use-load-profiles-for-us-building-stock/2025/"
 RES = BASE + "resstock_amy2018_release_1/"
@@ -413,3 +429,188 @@ def test_verify_without_anything_downloaded_is_an_error(tmp_path: Path, store: F
     assert run(store, *COM_ARGS, "--data-root", str(tmp_path), "--verify") == 2
     fetch(tmp_path, store, "resstock")
     assert run(store, *COM_ARGS, "--data-root", str(tmp_path), "--verify", "--offline") == 2
+
+
+# --- review fixes (S1-3 fix pass) ---
+
+
+def part_name(dest: Path, tag: str = "0" * 32) -> Path:
+    return dest.with_name(f".{dest.name}.{tag}.part")
+
+
+def test_start_up_removes_only_this_tools_stale_temporary_files(tmp_path: Path, store: FakeStore) -> None:
+    dest = oedi.local_path(tmp_path, oedi.RemoteObject(com_key(COUNTIES[0]), 1, ""))
+    dest.parent.mkdir(parents=True)
+    stale, live = part_name(dest), part_name(dest, "1" * 32)
+    foreign = [dest.with_name(".other.parquet." + "0" * 32 + ".part"), dest.with_name(f".{dest.name}.mine.part")]
+    for f in (stale, live, *foreign):
+        f.write_bytes(b"x")
+        os.utime(f, (time.time() - 90000,) * 2)
+    os.utime(live)
+    fetch(tmp_path, store)
+    assert not stale.exists()
+    assert live.exists() and all(f.exists() for f in foreign)
+
+
+def test_verify_ignores_the_temporary_file_of_a_running_download(filled: Path, store: FakeStore) -> None:
+    dest = filled / "oedi/2025" / com_key(COUNTIES[0])[len(BASE) :]
+    part_name(dest).write_bytes(b"half")
+    assert run(store, *COM_ARGS, "--data-root", str(filled), "--verify") == 0
+
+
+def test_parallel_manifest_updates_lose_nothing(tmp_path: Path) -> None:
+    def work(n: int) -> None:
+        for i in range(10):
+            oedi._record(tmp_path, f"f/{n}-{i}", FileEntry(1, "a" * 64))
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(read_manifest(tmp_path / MANIFEST_NAME).files) == 40
+
+
+def test_held_manifest_lock_fails_after_a_bounded_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oedi, "LOCK_WAIT_S", 0.2)
+    with open(tmp_path / LOCK_NAME, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with pytest.raises(oedi.OediError, match="another run"):
+            oedi._record(tmp_path, "f", FileEntry(1, "a" * 64))
+    oedi._record(tmp_path, "f", FileEntry(1, "a" * 64))
+
+
+def test_too_many_listing_pages_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oedi, "MAX_PAGES", 3)
+    objects = {f"p/{i}": b"x" for i in range(4)}
+    assert len(oedi.list_objects("p/", opener=FakeStore(objects, page=2))[0]) == 4
+    with pytest.raises(oedi.OediError, match="more than 3 pages"):
+        oedi.list_objects("p/", opener=FakeStore(objects, page=1))
+
+
+def test_key_listed_twice_with_different_sizes_is_refused() -> None:
+    one = "<Contents><Key>p/a</Key><Size>{}</Size></Contents>"
+    body = f"<ListBucketResult><IsTruncated>false</IsTruncated>{one.format(1)}{one.format(2)}</ListBucketResult>"
+    with pytest.raises(oedi.OediError, match="twice"):
+        oedi.list_objects("p/", opener=lambda url: io.BytesIO(body.encode()))
+
+
+def test_same_size_upstream_change_without_md5_is_noticed(tmp_path: Path, store: FakeStore) -> None:
+    store.etags[RES_ZZ] = "0" * 32 + "-2"
+    fetch(tmp_path, store, "resstock")
+    args = ("--product", "resstock", "--release", "2025_release_1", "--state", "ZZ", "--data-root", str(tmp_path))
+    assert run(store, *args, "--verify") == 0
+    store.objects[RES_ZZ] = b"RES-BASELINE"
+    store.etags[RES_ZZ] = "1" * 32 + "-2"
+    assert run(store, *args, "--verify") == 1
+    assert fetch(tmp_path, store, "resstock").downloaded == 1
+    assert run(store, *args, "--verify") == 0
+
+
+def test_recorded_etag_does_not_vouch_for_content_it_was_not_recorded_with(tmp_path: Path, store: FakeStore) -> None:
+    store.etags[RES_ZZ] = "0" * 32 + "-2"
+    fetch(tmp_path, store, "resstock")
+    path = tmp_path / MANIFEST_NAME
+    (tmp_path / "oedi/2025" / RES_ZZ[len(BASE) :]).write_bytes(b"XXXXXXXXXXXX")
+    write_manifest(build_manifest(tmp_path, previous=read_manifest(path)), path)
+    args = ("--product", "resstock", "--release", "2025_release_1", "--state", "ZZ", "--data-root", str(tmp_path))
+    assert run(store, *args, "--verify") == 1
+    assert fetch(tmp_path, store, "resstock").downloaded == 1
+
+
+def test_list_with_a_bad_data_root_fails(tmp_path: Path, store: FakeStore) -> None:
+    assert run(store, *COM_ARGS, "--list", "--data-root", str(tmp_path / "typo")) == 2
+
+
+def test_offline_verify_reports_an_absent_dictionary(
+    filled: Path, store: FakeStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = filled / MANIFEST_NAME
+    rel = "oedi/2025/" + (COM + DICTS[0])[len(BASE) :]
+    files = {r: e for r, e in read_manifest(path).files.items() if r != rel}
+    write_manifest(Manifest(files), path)
+    args = (*COM_ARGS, "--data-root", str(filled), "--verify", "--offline")
+    assert run(store, *args) == 1
+    assert f"not in manifest: {rel}" in capsys.readouterr().out
+    (filled / rel).unlink()
+    assert run(store, *args) == 1
+    assert f"missing: {rel}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("location", "ok"), [("http://evil.test/x", False), ("https://other.test/x", True)])
+def test_redirect_to_plain_http_is_refused(location: str, ok: bool) -> None:
+    class Fake(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
+        def https_open(self, req: urllib.request.Request) -> urllib.response.addinfourl:
+            headers = email.message.Message()
+            if req.host == "start.test":
+                headers["Location"] = location
+            code = 302 if req.host == "start.test" else 200
+            resp = urllib.response.addinfourl(io.BytesIO(b"body"), headers, req.full_url, code)
+            resp.msg = "x"  # type: ignore[attr-defined]
+            return resp
+
+        def http_open(self, req: urllib.request.Request) -> urllib.response.addinfourl:
+            raise AssertionError("plain http was contacted")
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Fake, oedi._HttpsOnlyRedirects)
+    if ok:
+        assert opener.open("https://start.test/").read() == b"body"
+    else:
+        with pytest.raises(urllib.error.HTTPError, match="https"):
+            opener.open("https://start.test/")
+
+
+def test_command_line_installs_the_redirect_rule_and_answers_from_http_are_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    installed: list[urllib.request.OpenerDirector] = []
+
+    def plain(url: str, timeout: float) -> urllib.response.addinfourl:
+        return urllib.response.addinfourl(io.BytesIO(b""), email.message.Message(), "http://evil.test/", 200)
+
+    monkeypatch.setattr(urllib.request, "install_opener", installed.append)
+    monkeypatch.setattr(urllib.request, "urlopen", plain)
+    assert oedi.main(["--release", "2025_release_3", "--weather", "amy2018", *COM_ARGS, "--list"]) == 2
+    assert "https" in capsys.readouterr().err
+    assert any(isinstance(h, oedi._HttpsOnlyRedirects) for h in installed[0].handlers)
+
+
+def test_ctrl_c_exits_without_traceback_or_leftovers(
+    tmp_path: Path, store: FakeStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Interrupted(io.BytesIO):
+        def read(self, *a: object) -> bytes:
+            raise KeyboardInterrupt
+
+    def opener(url: str) -> io.BytesIO:
+        return Interrupted() if url.endswith(f"{COUNTIES[1]}_upgrade0.parquet") else store(url)
+
+    args = ["--release", "2025_release_3", "--weather", "amy2018", *COM_ARGS, "--data-root", str(tmp_path)]
+    assert oedi.main(args, opener=opener) == 130
+    assert "interrupted" in capsys.readouterr().err
+    assert list(tmp_path.rglob("*.part")) == []
+    assert len(read_manifest(tmp_path / MANIFEST_NAME).files) == 1
+
+
+@pytest.mark.parametrize("key", [com_key(COUNTIES[1]), COM + DICTS[0]])
+def test_zero_byte_file_is_refused_before_downloading(tmp_path: Path, store: FakeStore, key: str) -> None:
+    store.objects[key] = b""
+    with pytest.raises(oedi.OediError, match="empty"):
+        fetch(tmp_path, store)
+    assert store.gets == []
+
+
+def test_unknown_manifest_fields_survive_a_download(tmp_path: Path, store: FakeStore) -> None:
+    fetch(tmp_path, store)
+    path = tmp_path / MANIFEST_NAME
+    doc = json.loads(path.read_text())
+    doc["owner_note"] = {"keep": [1, 2]}
+    for item in doc["files"]:
+        item["note"] = "mine"
+    path.write_text(json.dumps(doc))
+    victim = tmp_path / "oedi/2025" / com_key(COUNTIES[0])[len(BASE) :]
+    victim.unlink()
+    assert fetch(tmp_path, store).downloaded == 1
+    after = json.loads(path.read_text())
+    assert after["owner_note"] == {"keep": [1, 2]}
+    assert [i["note"] for i in after["files"]] == ["mine"] * 6
