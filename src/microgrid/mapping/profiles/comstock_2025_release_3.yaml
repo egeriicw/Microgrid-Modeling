@@ -16,6 +16,8 @@ fields:
   model_id: {function: whole_number_to_text, inputs: [bldg_id]}
   sector: {constant: commercial}
   weight: {from: weight}
+  # A representative value per size band, not a measured area: 17 distinct values in DC and MD. Every row is an estimate in
+  # that sense, so rows are not flagged; estimate flags are for rows that differ from the others.
   floor_area: {from: in.sqft..ft2, unit: ft2}
   year_built: {from: in.year_built}
 
@@ -58,6 +60,7 @@ fields:
       2000 to 2012: 2000_or_later       # 3809 / 19188
       2013 to 2018: 2000_or_later       # 528 / 3061
 
+  # ComStock never says "none" for heating fuel, heating system or cooling system: it does not model such buildings.
   heating_fuel:
     from: in.heating_fuel
     values:
@@ -72,15 +75,19 @@ fields:
     from: in.hvac_heat_type
     values:
       Furnace: furnace                          # 8390 / 64551. "Fossil fuel combustion", so never electric
-      # Of those, 392 / 2904 are "PVAV with gas heat with electric reheat": NREL calls the main heat a furnace, but about 70%
-      # of their heating energy is the electric reheat.
+      # Of those, 392 / 2904 are "PVAV with gas heat with electric reheat". The dictionary says a boiler heats that system,
+      # but the data says furnace in both in.hvac_heat_type and in.hvac_combined_type. About 71% of its heating energy is
+      # electricity, which makes 9.7% / 7.2% of all furnace heating energy electric.
       # "Either through the combustion of fuel or through an electric resistance coil", but every system type with a
       # boiler names a gas boiler, and no DC or MD row with a boiler has electricity as its heating fuel.
       "Boiler ": boiler                         # 2156 / 8958. The data has a space at the end
       Boiler: boiler                            # unseen. The enumeration dictionary's spelling
       Electric Resistance: electric_resistance  # 4947 / 36070
       ASHP: heat_pump                           # 2743 / 22554
-      WSHP: heat_pump                           # 307 / 811. A boiler keeps the shared water loop warm
+      # A fuel boiler keeps the shared water loop warm, and electricity is only 12% / 10% of the heating energy. These are
+      # 11% / 7% of heat pump buildings but 70% / 26% of their floor area, so only 29% / 56% of the heating energy of all
+      # heat pump buildings is electricity.
+      WSHP: heat_pump                           # 307 / 811
       GSHP: heat_pump                           # 22 / 212
       District: district_heating                # 651 / 1110
 
@@ -125,6 +132,7 @@ fields:
       DOAS with fan coil district chilled water with district hot water: district_cooling
       VAV district chilled water with district hot water reheat: district_cooling           # 409 / 829
 
+  # Standalone retail and warehouse rows name a fuel but have no water heating energy at all: 21% / 42% of buildings.
   water_heating_fuel:
     from: in.service_water_heating_fuel
     values:
