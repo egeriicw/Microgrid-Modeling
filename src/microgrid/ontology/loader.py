@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -18,9 +19,10 @@ SHIPPED = Path(__file__).with_name("ontology.yaml")
 
 _TOP_KEYS = ("version", "concepts", "families")
 _CONCEPT_REQUIRED = ("key", "label", "dtype", "unit")
-_CONCEPT_OPTIONAL = ("allowed_values", "definitions", "description", "links", "basis")
+_LIMITS = ("minimum", "maximum")
+_CONCEPT_OPTIONAL = ("allowed_values", "definitions", "description", "links", "basis", *_LIMITS)
 _FAMILY_REQUIRED = ("key", "label", "dtype", "unit", "source_units", "fuels", "end_uses", "members")
-_FAMILY_OPTIONAL = ("description", "basis")
+_FAMILY_OPTIONAL = ("description", "basis", *_LIMITS)
 _PRODUCTS = ("resstock", "comstock")
 _LINK_KEYS = (*_PRODUCTS, "bedes")
 # Characters with no width that Unicode does not class as control or format: joiner, fillers, variation selectors.
@@ -171,6 +173,28 @@ def _definitions(raw: Any, where: str, values: tuple[str, ...]) -> tuple[tuple[s
     return tuple((v, _text(meaning, f"{where}: definitions.{v}")) for v, meaning in doc.items())
 
 
+def _limits(doc: dict[str, Any], where: str, dtype: str, inherited: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The smallest and largest value allowed. A family member may override its family's, or lift it with null."""
+    out = dict(inherited or {})
+    for name in _LIMITS:
+        if name not in doc:
+            continue
+        raw = doc[name]
+        if dtype not in ("number", "integer"):
+            raise OntologyError(f"{where}: {name} is only for numbers, not {dtype}")
+        if raw is None and inherited is not None:
+            out.pop(name, None)
+            continue
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+            raise OntologyError(f"{where}: {name} must be a number, got {raw!r}")
+        if dtype == "integer" and raw != int(raw):
+            raise OntologyError(f"{where}: {name} must be a whole number, got {raw!r}")
+        out[name] = raw
+    if len(out) == 2 and out["minimum"] > out["maximum"]:
+        raise OntologyError(f"{where}: minimum {out['minimum']} is above maximum {out['maximum']}")
+    return out
+
+
 def _parse_concept(raw: Any, i: int) -> Concept:
     where = _where(raw, f"concepts[{i}]")
     doc = _mapping(raw, where, _CONCEPT_REQUIRED, _CONCEPT_OPTIONAL)
@@ -197,6 +221,7 @@ def _parse_concept(raw: Any, i: int) -> Concept:
         links=links,
         definitions=_definitions(doc.get("definitions", {}), where, values),
         basis=_basis(doc.get("basis", {}), where, _linked(links)),
+        **_limits(doc, where, dtype),
     )
 
 
@@ -222,11 +247,12 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
     fuels = _parse_terms(doc["fuels"], f"{where}: fuels")
     end_uses = _parse_terms(doc["end_uses"], f"{where}: end_uses")
 
+    limits = _limits(doc, where, dtype)
     members = []
     used: dict[str, set[str]] = {"fuel": set(), "end_use": set()}
     for n, item in enumerate(_list(doc["members"], f"{where}: members")):
         at = f"{where}: members[{n}]"
-        m = _mapping(item, at, ("fuel", "end_use"), ("links", "description"))
+        m = _mapping(item, at, ("fuel", "end_use"), ("links", "description", *_LIMITS))
         labels = []
         for part, terms in (("fuel", dict(fuels)), ("end_use", dict(end_uses))):
             name = _text(m[part], f"{at}: {part}")
@@ -243,6 +269,7 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
                 unit=unit,
                 description=_description(m, at),
                 links=_links(m.get("links", {}), member_key),
+                **_limits(m, at, dtype, limits),
             )
         )
     if not members:

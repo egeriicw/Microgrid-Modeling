@@ -5,7 +5,9 @@
 # decided in the mapping profiles, not here. A product with one plain field is a list; otherwise `relation` says how the
 # fields combine: sum (add them), first_present (take the first that says something about the concept; "None" or a value
 # about something else counts as absent, except in the last field) or split (the field also holds another concept).
-# `basis` says what one row's value describes in each product: one dwelling_unit or the whole building. `bedes` stays empty until a term has been checked against BEDES.
+# `basis` says what one row's value describes in each product: one dwelling_unit or the whole building.
+# `minimum` and `maximum` are the smallest and largest value allowed, in the concept's unit; a family's apply to every
+# member that does not set its own, and null lifts them. `bedes` stays empty until a term has been checked against BEDES.
 version: 1
 
 concepts:
@@ -59,6 +61,7 @@ concepts:
     label: Floor area
     dtype: number
     unit: ft2
+    minimum: 0
     description: >-
       ResStock gives the conditioned floor area of one dwelling unit; ComStock gives the total floor area of the
       building. Multiply by weight before comparing the two.
@@ -71,6 +74,7 @@ concepts:
     label: Dwelling units in the building
     dtype: integer
     unit: dwelling units
+    minimum: 1
     description: >-
       ResStock fills one field for multifamily buildings and the other for single-family attached ones, never both. It
       writes "None" in both for a detached or mobile home, which is one dwelling unit.
@@ -84,6 +88,7 @@ concepts:
     label: Stories above ground
     dtype: integer
     unit: stories
+    minimum: 1
     description: >-
       In ComStock, in.number_of_stories is only in the full metadata file; in.number_stories is in both files, is
       text, and has two bands, 15_25 and over_25. In the full file those bands are stored as 20 and 30. These are
@@ -99,6 +104,8 @@ concepts:
     label: Year built
     dtype: integer
     unit: year
+    minimum: 1600
+    maximum: 2100
     description: The year, where a source knows it. ResStock gives only a band; see vintage.
     links:
       comstock: [in.year_built]
@@ -245,6 +252,7 @@ concepts:
     label: Weight
     dtype: number
     unit: null
+    minimum: 0
     description: >-
       How many real ones this row stands for: dwelling units in ResStock, whole buildings in ComStock. Never add the
       two together as a building count.
@@ -260,6 +268,7 @@ families:
     label: Annual energy
     dtype: number
     unit: kWh
+    minimum: 0  # except the members that can be negative because of solar: pv and net
     description: >-
       Site energy in one year for one row, before weighting. Both products already publish every fuel in kWh. Solar
       generation (pv) is negative. Space heating includes heat pump backup in both products. ResStock publishes no energy
@@ -324,6 +333,7 @@ families:
           comstock: [out.electricity.total.energy_consumption..kwh]
       - fuel: electricity
         end_use: net
+        minimum: null
         links:
           resstock: [out.electricity.net.energy_consumption..kwh]
           comstock: [out.electricity.net.energy_consumption..kwh]
@@ -333,6 +343,7 @@ families:
           comstock: [out.electricity.purchased.energy_consumption..kwh]
       - fuel: electricity
         end_use: pv
+        minimum: null
         links:
           resstock: [out.electricity.pv.energy_consumption..kwh]
           comstock: [out.electricity.pv.energy_consumption..kwh]
@@ -607,6 +618,7 @@ families:
           comstock: [out.site_energy.total.energy_consumption..kwh]
       - fuel: all_fuels
         end_use: net
+        minimum: null
         links:
           resstock: [out.site_energy.net.energy_consumption..kwh]
           comstock: [out.site_energy.net.energy_consumption..kwh]

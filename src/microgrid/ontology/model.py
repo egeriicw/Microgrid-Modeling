@@ -8,8 +8,10 @@ from collections import Counter
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import cached_property
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 DTYPES = ("category", "number", "integer", "code", "text")
@@ -21,7 +23,7 @@ BASES = ("dwelling_unit", "building")
 #                  counts as absent, except in the last field, which always answers
 #   split          one field holds this concept beside another; take only this concept's part
 RELATIONS = ("sum", "first_present", "split")
-_EXAMPLES = 5  # how many bad values a wrong_type message shows
+_EXAMPLES = 5  # how many bad values a message about a whole column shows
 
 
 class OntologyError(ValueError):
@@ -33,7 +35,7 @@ class Problem:
     """One thing wrong with a data column. ``value`` is set only for ``unrecognised_value``."""
 
     concept: str
-    kind: str  # "wrong_type" (one per column) or "unrecognised_value" (one per distinct value)
+    kind: str  # "wrong_type" or "out_of_range" (one per column each), or "unrecognised_value" (one per distinct value)
     count: int  # rows affected
     message: str
     value: Any = None  # the raw value, or a text stand-in when Python cannot print it
@@ -61,6 +63,8 @@ class Concept:
     links: Links = field(default_factory=Links)
     definitions: tuple[tuple[str, str], ...] = ()  # (allowed value, meaning), where the name alone is ambiguous
     basis: tuple[tuple[str, str], ...] = ()  # (product, one of BASES) for each linked product
+    minimum: float | None = None  # smallest and largest value allowed, in the concept's unit
+    maximum: float | None = None
 
     def validate(self, series: pd.Series) -> list[Problem]:
         """Problems in ``series``, most frequent first. Reports, never raises, whatever the data holds.
@@ -69,21 +73,63 @@ class Concept:
         """
         if not isinstance(series, pd.Series):
             raise TypeError(f"{self.key}: validate needs a pandas Series, got {type(series).__name__}")
-        values = [v for v in series.astype(object) if not _is_missing(v)]
+        if self._is_clean_number_column(series):
+            return []
+        bad: dict[str, list[Any]] = {}
+        for v in series.astype(object):
+            kind = self.problem_kind(v)
+            if kind:
+                bad.setdefault(kind, []).append(v)
         if self.dtype == "category":
-            allowed = set(self.allowed_values)
-            bad = [v for v in values if not _holds(lambda x: isinstance(x, str) and x in allowed, v)]
             return [
                 Problem(self.key, "unrecognised_value", n, f"{self.key}: {shown} is not an allowed value ({n} rows)", v)
-                for v, shown, n in _count(bad)
+                for v, shown, n in _count(bad.get("unrecognised_value", []))
             ]
-        accepts = _ACCEPTS[self.dtype]
-        wrong = [v for v in values if not _holds(accepts, v)]
-        if not wrong:
-            return []
-        examples = ", ".join(shown for _, shown, _ in _count(wrong)[:_EXAMPLES])
-        message = f"{self.key}: {len(wrong)} rows are not a valid {self.dtype}, for example {examples}"
-        return [Problem(self.key, "wrong_type", len(wrong), message)]
+        what = {"wrong_type": f"not a valid {self.dtype}", "out_of_range": f"outside the allowed range ({self.range})"}
+        problems = []
+        for kind, values in sorted(bad.items(), key=lambda kv: -len(kv[1])):
+            examples = ", ".join(shown for _, shown, _ in _count(values)[:_EXAMPLES])
+            message = f"{self.key}: {len(values)} rows are {what[kind]}, for example {examples}"
+            problems.append(Problem(self.key, kind, len(values), message))
+        return problems
+
+    def problem_kind(self, value: Any) -> str | None:
+        """What is wrong with one value: the ``kind`` of the Problem it would give, or None. Never raises."""
+        if _is_missing(value):
+            return None
+        if self.dtype == "category":
+            return None if _holds(lambda v: isinstance(v, str) and v in self._allowed, value) else "unrecognised_value"
+        if not _holds(_ACCEPTS[self.dtype], value):
+            return "wrong_type"
+        return None if _holds(self._in_range, value) else "out_of_range"
+
+    @property
+    def range(self) -> str:
+        limits = (("minimum", self.minimum), ("maximum", self.maximum))
+        return ", ".join(f"{name} {limit}" for name, limit in limits if limit is not None)
+
+    @cached_property
+    def _allowed(self) -> frozenset[str]:
+        return frozenset(self.allowed_values)
+
+    def _in_range(self, v: Any) -> bool:
+        return (self.minimum is None or v >= self.minimum) and (self.maximum is None or v <= self.maximum)
+
+    def _is_clean_number_column(self, series: pd.Series) -> bool:
+        """A quick yes for a plain number column with nothing wrong in it. Anything else is looked at value by value."""
+        dtype = series.dtype
+        if self.dtype not in ("number", "integer") or not isinstance(dtype, np.dtype) or dtype.kind not in "iuf":
+            return False
+        v = series.to_numpy()
+        v = v[~np.isnan(v)]
+        ok = np.isfinite(v)
+        if self.dtype == "integer":
+            ok &= v == np.floor(v)
+        if self.minimum is not None:
+            ok &= v >= self.minimum
+        if self.maximum is not None:
+            ok &= v <= self.maximum
+        return bool(ok.all())
 
 
 @dataclass(frozen=True)
