@@ -64,6 +64,10 @@ Total energy is conserved either way.
   `out.electricity.<end_use>.energy_consumption..kwh` columns are scaled, the total moves by exactly the change
   (times the unit count for multifamily), and it runs in the ensemble. Checked on a real DC file: +764.3 kWh expected, +764.3 actual.
   Sampled multifamily buildings skip it (their distinct real apartments already carry unit-to-unit variability); the log says so.
-- **Still open:** ResStock sample weights are ignored in the uniform draw (DC's are all identical, so no effect there; other
-  states differ), and the single-family filter keys `arealimit`, `garage`, `heatpump`, `electric_vehicle`, `solar_pv` are
-  not parsed (engine-reference gap G-1).
+- **Config keys.** `arealimit` now maps to `max_sqft` and `garage: false` to `require_no_garage`, so
+  `dc_mixed_adaptive.yaml`'s single-family categories are restricted to 2,000 sqft or less with no garage (this changes that scenario's results).
+  `heatpump`, `electric_vehicle` and `solar_pv` have no defined meaning (shares? filters? probabilities?) and are still not applied, but are
+  now reported in `ResidentialFilterConfig.ignored` and logged as warnings. Unknown top-level or `multifamily` keys warn, and a typo in
+  `composition.method` or `ensemble.mode` is an error instead of silently falling through.
+- **Still open:** ResStock sample weights are ignored in the default uniform draw (DC's are all identical, so no effect there; other
+  states differ; `anchor_weighting: building` does use them), and the meaning of `heatpump`, `electric_vehicle`, `solar_pv` needs the owner to define.

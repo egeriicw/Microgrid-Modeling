@@ -9,12 +9,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+import logging
+
 import yaml
 
 
 # ---------------------------------------------------------------------------
 # Sub-configs
 # ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class RNGConfig:
@@ -47,6 +52,7 @@ class ResidentialFilterConfig:
     max_sqft: float | None = None
     require_no_garage: bool = False
     require_data_complete: bool = True
+    ignored: tuple[str, ...] = ()      # keys present in the config that the engine does not apply
 
 
 @dataclass
@@ -242,14 +248,33 @@ def _parse_composition(d: dict) -> CompositionConfig:
     )
 
 
-def _parse_res_filter(d: dict) -> ResidentialFilterConfig:
+_RES_FILTER_KEYS = {"building_type_heights", "hvac_types", "hvac_types_exclude", "max_sqft",
+                    "require_no_garage", "require_data_complete"}
+# Older configs spell two of these differently; both map onto the keys above.
+_RES_FILTER_ALIASES = {"arealimit": "max_sqft", "garage": "require_no_garage (garage: false)"}
+
+
+def _warn_unknown(section: str, d: dict, allowed: set[str]) -> tuple[str, ...]:
+    unknown = tuple(sorted(set(d) - allowed))
+    if unknown:
+        logger.warning("%s: ignoring unrecognised key(s): %s", section, ", ".join(unknown))
+    return unknown
+
+
+def _parse_res_filter(d: dict, name: str = "") -> ResidentialFilterConfig:
+    max_sqft = d.get("max_sqft", d.get("arealimit"))
+    no_garage = bool(d.get("require_no_garage", False)) or d.get("garage") is False
+    ignored = _warn_unknown(
+        f"archetype_filters.resstock.{name}".rstrip("."), d, _RES_FILTER_KEYS | set(_RES_FILTER_ALIASES)
+    )
     return ResidentialFilterConfig(
         building_type_heights=d.get("building_type_heights", []),
         hvac_types=d.get("hvac_types"),
         hvac_types_exclude=d.get("hvac_types_exclude"),
-        max_sqft=d.get("max_sqft"),
-        require_no_garage=bool(d.get("require_no_garage", False)),
+        max_sqft=max_sqft,
+        require_no_garage=no_garage,
         require_data_complete=bool(d.get("require_data_complete", True)),
+        ignored=ignored,
     )
 
 
@@ -261,7 +286,7 @@ def _parse_com_filter(d: dict) -> CommercialFilterConfig:
 
 
 def _parse_archetype_filters(d: dict) -> ArchetypeFilterConfig:
-    res = {k: _parse_res_filter(v) for k, v in d.get("resstock", {}).items()}
+    res = {k: _parse_res_filter(v, k) for k, v in d.get("resstock", {}).items()}
     com = {k: _parse_com_filter(v) for k, v in d.get("comstock", {}).items()}
     return ArchetypeFilterConfig(resstock=res, comstock=com)
 
@@ -326,6 +351,7 @@ def _parse_validation(d: dict) -> ValidationConfig:
 
 
 def _parse_multifamily(d: dict) -> MultifamilyConfig:
+    _warn_unknown("multifamily", d, {"mode", "match_on", "min_pool", "unit_mix", "anchor_weighting"})
     def col(c: str) -> str:
         return c if c.startswith("in.") else f"in.{c}"
 
@@ -379,6 +405,9 @@ def load_config(path: Path | str) -> ScenarioConfig:
     """Load a YAML scenario config (following any `extends:` chain) into a ScenarioConfig."""
     path = Path(path)
     raw = _read_layered(path)
+    _warn_unknown(f"{path.name}", raw, {"scenario", "extends", "rng", "data", "composition", "archetype_filters",
+                                        "perturbation", "feasibility", "ensemble", "convergence", "validation",
+                                        "output", "multifamily"})
 
     cfg = ScenarioConfig(
         name=_text(raw.get("scenario", {}).get("name", path.stem)),
@@ -432,6 +461,10 @@ def validate_config(cfg: ScenarioConfig) -> None:
                 "no feasible composition exists."
             )
 
+    if cfg.composition.method not in ("dirichlet", "uniform_renorm"):
+        errors.append(f"composition.method must be 'dirichlet' or 'uniform_renorm', got {cfg.composition.method!r}.")
+    if cfg.ensemble.mode not in ("fixed", "adaptive"):
+        errors.append(f"ensemble.mode must be 'fixed' or 'adaptive', got {cfg.ensemble.mode!r}.")
     mf = cfg.multifamily
     if mf.mode not in ("copy", "sampled"):
         errors.append(f"multifamily.mode must be 'copy' or 'sampled', got {mf.mode!r}.")

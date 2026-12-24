@@ -161,3 +161,52 @@ def test_shipped_overlay_inherits_baseline_and_overrides():
     assert mixed.ensemble.mode == "adaptive" and base.ensemble.mode == "fixed"
     assert {"single_family_detached", "single_family_attached"} <= set(mixed.composition.categories)
     assert mixed.composition.categories["commercial_private"].fixed_count == 4
+
+
+# -- unknown keys and typos are loud, not silent ------------------------------------------------------
+
+def test_arealimit_and_garage_false_map_onto_the_engine_filters(tmp_path, caplog):
+    f = tmp_path / "c.yaml"
+    f.write_text("archetype_filters:\n  resstock:\n    sf:\n      building_type_heights: ['Single-Family Detached']\n"
+                 "      arealimit: 2000\n      garage: false\n      heatpump: 0.1\n      electric_vehicle: 0.1\n")
+    with caplog.at_level("WARNING"):
+        flt = load_config(f).archetype_filters.resstock["sf"]
+    assert flt.max_sqft == 2000 and flt.require_no_garage is True
+    assert flt.ignored == ("electric_vehicle", "heatpump")
+    assert "heatpump" in caplog.text and "ignoring unrecognised" in caplog.text
+
+
+def test_garage_true_does_not_require_no_garage(tmp_path):
+    f = tmp_path / "c.yaml"
+    f.write_text("archetype_filters:\n  resstock:\n    sf:\n      garage: true\n")
+    assert load_config(f).archetype_filters.resstock["sf"].require_no_garage is False
+
+
+def test_unknown_top_level_and_multifamily_keys_warn(tmp_path, caplog):
+    f = tmp_path / "c.yaml"
+    f.write_text("composition:\n  total_buildings: 3\n  categories: {a: {fixed_count: 3}}\n"
+                 "multifamily:\n  anchor_weigthing: building\nensembel: {}\n")
+    with caplog.at_level("WARNING"):
+        load_config(f)
+    assert "ensembel" in caplog.text and "anchor_weigthing" in caplog.text
+
+
+@pytest.mark.parametrize("yaml_text,msg", [
+    ("composition:\n  method: dirichet\n  total_buildings: 3\n  categories: {a: {fixed_count: 3}}\n", "composition.method"),
+    ("ensemble:\n  mode: adaptve\n", "ensemble.mode"),
+])
+def test_mode_and_method_typos_are_errors(tmp_path, yaml_text, msg):
+    f = tmp_path / "c.yaml"
+    f.write_text(yaml_text)
+    with pytest.raises(ValueError, match=msg):
+        load_config(f)
+
+
+def test_shipped_configs_load_with_only_the_three_undefined_keys_ignored(caplog):
+    from pathlib import Path
+    root = Path(__file__).parent.parent / "configs" / "scenarios"
+    with caplog.at_level("WARNING"):
+        cfg = load_config(root / "dc_mixed_adaptive.yaml")
+    ignored = {k for f in cfg.archetype_filters.resstock.values() for k in f.ignored}
+    assert ignored == {"heatpump", "electric_vehicle", "solar_pv"}
+    assert all(f.max_sqft == 2000 and f.require_no_garage for k, f in cfg.archetype_filters.resstock.items() if k.startswith("single_family"))
