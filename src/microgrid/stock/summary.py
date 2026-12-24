@@ -6,31 +6,39 @@ replacement. Each draw brings all rows of its model, with their weights as they 
 the drawn rows: a share or a mean is divided inside the resample, never derived from two separate ranges. The range
 runs from the 5th to the 95th percentile of the resamples (linear interpolation between neighbouring values).
 
+**What is shown.** Where a product's totals were fixed before its models were drawn (``design.py``), this method
+overstates their ranges, so they are withheld while the method is under review. Means and energy per floor area keep
+theirs.
+
 The draws depend only on the seed and the number of models, so the same table gives the same resamples for any grouping
 or measure. Sums are taken one by one in a fixed order, so results do not depend on the number of processor threads.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 
 from microgrid.ontology import Concept, Ontology, OntologyError, load_ontology
+from microgrid.stock.design import SAMPLE_DESIGNS
 from microgrid.stock.errors import StockError
-from microgrid.stock.table import ESTIMATED, SOURCE_COLUMNS
+from microgrid.stock.table import ESTIMATED, SOURCE_COLUMNS, StockTable
 
 MISSING = "(missing)"  # the group of rows without a value; not the same as the ontology's value "none"
 TOTAL = "(all)"
 DEFAULT_RESAMPLES = 2000
+MIN_RESAMPLES = 200  # with fewer, under ten resamples lie beyond each end of a range
+MAX_MEMORY = 2**30  # bytes for the resampled sums
 DEFAULT_SEED = 20261224
 # How often a nominal 90% range from n models of a DC or MD group held the group's true electricity total or mean, in
 # simulated samples of five groups: 51 to 75% for n = 5, 72 to 86% for 20, 76 to 87% for 30, 78 to 89% for 50. Below 30
 # it falls quickly. 30 is a floor, not a promise: a few heavy models can dominate a larger group (``effective_models``).
 DEFAULT_MIN_MODELS = 30
+FEW_EFFECTIVE_MODELS = 15  # below this a figure is marked, not withheld (review of 2026-12-24, section 3)
 PERCENTILES = (5, 95)
 _AREA = "floor_area"
 _BASIS = {"dwelling_unit": ("dwelling unit", "dwelling units"), "building": ("building", "buildings")}
@@ -38,6 +46,8 @@ _BASIS = {"dwelling_unit": ("dwelling unit", "dwelling units"), "building": ("bu
 SAMPLING_ONLY = "sampling only"
 TOO_FEW = "too few models"
 UNDEFINED = "undefined in some resamples"
+FIXED_TOTALS = "no range: totals are fixed by NREL's allocation; method under review"
+_TOTALS = ("count", "share_of_count", "total")
 
 
 @dataclass(frozen=True)
@@ -52,7 +62,9 @@ class Summary:
     - ``range``: what the range covers, or why there is none
     - ``rows``, ``models``: rows and distinct models in the group
     - ``effective_models``: how many equally large contributions would be as concentrated as the models' actual ones
-      (sum squared over sum of squares). Far below ``models`` means that a few models carry the figure.
+      (sum squared over sum of squares). Far below ``models`` means that a few models carry the figure. For a figure
+      that is a division, the smaller of its two parts.
+    - ``carried_by_few_models``: whether ``effective_models`` is below 15
     - ``estimated_rows``: rows where a value used is marked as an estimate
     """
 
@@ -62,12 +74,13 @@ class Summary:
     basis: str  # what a weight counts: "dwelling units" or "buildings"
     method: dict[str, Any]
     notes: tuple[str, ...]
+    filters: tuple[str, ...] | None = None  # from ``StockTable.subset``; None if a plain table was given
 
 
 def summarize(
-    table: pd.DataFrame,
-    by: Sequence[str] = (),
-    measures: Sequence[str] = (),
+    table: StockTable | pd.DataFrame,
+    by: list[str] | tuple[str, ...] = (),
+    measures: list[str] | tuple[str, ...] = (),
     *,
     resamples: int = DEFAULT_RESAMPLES,
     seed: int = DEFAULT_SEED,
@@ -76,26 +89,47 @@ def summarize(
 ) -> Summary:
     """Weighted figures for each combination of the category concepts ``by`` found in ``table``, and for all rows.
 
-    ``table`` is ``StockTable.table`` or some of its rows; with some rows, only the models left are resampled. A group
-    with fewer than ``min_models`` distinct models gets no range. Raises StockError for a table of more than one
-    dataset, and for any gap or invalid value in a number that would be added up.
+    ``table`` is a StockTable; for part of one use ``StockTable.subset``, which keeps a description of the filter. Its
+    ``table`` alone is accepted too, but then the summary cannot say what was left out. Only the models present are
+    resampled. A group with fewer than ``min_models`` distinct models gets no range. Raises StockError for a table of
+    more than one dataset or with rows twice, and for any gap or invalid value in a number that would be added up.
     """
+    filters: tuple[str, ...] | None = None
+    if isinstance(table, StockTable):
+        filters, table = table.provenance.filters, table.table
     ontology = ontology or load_ontology()
-    for name, value, least in (("resamples", resamples, 1), ("min_models", min_models, 1), ("seed", seed, 0)):
+    for name, value, least in (
+        ("resamples", resamples, MIN_RESAMPLES),
+        ("min_models", min_models, 1),
+        ("seed", seed, 0),
+    ):
         if isinstance(value, bool) or not isinstance(value, int | np.integer) or value < least:
             raise StockError(f"{name} must be a whole number of at least {least}, got {value!r}")
     if not len(table):
         raise StockError("the table has no rows")
+    if not table.columns.is_unique:
+        raise StockError(f"the table has columns twice: {sorted(set(table.columns[table.columns.duplicated()]))}")
     unit, units = _basis(table, ontology)
+    product = str(table["product"].iloc[0])
+    if product not in SAMPLE_DESIGNS:
+        raise StockError(f"how {product} was sampled is not declared (microgrid/stock/design.py)")
+    design = SAMPLE_DESIGNS[product]
     groupings = _concepts(table, by, "category", ontology)
     measured = _concepts(table, measures, "number", ontology)
     if any(c.key == "weight" for c in measured):
         raise StockError("weight is not a measure: its sum is the count, which every summary has")
 
+    _no_rows_twice(table, ontology)
+
     notes = [
         f"Ranges run from the {PERCENTILES[0]}th to the {PERCENTILES[1]}th percentile of {resamples:,} resamples of "
-        "whole models. They cover sampling only: not errors in the models, in the weights or in the data behind them."
+        "whole models. These ranges answer one question: how much could the figure move if NREL had happened to draw "
+        "other models? They leave out errors in the models, the weights and the source data, which may be larger. Do "
+        "not read them as the accuracy of the figure.",
+        "Models carrying the figure: if this is far below models, a few models carry the figure.",
     ]
+    if design.note:
+        notes.insert(1, design.note)
     weight = _numbers(table, ontology.concept("weight"))
     if not weight.sum() > 0:
         raise StockError("weight: the weights add up to zero")
@@ -114,6 +148,12 @@ def summarize(
     group_of_row, labels = _groups(table, groupings)
     model_of_row, models = _models(table, ontology.concept("model_id"))
     cells = _Cells(group_of_row, model_of_row, len(labels), models, {"weight": weight, **columns})
+    needed = resamples * (len(labels) + 1) * (1 + len(columns)) * 8
+    if needed > MAX_MEMORY:
+        raise StockError(
+            f"{resamples:,} resamples of {len(labels):,} groups need {needed / 2**30:.1f} GB of memory; the limit is "
+            f"{MAX_MEMORY / 2**30:.0f} GB. Use fewer resamples, groupings or measures"
+        )
     drawn = cells.resample(resamples, int(seed))
     used = [*by, *measures, "weight", *([_AREA] if area_used else [])]
     counts = _row_counts(group_of_row, len(labels), _estimated(table, used)) | {"models": cells.models_per_group()}
@@ -138,30 +178,46 @@ def summarize(
         for figure, measure, figure_unit, top, bottom in figures:
             value = _figure(cells.point, top, bottom, g)[0]
             low, high, status = _range(value, _figure(drawn, top, bottom, g), counts["models"][g] >= min_models)
+            if design.totals_fixed_by_design and figure in _TOTALS:
+                low, high, status = np.nan, np.nan, FIXED_TOTALS
+            effective = cells.effective_models(top, g)
+            if bottom is not None:
+                part = ("weight", len(labels)) if bottom == "all" else (bottom, g)
+                effective = min(effective, cells.effective_models(*part))
+            few = effective < FEW_EFFECTIVE_MODELS * (1 - 1e-9)  # 15 equal models may add up to 14.999...
             records.append(
                 dict(zip(by, label, strict=True))
                 | {"figure": figure, "measure": measure, "unit": figure_unit}
                 | {"value": value, "low": low, "high": high, "range": status}
                 | {name: int(n[g]) for name, n in counts.items()}
-                | {"effective_models": cells.effective_models(top, g)}
+                | {"effective_models": effective, "carried_by_few_models": few}
             )
     names = [*by, "figure", "measure", "unit", "value", "low", "high", "range"]
-    names += ["rows", "models", "effective_models", "estimated_rows"]
-    if models >= min_models and cells.equal_model_weights():
+    names += ["rows", "models", "effective_models", "carried_by_few_models", "estimated_rows"]
+    if models >= min_models and not design.totals_fixed_by_design and cells.equal_model_weights():
         notes.append(
             f"Every model has the same weight, so the total count of {units} is the same in every resample. Its range "
             "has no width by construction; that does not mean the count is certain."
+            + (
+                " For part of a state, the number of models that fall in it may also vary; this is not shown."
+                * bool(filters)
+            )
         )
     method = {
         "resampled": "model_id",
+        "rows": len(table),
         "models": models,
         "resamples": int(resamples),
         "seed": int(seed),
         "percentiles": list(PERCENTILES),
         "min_models": int(min_models),
         "numpy": np.__version__,
+        "pandas": pd.__version__,
+        "pyarrow": pa.__version__,
     }
-    return Summary(pd.DataFrame(records, columns=names), tuple(by), tuple(measures), units, method, tuple(notes))
+    return Summary(
+        pd.DataFrame(records, columns=names), tuple(by), tuple(measures), units, method, tuple(notes), filters
+    )
 
 
 # --- checking the request and the table ------------------------------------------------------------
@@ -189,11 +245,13 @@ def _basis(table: pd.DataFrame, ontology: Ontology) -> tuple[str, str]:
     return _BASIS[known[products[0]]]
 
 
-def _concepts(table: pd.DataFrame, keys: Sequence[str], dtype: str, ontology: Ontology) -> list[Concept]:
-    if isinstance(keys, str):
-        raise StockError(f"give a list of concepts, not the text {keys!r}")
+def _concepts(table: pd.DataFrame, keys: Any, dtype: str, ontology: Ontology) -> list[Concept]:
+    if not isinstance(keys, list | tuple):
+        raise StockError(f"give a list of concepts, not {keys!r}")
     found = []
     for key in keys:
+        if not isinstance(key, str):
+            raise StockError(f"a concept is named by a text, not {key!r}")
         try:
             concept = ontology.concept(key)
         except OntologyError as exc:
@@ -207,6 +265,15 @@ def _concepts(table: pd.DataFrame, keys: Sequence[str], dtype: str, ontology: On
     if twice:
         raise StockError(f"{twice} is given twice")
     return found
+
+
+def _no_rows_twice(table: pd.DataFrame, ontology: Ontology) -> None:
+    """A model stands for a place once. Rows with none of the product's location columns cannot be checked."""
+    product = str(table["product"].iloc[0])
+    places = [c.key for c in ontology.concepts if c.key.startswith("location_") and product in dict(c.basis)]
+    key = ["model_id", *(k for k in places if k in table)]  # a location concept the table lacks cannot tell rows apart
+    if len(key) > 1 and (twice := int(table.duplicated(key).sum())):
+        raise StockError(f"{twice} rows have the same model and place as another row; is the same state in it twice?")
 
 
 def _no_gaps(table: pd.DataFrame, key: str) -> None:
@@ -228,6 +295,9 @@ def _numbers(table: pd.DataFrame, concept: Concept) -> np.ndarray:
 def _models(table: pd.DataFrame, concept: Concept) -> tuple[np.ndarray, int]:
     """Each row's model as a number, in the order of the sorted identifiers, and how many models there are."""
     _no_gaps(table, concept.key)
+    kinds = sorted({type(v).__name__ for v in table[concept.key].astype(object)})
+    if len(kinds) > 1:  # 7 and "7" may or may not be one model
+        raise StockError(f"{concept.key}: mixes identifiers of different types: {kinds}")
     names, codes = np.unique(table[concept.key].astype(str).to_numpy(dtype=object), return_inverse=True)
     return codes, len(names)
 
