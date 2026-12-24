@@ -1,0 +1,192 @@
+# ComStock 2025 Release 3 (AMY2018), full metadata-and-annual-results tables (one file per county), to ontology version 1.
+#
+# One row is one modeled building in one census tract, and its weight counts buildings. A model repeats across tracts, so
+# rows are not independent samples (see `model_id` in ontology.yaml).
+#
+# The value tables hold every value in NREL's enumeration dictionary for the field, so any state should import. Numbers
+# after a value are its rows in DC / MD. "unseen" means set from the dictionary alone. A reason follows where the choice
+# is not obvious. Quotes in reasons are the dictionary's own words.
+profile: comstock_2025_release_3
+profile_version: 1
+source: {product: comstock, release: 2025_release_3, weather: amy2018}
+ontology_version: 1
+unmapped_values: fail
+
+fields:
+  model_id: {function: whole_number_to_text, inputs: [bldg_id]}
+  sector: {constant: commercial}
+  weight: {from: weight}
+  floor_area: {from: in.sqft..ft2, unit: ft2}
+  year_built: {from: in.year_built}
+
+  # in.number_of_stories, which the ontology also links, holds the same numbers with 20 and 30 for the two bands. It is
+  # not read, because it hides which rows are bands. 20 and 30 are NREL's placeholders for the bands, not real heights.
+  stories:
+    function: band_to_integer
+    inputs: [in.number_stories]
+    args: {bands: {"15_25": 20, over_25: 30}}
+    estimate_when: ["15_25", over_25]
+
+  building_use:
+    from: in.comstock_building_type
+    values:
+      SmallOffice: office                       # 4267 / 33192
+      MediumOffice: office                      # 2101 / 11388
+      LargeOffice: office                       # 2083 / 2830
+      RetailStandalone: retail                  # 1438 / 24252
+      RetailStripmall: retail                   # 4414 / 17949. "Strip mall retail"
+      Grocery: grocery                          # 147 / 1420. In the data dictionary, not in the enumeration dictionary
+      PrimarySchool: school                     # 338 / 2531
+      SecondarySchool: school                   # 365 / 2437
+      Warehouse: warehouse                      # 946 / 19099
+      Hospital: health_care                     # 15 / 54
+      Outpatient: health_care                   # 158 / 893
+      SmallHotel: lodging                       # 111 / 1334
+      LargeHotel: lodging                       # 946 / 2124
+      FullServiceRestaurant: food_service       # 1532 / 9543
+      QuickServiceRestaurant: food_service      # 355 / 5220
+
+  vintage:
+    from: in.vintage
+    values:
+      Before 1946: before_1960          # 3798 / 31223
+      1946 to 1959: before_1960         # 1607 / 18636
+      1960 to 1969: 1960s               # 1577 / 15187
+      1970 to 1979: 1970s               # 2110 / 14159
+      1980 to 1989: 1980s               # 3128 / 18327
+      1990 to 1999: 1990s               # 2659 / 14485
+      2000 to 2012: 2000_or_later       # 3809 / 19188
+      2013 to 2018: 2000_or_later       # 528 / 3061
+
+  heating_fuel:
+    from: in.heating_fuel
+    values:
+      Electricity: electricity              # 7712 / 58836
+      NaturalGas: natural_gas               # 10680 / 66722
+      FuelOil: fuel_oil                     # 51 / 1779
+      Propane: propane                      # 122 / 5819
+      # The dictionary describes this one as "fuel oil", a slip: these rows use only district heat for heating.
+      DistrictHeating: district_heating     # 651 / 1110
+
+  heating_system:
+    from: in.hvac_heat_type
+    values:
+      Furnace: furnace                          # 8390 / 64551. "Fossil fuel combustion", so never electric
+      # Of those, 392 / 2904 are "PVAV with gas heat with electric reheat": NREL calls the main heat a furnace, but about 70%
+      # of their heating energy is the electric reheat.
+      # "Either through the combustion of fuel or through an electric resistance coil", but every system type with a
+      # boiler names a gas boiler, and no DC or MD row with a boiler has electricity as its heating fuel.
+      "Boiler ": boiler                         # 2156 / 8958. The data has a space at the end
+      Boiler: boiler                            # unseen. The enumeration dictionary's spelling
+      Electric Resistance: electric_resistance  # 4947 / 36070
+      ASHP: heat_pump                           # 2743 / 22554
+      WSHP: heat_pump                           # 307 / 811. A boiler keeps the shared water loop warm
+      GSHP: heat_pump                           # 22 / 212
+      District: district_heating                # 651 / 1110
+
+  # Read from the whole system's name. Every choice agrees with in.hvac_cool_type (given in brackets) in DC and MD.
+  cooling_system:
+    from: in.hvac_system_type
+    values:
+      # Rooftop, packaged or residential ducted systems with direct expansion (DX)
+      PSZ-AC with electric coil: central_ac                                 # 3026 / 25357
+      PSZ-AC with gas coil: central_ac                                      # 6267 / 50217
+      PSZ-AC with gas boiler: central_ac                                    # 115 / 526
+      # Described as cooled by "district cooling system", but its rows have DX cooling and use no district cooling.
+      PSZ-AC with district hot water: central_ac                            # 3 / 0
+      PVAV with PFP boxes: central_ac                                       # 944 / 5017
+      PVAV with gas boiler reheat: central_ac                               # 683 / 3708
+      PVAV with gas heat with electric reheat: central_ac                   # 392 / 2904
+      PVAV with district hot water reheat: central_ac                       # 55 / 95
+      Residential AC with residential forced air furnace: central_ac        # 1606 / 11080
+      # Packaged terminal air conditioners (DX): the ontology names these under room_ac
+      PTAC with electric coil: room_ac                                      # 430 / 4376
+      PTAC with gas boiler: room_ac                                         # 249 / 667
+      PTAC with gas coil: room_ac                                           # 125 / 350
+      # Heat pumps (ASHP, WSHP, GSHP)
+      PSZ-HP: heat_pump                                                     # 1855 / 13732
+      PTHP: heat_pump                                                       # 888 / 8822. In the room, but a heat pump
+      DOAS with water source heat pumps cooling tower with boiler: heat_pump        # 307 / 811
+      DOAS with water source heat pumps with ground source heat pump: heat_pump     # 22 / 212
+      # Chillers in the building, air cooled or water cooled (ACC, WCC)
+      DOAS with fan coil air-cooled chiller with boiler: chiller            # 155 / 721
+      DOAS with fan coil chiller with baseboard electric: chiller           # 48 / 55
+      DOAS with fan coil chiller with boiler: chiller                       # 320 / 654
+      DOAS with fan coil chiller with district hot water: chiller           # 4 / 3
+      VAV air-cooled chiller with PFP boxes: chiller                        # 6 / 0
+      VAV air-cooled chiller with gas boiler reheat: chiller                # 261 / 1272
+      VAV air-cooled chiller with district hot water reheat: chiller        # unseen. "Air cooled chiller"
+      VAV chiller with PFP boxes: chiller                                   # 486 / 1265
+      VAV chiller with gas boiler reheat: chiller                           # 373 / 1410
+      VAV chiller with district hot water reheat: chiller                   # 180 / 183
+      # Chilled water from a district plant (District)
+      DOAS with fan coil district chilled water with baseboard electric: district_cooling   # 7 / 0
+      # unseen. "District chilled water system"
+      DOAS with fan coil district chilled water with district hot water: district_cooling
+      VAV district chilled water with district hot water reheat: district_cooling           # 409 / 829
+
+  water_heating_fuel:
+    from: in.service_water_heating_fuel
+    values:
+      Electricity: electricity              # 9388 / 75516
+      NaturalGas: natural_gas               # 9480 / 55114
+      FuelOil: fuel_oil                     # 15 / 678
+      Propane: propane                      # 102 / 2508
+      DistrictHeating: district_heating     # 231 / 450. Described as "fuel oil", the same slip as in heating_fuel
+
+  # Where the building is, never in.as_simulated_*, which is where the model was first run. GISJOIN identifiers: G, state,
+  # 0, county, 0, tract, or G, state, 0, microdata area.
+  location_state: {from: in.state}
+  location_county:
+    {function: code_from_template, inputs: [in.nhgis_county_gisjoin], args: {template: "G##0###0"}}
+  location_puma:
+    {function: code_from_template, inputs: [in.nhgis_puma_gisjoin], args: {template: "G##0#####"}}
+  location_tract:
+    {function: code_from_template, inputs: [in.nhgis_tract_gisjoin], args: {template: "G##0###0######"}}
+
+family_patterns:
+  - family: annual_energy
+    from: "out.{fuel}.{end_use}.energy_consumption..kwh"
+    unit: kWh
+    unmapped_fields: fail
+    absent_pairs: fail
+    fuels:
+      electricity: electricity
+      natural_gas: natural_gas
+      fuel_oil: fuel_oil
+      propane: propane
+      district_heating: district_heating
+      district_cooling: district_cooling
+      other_fuel: other
+      site_energy: all_fuels
+    end_uses:
+      total: total
+      net: net
+      purchased: purchased
+      pv: pv
+      generators: generators
+      heating: heating
+      cooling: cooling
+      fans: fans
+      pumps: pumps
+      heat_rejection: heat_rejection
+      heat_recovery: heat_recovery
+      water_systems: water_heating
+      interior_lighting: lighting_interior
+      exterior_lighting: lighting_exterior
+      interior_equipment: interior_equipment
+      refrigeration: refrigeration
+    # Monthly parts of the electricity total
+    ignore:
+      - out.electricity.total.jan.energy_consumption..kwh
+      - out.electricity.total.feb.energy_consumption..kwh
+      - out.electricity.total.mar.energy_consumption..kwh
+      - out.electricity.total.apr.energy_consumption..kwh
+      - out.electricity.total.may.energy_consumption..kwh
+      - out.electricity.total.jun.energy_consumption..kwh
+      - out.electricity.total.jul.energy_consumption..kwh
+      - out.electricity.total.aug.energy_consumption..kwh
+      - out.electricity.total.sep.energy_consumption..kwh
+      - out.electricity.total.oct.energy_consumption..kwh
+      - out.electricity.total.nov.energy_consumption..kwh
+      - out.electricity.total.dec.energy_consumption..kwh
