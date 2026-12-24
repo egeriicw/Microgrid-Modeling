@@ -11,28 +11,37 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class SampleDesign:
-    """``totals_fixed_by_design``: the totals were allocated before models were drawn, so resampling models overstates
-    how far chance could move a count, a floor area or an energy total. ``note`` tells the reader.
+    """``floor_area_allocated``: each allocation got its floor area in advance, and models were then chosen to fill it.
+    Ranges then resample models within strata and hold floor area fixed (``summary.py``). Otherwise whole models are
+    resampled.
 
-    ``source_fields``: fields of the source files that say which allocation a row belongs to. They are carried into the
-    stock table under their own names, unchanged; they are not ontology concepts.
+    ``strata``: fields of the source files that name the pool a model was chosen from. They are carried into the stock
+    table under their own names, unchanged; they are not ontology concepts.
+    ``allocation``: columns of the stock table that together name one allocation, the smallest unit whose floor area is
+    known to be fixed. ``note`` tells the reader about the design, ``subset_note`` about part of a table.
     """
 
-    totals_fixed_by_design: bool
+    floor_area_allocated: bool = False
+    strata: tuple[str, ...] = ()
+    allocation: tuple[str, ...] = ()
     note: str = ""
-    source_fields: tuple[str, ...] = ()
+    subset_note: str = ""
 
 
 SAMPLE_DESIGNS: dict[str, SampleDesign] = {
-    "resstock": SampleDesign(totals_fixed_by_design=False),
+    "resstock": SampleDesign(),
     "comstock": SampleDesign(
-        totals_fixed_by_design=True,
+        floor_area_allocated=True,
+        strata=("in.sampling_region_id", "in.comstock_building_type", "in.size_bin_id"),
+        allocation=("location_tract", "in.comstock_building_type", "in.size_bin_id"),
         note=(
-            "ComStock: NREL's files show floor area set by tract, building type and size, not left to chance. "
-            "Resampling models would give ranges for floor area and energy totals that are too wide, often by 2 to 5 "
-            "times, so no range is shown for them, nor for counts and shares. Use energy per ft2 by building use for "
-            "the sampling range."
+            "ComStock: NREL's files show floor area set in advance for each census tract, building type and size, so "
+            "floor area is held fixed and models are resampled only within the same sampling region, building type and "
+            "size (a stratum). A floor area that is fixed has no sampling range; that does not mean it is certain. The "
+            "count of buildings varies only through the mix of model sizes."
         ),
-        source_fields=("in.sampling_region_id", "in.comstock_building_type", "in.size_bin_id"),
+        subset_note=(
+            "Regional models weighted to this place's floor area; not simulated for local weather or construction."
+        ),
     ),
 }

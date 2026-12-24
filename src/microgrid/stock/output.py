@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -34,10 +35,7 @@ def format_summary(summary: Summary, provenance: Provenance) -> str:
     for _, block in t.groupby([t["measure"].fillna(""), "figure"], sort=False):
         first = block.iloc[0]
         names = list(groups[block.index])
-        ranges = [
-            _range(row, m["min_models"], name == everything)
-            for name, (_, row) in zip(names, block.iterrows(), strict=True)
-        ]
+        ranges = [_range(row, m, name == everything) for name, (_, row) in zip(names, block.iterrows(), strict=True)]
         carrying = [
             f"{n:,.0f}" + " (carried by few models)" * few
             for n, few in zip(block["effective_models"], block["carried_by_few_models"].astype(bool), strict=True)
@@ -80,15 +78,25 @@ def _number(v: float) -> str:
     return f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.4g}"
 
 
-def _range(row: pd.Series, min_models: int, whole: bool) -> str:
+def _range(row: pd.Series, method: dict[str, Any], whole: bool) -> str:
     if row["figure"] == "share_of_count" and whole:
         return ""  # always 1
     if row["range"] == TOO_FEW:
-        return f"no range: fewer than {min_models} models"
+        return f"no range: fewer than {method['min_models']} models"
     if row["range"] != SAMPLING_ONLY:
         return str(row["range"])
-    if row["figure"] == "count" and row["low"] == row["high"]:
-        return "fixed by NREL's weights (no sampling range)"
+    text = _ends(row, "held_fixed" in method)
+    if row["range_too_narrow"]:
+        text += f"; too narrow: {row['single_model_share']:.0%} rests on single models"
+    return text
+
+
+def _ends(row: pd.Series, allocated: bool) -> str:
+    if row["low"] == row["high"] and not row["range_too_narrow"]:
+        if allocated and (row["figure"] == "count" or (row["figure"] == "total" and row["measure"] == "floor_area")):
+            return "fixed by NREL's allocation (no sampling range)"
+        if not allocated and row["figure"] == "count":
+            return "fixed by NREL's weights (no sampling range)"
     text = f"{_number(row['low'])} to {_number(row['high'])}"
     value = row["value"]
     if row["figure"] == "share_of_count" or not value:
