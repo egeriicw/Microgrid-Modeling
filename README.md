@@ -15,7 +15,9 @@ microgrid                     Microgrid Planner (this repository)
 |   |-- synthetic             SNLG engine: Monte-Carlo ResStock/ComStock ensembles
 |   |-- categorize            geography -> SNLG archetype categories
 |   `-- sources               LoadSource adapters (synthetic, measured)
-|-- der / dispatch / economics   interfaces; they read geo, not community_load
+|-- der                       DER assets placed on structures: rooftop PV (pvlib), battery
+|-- dispatch                  bill-minimising battery dispatch (LP, perfect foresight)
+|-- economics                 tariff bills, NPV / IRR / payback (rates and costs are inputs)
 `-- study                     pipeline chaining the layers
 ```
 
@@ -24,11 +26,13 @@ Dependencies point downward only (`tests/test_architecture.py`). The engine's
 
 ## Status
 
-- **`src/microgrid/community_load/synthetic/`** — the load-generation engine (methodology-driven, typed,
-  **50 passing tests**). Runs today via
-  `notebooks/community_microgrid_load_profiles.ipynb`.
-- **Platform (planned)** — REST API + async workers + Next.js UI +
-  Postgres/MinIO + Docker Compose. Specified in [`docs/`](./docs/README.md).
+- **Built, tested (238 tests), run on real DC ResStock files:** the SNLG engine; neighborhood selection from GeoJSON/Shapefile
+  footprints; ACS housing import; multifamily buildings from distinct real apartments; rooftop PV and battery placement;
+  tariff bills and DER cash flows; LP battery dispatch.
+- **Not validated:** nothing has been compared with metered buildings or a metered PV system; there is no real DC footprint
+  layer, tariff or cost data in the repo; the live Census API needs a key; dispatch uses perfect foresight (upper bound).
+- **Platform (planned):** REST API, async workers, Next.js map UI, Postgres/MinIO, Docker Compose. Specified in [`docs/`](./docs/README.md).
+- `notebooks/community_microgrid_load_profiles.ipynb` runs the load engine; `scripts/` has the real-data validation and demo.
 
 ## Documentation
 

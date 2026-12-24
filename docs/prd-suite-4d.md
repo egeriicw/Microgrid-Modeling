@@ -80,10 +80,11 @@ Footprint sources and licenses `[OPEN]` (OSM and some open footprint datasets ca
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | `snlg` engine, notebook | Done (50 tests) |
-| 1 | `microgrid.core`, `microgrid.geo`, `community_load.categorize`, snlg bridge, measured load, `Study` pipeline | **Started** (23 tests) |
-| 2 | Real-footprint pilot and validation against metered data; resolve baseline-config ambiguity | Next |
-| 3 | DER: solar (pvlib), storage, EV | Interfaces only |
-| 4 | Dispatch and economics | Not started |
+| 1 | `core`, `geo` (GeoJSON, Shapefile with reprojection, boundary/radius/id selection), `community_load.categorize`, SNLG bridge, ACS import, measured load, `Study` | **Built** (modeled-data tests only; no real footprint layer yet) |
+| 1b | Multifamily as distinct real apartments (`multifamily.mode: sampled`), size-bias fix, end-use perturbation | **Built**, checked on real DC ResStock files (modeled data) |
+| 2 | Real-footprint pilot and validation against metered data | **Next. Needs a footprint layer, a Census key, and metered data from you.** Baseline config ambiguity resolved (50 buildings) |
+| 3 | DER: rooftop PV (pvlib, footprint-sized), battery placement; EV not started | PV and battery built; PV not yet checked against PVWatts or a metered system |
+| 4 | Dispatch (LP battery, perfect foresight) and economics (tariff bills, NPV/IRR/payback) | Built; all rates and costs are inputs, none are real DC data |
 | 5 | Platform and map UI per `PRD.md` / `frontend-spec.md` | Specified, not built |
 
 ### 3.5 Success metrics `[OPEN: set targets after Phase 2 baseline]`
