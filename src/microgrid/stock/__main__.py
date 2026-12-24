@@ -16,7 +16,7 @@ from microgrid.datasets.catalog import CatalogError, resolve_data_root
 from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.stock.errors import StockError
-from microgrid.stock.output import check_format, format_summary, write_summary
+from microgrid.stock.output import check_destination, format_summary, write_summary
 from microgrid.stock.summary import DEFAULT_MIN_MODELS, DEFAULT_RESAMPLES, DEFAULT_SEED, summarize
 from microgrid.stock.table import build_stock_table
 
@@ -31,6 +31,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--release", required=True, help="for example 2025_release_1")
     ap.add_argument("--weather", required=True, help="for example amy2018")
     ap.add_argument("--state", required=True, help="two-letter code")
+    ap.add_argument(
+        "--county", action="append", help="only this county, by five-digit census code such as 42101; repeatable"
+    )
     ap.add_argument("--data-root", default=None, help="data root (else env MICROGRID_DATA_DIR)")
     ap.add_argument("--by", action="append", default=[], help="category concept to group by; repeat to cross several")
     ap.add_argument("--measure", action="append", help=f"number concept; repeatable (default: {DEFAULT_MEASURES})")
@@ -40,18 +43,19 @@ def main(argv: list[str] | None = None) -> int:
         "--min-models", type=int, default=DEFAULT_MIN_MODELS, help="fewer models give no range (default %(default)s)"
     )
     ap.add_argument("--out", type=Path, default=None, help="also write the figures to this .csv or .json file")
+    ap.add_argument("--force", action="store_true", help="replace the --out file if it exists")
     args = ap.parse_args(argv)
     try:
         root = resolve_data_root(args.data_root)
         if args.out is not None:  # before the work, not after it
-            check_format(args.out)
-            if not args.out.parent.is_dir():
-                raise StockError(f"cannot write {args.out}: its folder does not exist")
+            check_destination(args.out, overwrite=args.force)
             if is_inside(root, args.out):
                 raise StockError(f"cannot write {args.out}: it is inside the data root, which is only read")
         stock = build_stock_table(args.product, args.release, args.weather, args.state, root)
+        if args.county:
+            stock = stock.in_counties(args.county)
         summary = summarize(
-            stock.table,
+            stock,
             by=args.by,
             measures=args.measure or DEFAULT_MEASURES,
             resamples=args.resamples,
@@ -59,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
             min_models=args.min_models,
         )
         if args.out is not None:
-            write_summary(summary, stock.provenance, args.out)
+            write_summary(summary, stock.provenance, args.out, overwrite=args.force)
         print(format_summary(summary, stock.provenance))
         if args.out is not None:
             print(f"\nwrote {args.out}")

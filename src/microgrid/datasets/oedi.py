@@ -14,6 +14,11 @@ folder names as in the store, and recorded in the data root's ``manifest.json``.
   * Only the entries of downloaded files are written to the manifest; all other entries, and fields this tool does not
     know, are kept as they are. Runs may overlap: each uses its own temporary files, and updates of the manifest are
     serialised by a lock file (``.manifest.json.lock``, left in place). ``manifest build`` does not take that lock.
+  * Before the first file of a run is fetched, the manifest records which files the state consists of, and that it is
+    not complete; once all have arrived, that it is (``recorded_plan``). So a download that was cut off can be told from
+    a small state without asking the store. In a data root that is still empty the record is written together with the
+    first finished file, so that a run that fetches nothing leaves nothing. Running the same download again finishes it,
+    or adds the record to data downloaded before there was one, fetching only what is missing.
 
 What differs between products and releases is in ``LAYOUTS`` only. A release that is not in that table is refused.
 """
@@ -37,6 +42,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import IO, Any
 
@@ -67,6 +73,8 @@ STALE_PART_S = 3600  # a live download writes at least every TIMEOUT_S seconds
 _CHUNK = 1 << 20
 _NS = "{*}"  # any XML namespace
 _PART = re.compile(r"\.(?P<name>.+?)(?P<run>\.[0-9a-f]{32})?\.part")  # no run id: written by the first version
+_PLANS_FIELD = "oedi_states"  # our top-level field in the manifest: state folder -> planned files, and if all arrived
+_OS_FILES = re.compile(r"\.DS_Store|\._.*|Thumbs\.db|desktop\.ini")  # what macOS and Windows leave in folders
 _STORE_FIELD = "store"  # our field in a manifest entry: the store's ETag and the content it was recorded for
 
 Opener = Callable[[str], IO[bytes]]
@@ -149,6 +157,14 @@ class RemoteObject:
     def md5(self) -> str | None:
         """The content's MD5, or None if the store publishes none (file uploaded in parts)."""
         return self.etag if re.fullmatch(r"[0-9a-f]{32}", self.etag) else None
+
+
+@dataclass(frozen=True)
+class StatePlan:
+    """What the manifest says a state's download consists of. ``files`` are paths relative to the data root."""
+
+    files: tuple[str, ...]
+    complete: bool
 
 
 @dataclass(frozen=True)
@@ -404,14 +420,63 @@ def _manifest_lock(root: Path) -> Iterator[None]:
         os.close(fd)  # releases the lock
 
 
-def _record(root: Path, rel: str, entry: FileEntry) -> None:
+def _update_manifest(root: Path, change: Callable[[Manifest], Manifest]) -> None:
     with _manifest_lock(root):
         current = _read_or_empty(root)
-        old = current.files.get(rel)
-        if old:
-            entry = replace(entry, extra={**old.extra, **entry.extra})
-        if old != entry:
-            write_manifest(replace(current, files={**current.files, rel: entry}), root / MANIFEST_NAME, root=root)
+        new = change(current)
+        if new != current:
+            write_manifest(new, root / MANIFEST_NAME, root=root)
+
+
+def _with_file(manifest: Manifest, rel: str, entry: FileEntry) -> Manifest:
+    old = manifest.files.get(rel)
+    if old:
+        entry = replace(entry, extra={**old.extra, **entry.extra})
+    return replace(manifest, files={**manifest.files, rel: entry})
+
+
+def _record(root: Path, rel: str, entry: FileEntry) -> None:
+    _update_manifest(root, lambda m: _with_file(m, rel, entry))
+
+
+def state_folder(sel: Selection) -> str:
+    """The folder of the state's tables, relative to the data root, with a slash at the end."""
+    return f"{LOCAL_FOLDER}/{sel.state_prefix.removeprefix(BASE_PREFIX)}"
+
+
+def is_os_file(path: str) -> bool:
+    """Whether the operating system, not a person or a program, put this file into the folder."""
+    return _OS_FILES.fullmatch(Path(path).name) is not None
+
+
+def partial_files(sel: Selection, root: Path) -> list[str]:
+    """Temporary files of downloads, under way or cut off, in the state's folder."""
+    found = (p for p in (Path(root) / state_folder(sel)).rglob("*") if _PART.fullmatch(p.name))
+    return sorted(p.relative_to(root).as_posix() for p in found)
+
+
+def recorded_plan(sel: Selection, root: Path) -> StatePlan | None:
+    """The state's download as recorded in the manifest, or None for data from before downloads were recorded."""
+    plans = _read_or_empty(Path(root)).extra.get(_PLANS_FIELD, {})
+    raw = plans.get(state_folder(sel)) if isinstance(plans, dict) else plans
+    if raw is None:
+        return None
+    if isinstance(raw, dict) and isinstance(raw.get("complete"), bool) and isinstance(raw.get("files"), list):
+        if raw["files"] and all(isinstance(f, str) for f in raw["files"]):
+            return StatePlan(tuple(raw["files"]), raw["complete"])
+    raise OediError(f"the manifest at {root} has an unreadable record of the download of {sel}")
+
+
+def _with_plan(manifest: Manifest, sel: Selection, plan: StatePlan) -> Manifest:
+    plans = manifest.extra.get(_PLANS_FIELD, {})
+    if not isinstance(plans, dict):
+        raise OediError(f"the manifest has an unreadable {_PLANS_FIELD!r} field")
+    plans = {**plans, state_folder(sel): {"complete": plan.complete, "files": sorted(plan.files)}}
+    return replace(manifest, extra={**manifest.extra, _PLANS_FIELD: dict(sorted(plans.items()))})
+
+
+def _with_first_file(manifest: Manifest, *, sel: Selection, plan: StatePlan, rel: str, entry: FileEntry) -> Manifest:
+    return _with_file(_with_plan(manifest, sel, plan), rel, entry)
 
 
 def _totals(objects: list[RemoteObject]) -> str:
@@ -435,25 +500,37 @@ def download(sel: Selection, root: Path, *, opener: Opener = _urlopen, log: Log 
     log(f"{sel}: {_totals(objects)}")
 
     todo: list[tuple[RemoteObject, Path]] = []
+    present: dict[str, FileEntry] = {}
     for obj, dest in zip(objects, dests, strict=True):
         rel = _relative_path(obj.key)
         entry = _existing_entry(dest, obj, recorded.get(rel))
         if entry is None:
             todo.append((obj, dest))
         else:
-            _record(root, rel, entry)
+            present[rel] = entry
     skipped = len(objects) - len(todo)
     log(f"already complete: {skipped}; to download: {_totals([o for o, _ in todo])}")
     need, free = sum(o.size for o, _ in todo), _free_bytes(root)
     if need > free:
         raise OediError(f"not enough disk space at {root}: need {_human(need)}, free {_human(free)}")
 
+    incomplete = StatePlan(tuple(_relative_path(o.key) for o in objects), complete=False)
+    empty_root = not present and not (root / MANIFEST_NAME).exists()
+    if todo and not empty_root:  # from here on the state's files may be a mix of old, new and missing ones
+        _update_manifest(root, lambda m: _with_plan(m, sel, incomplete))
+    for rel, entry in present.items():
+        _record(root, rel, entry)
     done = 0
     for i, (obj, dest) in enumerate(todo, start=1):
         verb = "replacing (content differs)" if dest.exists() else "downloading"
         log(f"[{i}/{len(todo)}] {verb} {dest.name} ({_human(obj.size)}; {_human(done)} of {_human(need)} done)")
-        _record(root, _relative_path(obj.key), _download_one(obj, dest, opener))
+        rel, entry = _relative_path(obj.key), _download_one(obj, dest, opener)
+        if i == 1:  # in one write, so that no manifest ever lists part of a state without saying so
+            _update_manifest(root, partial(_with_first_file, sel=sel, plan=incomplete, rel=rel, entry=entry))
+        else:
+            _record(root, rel, entry)
         done += obj.size
+    _update_manifest(root, lambda m: _with_plan(m, sel, replace(incomplete, complete=True)))
     return DownloadResult(len(todo), skipped, done)
 
 
@@ -461,20 +538,22 @@ def verify(sel: Selection, root: Path, *, objects: list[RemoteObject] | None = N
     """Re-hash the selection's files against the manifest. Changes nothing; other data in the root is not looked at.
 
     With ``objects`` (from ``plan``) the files are also compared with what the store publishes, and files that were
-    never downloaded are reported missing. Without it, a table that is not in the manifest cannot be noticed.
+    never downloaded are reported missing. Without it, only files that the manifest names as part of the state's
+    download can be (``recorded_plan``). Files that the operating system leaves in folders are not looked at.
     """
     root = _need_root(root)
     recorded = _read_or_empty(root).files
-    state_folder = f"{LOCAL_FOLDER}/{sel.state_prefix.removeprefix(BASE_PREFIX)}"
+    folder = state_folder(sel)
     dictionaries = {_relative_path(sel.release_prefix + n) for n in DICTIONARY_FILES}
-    mine = {r: e for r, e in recorded.items() if r.startswith(state_folder) or r in dictionaries}
-    if not any(r.startswith(state_folder) for r in mine):
+    mine = {r: e for r, e in recorded.items() if (r.startswith(folder) and not is_os_file(r)) or r in dictionaries}
+    if not any(r.startswith(folder) for r in mine):
         raise OediError(f"the manifest at {root} lists no files for {sel}; download first")
-    base = verify_manifest(root, Manifest(mine), extras_under=state_folder)
+    base = verify_manifest(root, Manifest(mine), extras_under=folder)
     published = {_relative_path(o.key): o for o in objects or []}
-    unlisted = (dictionaries | set(published)) - set(mine)
+    plan = recorded_plan(sel, root)
+    unlisted = (dictionaries | set(published) | set(plan.files if plan else ())) - set(mine)
     on_disk = {r for r in unlisted if (root / r).is_file()}
-    extra = {r for r in base.extra if not _PART.fullmatch(Path(r).name)}
+    extra = {r for r in base.extra if not _PART.fullmatch(Path(r).name) and not is_os_file(r)}
     present = set(published) & set(mine) - set(base.missing)
     return StoreVerifyReport(
         missing=sorted({*base.missing, *(unlisted - on_disk)}),
