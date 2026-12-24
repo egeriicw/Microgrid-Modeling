@@ -1,0 +1,211 @@
+# ResStock 2025 Release 1 (AMY2018), full metadata-and-annual-results table, to ontology version 1.
+#
+# One row is one modeled dwelling unit, and its weight counts dwelling units (see `basis` in ontology.yaml).
+#
+# The value tables hold every value in NREL's enumeration dictionary for the field, so any state should import. Numbers
+# after a value are its rows in DC / MD. "unseen" means set from the dictionary alone. A reason follows where the choice
+# is not obvious. Quotes in reasons are the dictionary's own words.
+profile: resstock_2025_release_1
+profile_version: 1
+source: {product: resstock, release: 2025_release_1, weather: amy2018}
+ontology_version: 1
+unmapped_values: fail
+
+fields:
+  model_id: {function: whole_number_to_text, inputs: [bldg_id]}
+  sector: {constant: residential}
+  weight: {from: weight}
+  floor_area: {from: in.sqft..ft2, unit: ft2}
+  stories: {from: in.geometry_stories}
+
+  # The two fields are never both filled. Detached and mobile homes have "None" in both: one dwelling unit, by definition.
+  dwelling_units:
+    function: first_non_missing
+    inputs: [in.geometry_building_number_units_mf, in.geometry_building_number_units_sfa]
+    missing_tokens: [None]
+    default: 1
+    default_is_estimate: false
+
+  building_use:
+    from: in.geometry_building_type_recs
+    values:
+      Single-Family Detached: single_family_detached       # 153 / 5083
+      Single-Family Attached: single_family_attached       # 307 / 2132
+      Multi-Family with 2 - 4 Units: multifamily_2_to_4    # 124 / 364
+      Multi-Family with 5+ Units: multifamily_5_plus       # 675 / 2225. "More than 5", but the unit counts start at 5
+      Mobile Home: mobile_home                             # 0 / 136
+
+  vintage:
+    from: in.vintage
+    values:
+      "<1940": before_1960      # 431 / 1179
+      1940s: before_1960        # 154 / 512
+      1950s: before_1960        # 159 / 1144
+      1960s: 1960s              # 149 / 1145
+      1970s: 1970s              # 83 / 1401
+      1980s: 1980s              # 52 / 1549
+      1990s: 1990s              # 40 / 1413
+      2000s: 2000_or_later      # 102 / 1123
+      2010s: 2000_or_later      # 89 / 474
+
+  heating_fuel:
+    from: in.heating_fuel
+    values:
+      Electricity: electricity  # 549 / 4234
+      Natural Gas: natural_gas  # 674 / 4410
+      Fuel Oil: fuel_oil        # 11 / 839
+      Propane: propane          # 9 / 315
+      Wood: wood                # 0 / 97
+      Other Fuel: other         # 3 / 34. Kept apart from wood because NREL lists the two separately
+      None: none                # 13 / 11
+
+  # The shared system comes first, unless there is none or it only cools; then the home's own equipment.
+  # "Shared Heating" (283 / 772) is left out on purpose. It says nothing about how the heat is made, and is only reached
+  # if the shared-system field contradicts it, which should stop the import.
+  heating_system:
+    function: first_informative
+    inputs: [in.hvac_shared_efficiencies, in.hvac_heating_efficiency]
+    args: {skip: [[None, Fan Coil Cooling Only], []]}
+    values:
+      # in.hvac_shared_efficiencies
+      "Boiler Baseboards Heating Only, Fuel": boiler                        # 108 / 227. "Shared fuel boiler"
+      "Boiler Baseboards Heating Only, Electricity": electric_resistance    # 66 / 170. "Shared electric boiler"
+      "Fan Coil Heating and Cooling, Fuel": boiler                          # 54 / 198. "Central fuel boiler"
+      "Fan Coil Heating and Cooling, Electricity": electric_resistance      # 55 / 177. "Central electric boiler"
+      # in.hvac_heating_efficiency
+      "ASHP, SEER 10, 6.2 HSPF": heat_pump                      # 11 / 109
+      "ASHP, SEER 13, 7.7 HSPF": heat_pump                      # 105 / 971
+      "ASHP, SEER 15, 8.5 HSPF": heat_pump                      # 97 / 972
+      "MSHP, SEER 14.5, 8.2 HSPF": heat_pump                    # 12 / 97. Mini split
+      "MSHP, SEER 29.3, 14 HSPF": heat_pump                     # 0 / 1. Mini split
+      "Electric Baseboard, 100% Efficiency": electric_resistance    # 72 / 397
+      "Electric Boiler, 100% AFUE": electric_resistance             # 0 / 11. Electric, so not a boiler here
+      "Electric Furnace, 100% AFUE": electric_resistance            # 122 / 1255. Electric, so not a furnace here
+      "Electric Wall Furnace, 100% AFUE": electric_resistance       # 9 / 74. Electric, so not a furnace here
+      "Fuel Boiler, 76% AFUE": boiler                           # 12 / 63
+      "Fuel Boiler, 80% AFUE": boiler                           # 83 / 329
+      "Fuel Boiler, 90% AFUE": boiler                           # 0 / 64
+      "Fuel Furnace, 60% AFUE": furnace                         # 2 / 31
+      "Fuel Furnace, 76% AFUE": furnace                         # 26 / 267
+      "Fuel Furnace, 80% AFUE": furnace                         # 214 / 2585
+      "Fuel Furnace, 92.5% AFUE": furnace                       # 139 / 1455
+      "Fuel Wall/Floor Furnace, 60% AFUE": furnace              # 23 / 217. The ontology puts wall and floor furnaces here
+      "Fuel Wall/Floor Furnace, 68% AFUE": furnace              # 36 / 259. The same
+      None: none                                                # 13 / 11
+
+  # As for heating. "Shared Cooling" (171 / 580) is left out for the same reason as "Shared Heating".
+  cooling_system:
+    function: first_informative
+    inputs: [in.hvac_shared_efficiencies, in.hvac_cooling_efficiency]
+    args:
+      skip: [[None, "Boiler Baseboards Heating Only, Fuel", "Boiler Baseboards Heating Only, Electricity"], []]
+    values:
+      # in.hvac_shared_efficiencies
+      Fan Coil Cooling Only: chiller                            # 62 / 205. "Central chiller"
+      "Fan Coil Heating and Cooling, Fuel": chiller             # 54 / 198. "Central chiller"
+      "Fan Coil Heating and Cooling, Electricity": chiller      # 55 / 177. "Central chiller"
+      # in.hvac_cooling_efficiency
+      "AC, SEER 8": central_ac                                  # 7 / 94. "Central AC", and so for the next three
+      "AC, SEER 10": central_ac                                 # 77 / 678
+      "AC, SEER 13": central_ac                                 # 313 / 3342
+      "AC, SEER 15": central_ac                                 # 163 / 1456
+      "Room AC, EER 8.5": room_ac                               # 2 / 17
+      "Room AC, EER 9.8": room_ac                               # 27 / 124
+      "Room AC, EER 10.7": room_ac                              # 125 / 504
+      "Room AC, EER 12.0": room_ac                              # 74 / 388
+      Ducted Heat Pump: heat_pump                               # 213 / 2052
+      Non-Ducted Heat Pump: heat_pump                           # 12 / 98
+      None: none                                                # 75 / 607
+
+  water_heating_fuel:
+    from: in.water_heater_fuel
+    values:
+      Electricity: electricity        # 688 / 5895
+      Natural Gas: natural_gas        # 552 / 3492
+      Fuel Oil: fuel_oil              # 11 / 200
+      Propane: propane                # 8 / 294
+      Wood: wood                      # 0 / 3
+      Solar Thermal: solar_thermal    # 0 / 56
+      Other Fuel: other               # unseen. "Wood, coal, solar", so no single fuel fits
+
+  tenure:
+    from: in.tenure
+    values:
+      Owner: owner              # 470 / 5955
+      Renter: renter            # 664 / 2999
+      Not Available: vacant     # 125 / 986. Exactly the rows where in.vacancy_status is Vacant
+
+  # Both halves are GISJOIN identifiers: G, state, 0, then county and 0, or microdata area. All 4,543 pairs in the
+  # dictionary have this form.
+  location_state: {from: in.state}
+  location_county:
+    function: code_from_template
+    inputs: [in.county_and_puma]
+    args: {template: "G##0###0, G??0?????"}
+  location_puma:
+    function: code_from_template
+    inputs: [in.county_and_puma]
+    args: {template: "G??0???0, G##0#####"}
+
+  # Main heating plus heat pump backup, which ResStock reports apart (its own fans and pumps are separate end uses).
+  annual_energy.electricity.heating:
+    function: sum_fields
+    inputs: [out.electricity.heating.energy_consumption..kwh, out.electricity.heating_hp_bkup.energy_consumption..kwh]
+    unit: kWh
+  annual_energy.natural_gas.heating:
+    function: sum_fields
+    inputs: [out.natural_gas.heating.energy_consumption..kwh, out.natural_gas.heating_hp_bkup.energy_consumption..kwh]
+    unit: kWh
+  annual_energy.fuel_oil.heating:
+    function: sum_fields
+    inputs: [out.fuel_oil.heating.energy_consumption..kwh, out.fuel_oil.heating_hp_bkup.energy_consumption..kwh]
+    unit: kWh
+  annual_energy.propane.heating:
+    function: sum_fields
+    inputs: [out.propane.heating.energy_consumption..kwh, out.propane.heating_hp_bkup.energy_consumption..kwh]
+    unit: kWh
+
+family_patterns:
+  - family: annual_energy
+    from: "out.{fuel}.{end_use}.energy_consumption..kwh"
+    unit: kWh
+    unmapped_fields: fail
+    absent_pairs: fail
+    fuels:
+      electricity: electricity
+      natural_gas: natural_gas
+      fuel_oil: fuel_oil
+      propane: propane
+      site_energy: all_fuels
+    end_uses:
+      total: total
+      net: net
+      pv: pv
+      heating_fans_pumps: heating_fans_pumps
+      heating_hp_bkup_fa: heating_hp_backup_fans_pumps
+      cooling: cooling
+      cooling_fans_pumps: cooling_fans_pumps
+      mech_vent: mechanical_ventilation
+      hot_water: water_heating
+      hot_water_solar_th: water_heating_solar_thermal
+      lighting: lighting
+      lighting_interior: lighting_interior
+      lighting_exterior: lighting_exterior
+      lighting_garage: lighting_garage
+      plug_loads: plug_loads
+      refrigerator: refrigerator
+      freezer: freezer
+      range_oven: range_oven
+      grill: grill
+      fireplace: fireplace
+      dishwasher: dishwasher
+      clothes_washer: clothes_washer
+      clothes_dryer: clothes_dryer
+      television: television
+      ceiling_fan: ceiling_fan
+      well_pump: well_pump
+      pool_heater: pool_heater
+      pool_pump: pool_pump
+      permanent_spa_heat: spa_heater
+      permanent_spa_pump: spa_pump
+      ev_charging: ev_charging
