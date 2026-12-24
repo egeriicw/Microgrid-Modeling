@@ -8,7 +8,9 @@ Safety rules, enforced in code and tests:
   * SKIPPED (never followed, listed in build/verify/report output): symlinked DIRECTORIES, even if they point inside
     the root, so their contents are not in the manifest;
   * EXCLUDED from the walk (never hashed, never removed): ``manifest.json`` and leftover temporary files
-    (``manifest.json.tmp``, ``.manifest.json.*.tmp``) directly under the root;
+    (``manifest.json.tmp``, ``.manifest.json.*.tmp``) and the lock file (``.manifest.json.lock``) directly under the
+    root;
+  * fields this module does not know (at the top level or per file) are kept when a manifest is read and rewritten;
   * resumable and idempotent: a previous manifest is reused for files whose size and mtime are unchanged, and the
     manifest bytes carry no timestamps, so rebuilding an unchanged tree reproduces the same file.
 """
@@ -25,12 +27,15 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from microgrid.datasets.catalog import CatalogError, resolve_data_root
 from microgrid.datasets.pathsafety import is_inside
 
 MANIFEST_NAME = "manifest.json"
+LOCK_NAME = "." + MANIFEST_NAME + ".lock"  # held by tools that read, change and rewrite the manifest
 MANIFEST_VERSION = 1
+_ENTRY_KEYS = ("path", "size", "sha256", "mtime_ns")
 DEFAULT_BUDGET_GB = 30.0  # owner's disk limit
 
 Progress = Callable[[int, int, str], None]
@@ -41,12 +46,14 @@ class FileEntry:
     size: int
     sha256: str
     mtime_ns: int = 0  # only used to skip re-hashing on resume; verify always re-hashes
+    extra: dict[str, Any] = field(default_factory=dict, hash=False)  # fields this module does not know, kept as read
 
 
 @dataclass(frozen=True)
 class Manifest:
     files: dict[str, FileEntry] = field(default_factory=dict)
     skipped_dirs: tuple[str, ...] = ()  # symlinked directories seen while walking; not followed, not serialized
+    extra: dict[str, Any] = field(default_factory=dict, hash=False)  # unknown top-level fields, kept as read
 
 
 @dataclass
@@ -94,16 +101,19 @@ def _is_manifest_artifact(rel: str) -> bool:
     """The manifest itself and temporary files left by an interrupted write (root level only)."""
     if "/" in rel:
         return False
-    return rel in (MANIFEST_NAME, MANIFEST_NAME + ".tmp") or (
+    return rel in (MANIFEST_NAME, MANIFEST_NAME + ".tmp", LOCK_NAME) or (
         rel.startswith("." + MANIFEST_NAME + ".") and rel.endswith(".tmp")
     )
 
 
-def _walk_all(root: Path) -> tuple[list[str], list[str]]:
-    """Return (files, symlinked directories), both sorted and relative to ``root``. Directories are never followed."""
+def _walk_all(root: Path, under: str = "") -> tuple[list[str], list[str]]:
+    """Return (files, symlinked directories), both sorted and relative to ``root``. Directories are never followed.
+
+    ``under`` limits the walk to one folder below ``root``; a folder that does not exist has no files.
+    """
     found: list[str] = []
     skipped: list[str] = []
-    for dirpath, dirs, names in os.walk(root, followlinks=False):
+    for dirpath, dirs, names in os.walk(root / under, followlinks=False):
         for d in dirs:
             if (Path(dirpath) / d).is_symlink():
                 skipped.append((Path(dirpath) / d).relative_to(root).as_posix())
@@ -133,10 +143,10 @@ def build_manifest(root: Path, *, previous: Manifest | None = None, progress: Pr
         if old and old.size == st.st_size and old.mtime_ns == st.st_mtime_ns:
             files[rel] = old
         else:
-            files[rel] = FileEntry(st.st_size, sha256_file(root / rel), st.st_mtime_ns)
+            files[rel] = FileEntry(st.st_size, sha256_file(root / rel), st.st_mtime_ns, old.extra if old else {})
         if progress:
             progress(i, len(rels), rel)
-    return Manifest(files, tuple(skipped))
+    return Manifest(files, tuple(skipped), previous.extra if previous else {})
 
 
 def write_manifest(manifest: Manifest, path: Path, *, root: Path | None = None) -> Path:
@@ -147,9 +157,10 @@ def write_manifest(manifest: Manifest, path: Path, *, root: Path | None = None) 
     doc = {
         "version": MANIFEST_VERSION,
         "files": [
-            {"path": rel, "size": e.size, "sha256": e.sha256, "mtime_ns": e.mtime_ns}
+            {"path": rel, "size": e.size, "sha256": e.sha256, "mtime_ns": e.mtime_ns, **e.extra}
             for rel, e in sorted(manifest.files.items())
         ],
+        **manifest.extra,
     }
     payload = (json.dumps(doc, indent=1) + "\n").encode()
     # mkstemp creates a brand-new file (O_CREAT|O_EXCL, so an existing file or symlink of any name is never opened).
@@ -185,7 +196,7 @@ def content_hash(manifest: Manifest, prefix: str) -> str:
 def read_manifest(path: Path) -> Manifest:
     try:
         doc = json.loads(Path(path).read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: not JSON, or not even text
         raise CatalogError(f"cannot read manifest {path}: {exc}") from exc
     if not isinstance(doc, dict) or doc.get("version") != MANIFEST_VERSION or not isinstance(doc.get("files"), list):
         raise CatalogError(f"manifest {path} has an unsupported format")
@@ -193,16 +204,22 @@ def read_manifest(path: Path) -> Manifest:
     for i, item in enumerate(doc["files"]):
         try:
             rel = _safe_rel(str(item["path"]))
-            files[rel] = FileEntry(int(item["size"]), str(item["sha256"]), int(item.get("mtime_ns", 0)))
+            extra = {k: v for k, v in item.items() if k not in _ENTRY_KEYS}
+            files[rel] = FileEntry(int(item["size"]), str(item["sha256"]), int(item.get("mtime_ns", 0)), extra)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise CatalogError(
                 f"manifest {path}: entry {i} is malformed (needs path, size, sha256): {type(exc).__name__} {exc}"
             ) from exc
-    return Manifest(files)
+    return Manifest(files, extra={k: v for k, v in doc.items() if k not in ("version", "files")})
 
 
-def verify_manifest(root: Path, manifest: Manifest, *, progress: Progress | None = None) -> VerifyReport:
-    """Re-hash every listed file; report missing, modified and unlisted files. Changes nothing on disk."""
+def verify_manifest(
+    root: Path, manifest: Manifest, *, progress: Progress | None = None, extras_under: str = ""
+) -> VerifyReport:
+    """Re-hash every listed file; report missing, modified and unlisted files. Changes nothing on disk.
+
+    ``extras_under`` limits the search for unlisted files to one folder below ``root`` (default: all of it).
+    """
     root = _check_root(root)
     report = VerifyReport()
     items = sorted(manifest.files.items())
@@ -218,7 +235,7 @@ def verify_manifest(root: Path, manifest: Manifest, *, progress: Progress | None
             report.modified.append(rel)
         if progress:
             progress(i, len(items), rel)
-    walked, report.skipped_dirs = _walk_all(root)
+    walked, report.skipped_dirs = _walk_all(root, extras_under)
     report.extra = [r for r in walked if r not in manifest.files]
     return report
 

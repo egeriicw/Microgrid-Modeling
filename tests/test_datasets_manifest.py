@@ -158,3 +158,37 @@ def test_script_entry_point_runs(tmp_path):
         env={**os.environ, "PYTHONPATH": str(REPO / "src")},
     )
     assert r.returncode == 0, r.stderr
+
+
+def test_unknown_fields_survive_read_rebuild_and_write(tmp_path):
+    (tmp_path / "a.bin").write_bytes(b"aaaa")
+    p = tmp_path / mf.MANIFEST_NAME
+    mf.write_manifest(mf.build_manifest(tmp_path), p)
+    doc = json.loads(p.read_text())
+    doc["note"], doc["files"][0]["tag"] = "top", "entry"
+    p.write_text(json.dumps(doc))
+    (tmp_path / "a.bin").write_bytes(b"changed")
+    mf.write_manifest(mf.build_manifest(tmp_path, previous=mf.read_manifest(p)), p)
+    after = json.loads(p.read_text())
+    assert (after["note"], after["files"][0]["tag"], after["files"][0]["size"]) == ("top", "entry", 7)
+
+
+def test_manifest_that_is_not_text_is_a_clean_error(tmp_path, capsys):
+    (tmp_path / mf.MANIFEST_NAME).write_bytes(b"\xff\xfe\x00")
+    assert mf.main(["verify", "--data-root", str(tmp_path)]) == 2
+    assert "cannot read manifest" in capsys.readouterr().err
+
+
+def test_verify_can_be_limited_to_one_folder(tmp_path):
+    for rel in ("mine/a.bin", "mine/new.bin", "other/b.bin"):
+        (tmp_path / rel).parent.mkdir(exist_ok=True)
+        (tmp_path / rel).write_bytes(b"x")
+    (tmp_path / "other" / "broken").symlink_to(tmp_path / "gone")
+    entry = mf.FileEntry(1, mf.sha256_file(tmp_path / "mine/a.bin"))
+    rep = mf.verify_manifest(tmp_path, mf.Manifest({"mine/a.bin": entry}), extras_under="mine")
+    assert (rep.missing, rep.modified, rep.extra) == ([], [], ["mine/new.bin"])
+
+
+def test_lock_file_is_not_part_of_the_data(tmp_path):
+    (tmp_path / mf.LOCK_NAME).write_bytes(b"")
+    assert mf.build_manifest(tmp_path).files == {}
