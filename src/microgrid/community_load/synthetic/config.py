@@ -173,6 +173,11 @@ class MultifamilyConfig:
     match_on: list[str] = field(default_factory=lambda: list(_MF_DEFAULT_MATCH))
     min_pool: int = 30
     unit_mix: dict[int, float] = field(default_factory=dict)
+    # How the anchor apartment is drawn. ResStock rows are apartments, so a uniform draw picks
+    # large buildings in proportion to their unit count. 'building' weights each row by
+    # weight / units-in-building so every real building is equally likely; 'dwelling' keeps the
+    # original uniform draw (parity with the notebook).
+    anchor_weighting: Literal["dwelling", "building"] = "dwelling"
 
 
 @dataclass
@@ -329,6 +334,7 @@ def _parse_multifamily(d: dict) -> MultifamilyConfig:
         match_on=[col(c) for c in d.get("match_on", _MF_DEFAULT_MATCH)],
         min_pool=int(d.get("min_pool", 30)),
         unit_mix={int(k): float(v) for k, v in (d.get("unit_mix") or {}).items()},
+        anchor_weighting=d.get("anchor_weighting", "dwelling"),
     )
 
 
@@ -429,6 +435,8 @@ def validate_config(cfg: ScenarioConfig) -> None:
     mf = cfg.multifamily
     if mf.mode not in ("copy", "sampled"):
         errors.append(f"multifamily.mode must be 'copy' or 'sampled', got {mf.mode!r}.")
+    if mf.anchor_weighting not in ("dwelling", "building"):
+        errors.append(f"multifamily.anchor_weighting must be 'dwelling' or 'building', got {mf.anchor_weighting!r}.")
     if not mf.match_on:
         errors.append("multifamily.match_on must list at least one column.")
     if mf.min_pool < 1:

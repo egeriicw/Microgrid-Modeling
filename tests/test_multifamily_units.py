@@ -265,3 +265,65 @@ def test_shipped_diverse_overlay_switches_only_the_multifamily_model():
     assert base.multifamily.mode == "copy" and div.multifamily.mode == "sampled"
     assert div.composition == base.composition and div.rng == base.rng
     assert sum(div.multifamily.unit_mix.values()) == pytest.approx(1.0)
+
+
+# -- anchor weighting (size-bias fix) -----------------------------------------------------------------
+
+def _size_chars():
+    """10 apartments from 2-unit buildings (ids 1-10) and 10 from one 100-unit building (ids 11-20)."""
+    rows = [{"bldg_id": i, "in.geometry_building_number_units_mf": 2 if i <= 10 else 100,
+             "in.geometry_building_type_height": LOW, "weight": 250.0} for i in range(1, 21)]
+    return pd.DataFrame(rows)
+
+
+def test_building_probabilities_favour_small_buildings():
+    from microgrid.community_load.synthetic.composition import building_draw_probabilities
+    ch = _size_chars()
+    p = building_draw_probabilities(list(range(1, 21)), ch)
+    assert p.sum() == pytest.approx(1.0)
+    assert p[:10].sum() == pytest.approx((10 / 2) / (10 / 2 + 10 / 100))      # ~0.98 to the small buildings
+    assert p[0] == pytest.approx(p[1]) and p[0] > 40 * p[10]
+
+
+def test_unit_count_and_weight_column_handling():
+    from microgrid.community_load.synthetic.composition import building_draw_probabilities
+    ch = pd.DataFrame({"bldg_id": [1, 2, 3], "in.geometry_building_number_units_mf": [4, None, 4],
+                       "weight": [100.0, 100.0, 300.0]})
+    p = building_draw_probabilities([1, 2, 3], ch)
+    assert p == pytest.approx(np.array([25, 100, 75]) / 200)                  # missing units -> 1; weight scales
+    assert building_draw_probabilities([1, 2], ch.drop(columns="weight")) == pytest.approx([0.2, 0.8])
+
+
+def _draw(minimal_cfg, weighting, n=4000):
+    ch = _size_chars()
+    pool = ArchetypePool(residential={"mf_small": list(range(1, 21))}, commercial={},
+                         resstock_chars=ch, comstock_chars=pd.DataFrame())
+    minimal_cfg.composition = CompositionConfig(total_buildings=n,
+                                                categories={"mf_small": CategoryBounds(source="resstock")})
+    minimal_cfg.multifamily = MultifamilyConfig(anchor_weighting=weighting)
+    sels = sample_buildings(NeighborhoodComposition({"mf_small": n}, {"mf_small": 1.0}), pool, minimal_cfg,
+                            np.random.default_rng(0), resstock_chars=ch)
+    return np.mean([s.unit_multiplier for s in sels])
+
+
+def test_dwelling_weighting_is_the_legacy_uniform_draw_and_building_removes_the_bias(minimal_cfg):
+    legacy, fixed = _draw(minimal_cfg, "dwelling"), _draw(minimal_cfg, "building")
+    assert legacy == pytest.approx(51, abs=2)          # half the rows are 100-unit: mean (2+100)/2
+    assert fixed == pytest.approx(3.9, abs=0.3)        # buildings: 0.98*2 + 0.02*100
+    assert fixed < legacy / 10
+
+
+def test_dwelling_weighting_leaves_the_random_stream_unchanged(minimal_cfg):
+    a = _draw(minimal_cfg, "dwelling", n=50)
+    b = _draw(minimal_cfg, "dwelling", n=50)
+    assert a == b
+
+
+def test_anchor_weighting_config(tmp_path, minimal_cfg):
+    f = tmp_path / "c.yaml"
+    f.write_text("multifamily:\n  anchor_weighting: building\n")
+    assert load_config(f).multifamily.anchor_weighting == "building"
+    assert minimal_cfg.multifamily.anchor_weighting == "dwelling"
+    minimal_cfg.multifamily = MultifamilyConfig(anchor_weighting="both")
+    with pytest.raises(ValueError, match="anchor_weighting"):
+        validate_config(minimal_cfg)

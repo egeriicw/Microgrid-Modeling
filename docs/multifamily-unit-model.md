@@ -35,6 +35,7 @@ multifamily:
   min_pool: 30
   match_on: [geometry_building_type_height, hvac_heating_type_and_fuel, vintage]
   unit_mix: {1: 0.3, 2: 0.5, 3: 0.2}   # optional; fractions must sum to 1
+  anchor_weighting: building           # dwelling (default, uniform over apartments) | building
 ```
 See `configs/scenarios/dc_multifamily_diverse.yaml`. Its `unit_mix` is a placeholder.
 
@@ -74,6 +75,9 @@ checks realism against metered buildings, and common-area load is absent in both
   load outside the apartment files.
 - **Independent donors share no envelope or equipment,** so sampled diversity is probably somewhat
   higher than real. Matching on heating type and vintage reduces this.
-- **Anchor selection is size-biased.** Rows are apartments, so large buildings are over-drawn when
-  rows are treated as buildings. Not changed here (weighting by 1/N would fix it).
+- **Anchor selection is size-biased unless `anchor_weighting: building`.** Rows are apartments, so a uniform draw
+  picks large buildings in proportion to their unit count. On real DC data the mean building size in `mf_small` is 26.2 units
+  as drawn versus 6.7 when each building is equally likely (`mf_mid` 83.5 vs 37.5). `building` weights each row by
+  `weight / units`. The default stays `dwelling` (uniform) for parity with the original notebook; `dc_multifamily_diverse.yaml` uses `building`.
+  It applies to both `copy` and `sampled` modes and changes total energy as well as peak.
 - Unvalidated against metered multifamily data.

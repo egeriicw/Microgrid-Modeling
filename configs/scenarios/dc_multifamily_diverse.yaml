@@ -10,6 +10,7 @@ scenario:
 
 multifamily:
   mode: sampled
+  anchor_weighting: building   # pick real buildings equally, not apartments (large buildings are over-drawn otherwise)
   min_pool: 30
   match_on: [geometry_building_type_height, hvac_heating_type_and_fuel, vintage]  # strictest first
   # PLACEHOLDER unit mix (share of units by bedroom count). Replace with local data

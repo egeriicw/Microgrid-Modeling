@@ -234,7 +234,7 @@ Transactionally deletes DB rows + purges MinIO objects under
 
 `GET /configs?template=true` lists templates. The seed script (FR-D5)
 inserts `DC Multifamily Baseline` (from
-`configs/scenarios/dc_multifamily_baseline.yaml`, `total_buildings=10`) as
+`configs/scenarios/dc_multifamily_baseline.yaml`, `total_buildings=50`) as
 `is_template=true`.
 
 ---

@@ -185,6 +185,21 @@ def _warn_missing_units(bldg_id: BuildingId) -> None:
     )
 
 
+def building_draw_probabilities(pool_ids: list, chars: "pd.DataFrame") -> "np.ndarray":
+    """P(anchor = row) so each real building is equally likely, not each apartment.
+
+    A row stands for `weight` real apartments in a building of N units, i.e. weight / N buildings.
+    Rows with no unit count (non-multifamily) count as N = 1; a missing weight counts as 1.
+    """
+    import pandas as pd
+
+    idx = chars.drop_duplicates("bldg_id").set_index("bldg_id").reindex(pool_ids)
+    n = pd.to_numeric(idx.get("in.geometry_building_number_units_mf"), errors="coerce").fillna(1.0).clip(lower=1.0)
+    w = pd.to_numeric(idx["weight"], errors="coerce").fillna(1.0) if "weight" in idx else 1.0
+    p = (w / n).to_numpy(dtype=float)
+    return p / p.sum()
+
+
 def sample_buildings(
     composition: NeighborhoodComposition,
     pool: ArchetypePool,
@@ -221,8 +236,16 @@ def sample_buildings(
                 "Check archetype_filters in your config."
             )
 
+        probs = None
+        if (
+            source == "resstock"
+            and cfg.multifamily.anchor_weighting == "building"
+            and resstock_chars is not None
+            and len(bldg_pool) > 1
+        ):
+            probs = building_draw_probabilities(bldg_pool, resstock_chars)
         chosen_ids: list[BuildingId] = rng.choice(
-            bldg_pool, size=count, replace=True
+            bldg_pool, size=count, replace=True, p=probs
         ).tolist()
 
         for bldg_id in chosen_ids:
