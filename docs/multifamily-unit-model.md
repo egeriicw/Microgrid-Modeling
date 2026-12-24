@@ -38,6 +38,34 @@ multifamily:
 ```
 See `configs/scenarios/dc_multifamily_diverse.yaml`. Its `unit_mix` is a placeholder.
 
+## Validation on real DC data (ResStock 2025.1, AMY2018, upgrade 0)
+Run with `scripts/validate_multifamily_dc.py` on 112 low-rise (1-3 stories) apartments, 48 gas-furnace and 64 heat-pump,
+downloaded from the OEDI bucket (metadata: `.../metadata_and_annual_results/by_state/full/parquet/state=DC/DC_upgrade0.parquet`;
+timeseries: `.../timeseries_individual_buildings/by_state/upgrade=0/state=DC/<bldg_id>-0.parquet`, ~6 MB each).
+
+- **Files are one apartment each.** All 799 DC multifamily rows have the identical `weight` (253.9); `bldg_id` is one dwelling unit.
+- **Timestamps are end-stamped** (first 00:15, last 2019-01-01 00:00, 35,040 rows). The loader gives 8,760 hourly rows starting 2018-01-01 00:00.
+- **Diversity.** Mean peak of N random units / (N x mean unit peak), 300 draws:
+
+| Pool | N=2 | N=5 | N=10 | N=24 |
+|---|---|---|---|---|
+| gas furnace (48 units) | 0.90 | 0.65 | 0.53 | 0.41 |
+| heat pump (64 units) | 0.80 | 0.58 | 0.48 | 0.40 |
+| both (112 units) | 0.81 | 0.59 | 0.47 | 0.37 |
+
+- **24-unit building, gas-furnace pool** (copy: each of the 48 apartments x 24; sampled: 500 buildings through `draw_donors` and the loader):
+
+| | mean peak kW | peak p10-p90 kW | mean load factor | mean annual MWh |
+|---|---|---|---|---|
+| copy | 97 | 36-157 | 0.18 | 114.6 |
+| sampled | 40 | 35-46 | 0.33 | 114.7 |
+
+Copying overstates the mean peak 2.4x and makes the peak 4.4x more variable (p90/p10) than sampling (1.3x), at the same energy (ratio 1.001).
+
+Caveats: modeled data, one weather year, one state, low-rise only. Sampling 24 of a 48-unit pool without replacement
+narrows the spread (finite-pool effect), so 1.3x understates the spread a larger pool would give. Nothing here
+checks realism against metered buildings, and common-area load is absent in both modes.
+
 ## Limits
 - **Unit mix is an input, not data.** ResStock gives each apartment's bedrooms but not the
   distribution within a building. Set it from local data.
