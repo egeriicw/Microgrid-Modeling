@@ -9,6 +9,7 @@ from microgrid.datasets.oedi import DICTIONARY_FILES, LOCAL_FOLDER, select
 from tests.mapping.test_shipped_profiles import COMSTOCK, RESSTOCK, table
 
 ELEC, GAS, AREA = "annual_energy.electricity.total", "annual_energy.natural_gas.total", "floor_area"
+SAMPLE_FIELDS = {"in.sampling_region_id": 9, "in.size_bin_id": 2}  # beside the building type, which the profile reads
 RELEASES = {"resstock": "2025_release_1", "comstock": "2025_release_3"}
 
 
@@ -49,7 +50,8 @@ def write_release(root, product, files):
     for rel, rows in files.items():
         path = state_folder(root, product) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        table(name, *rows).to_parquet(path)
+        own = {"comstock": SAMPLE_FIELDS}.get(product, {})
+        table(name, *rows).assign(**own).to_parquet(path)
     for n in DICTIONARY_FILES:
         (release_folder(root, product) / n).write_text("x")
     record(root)

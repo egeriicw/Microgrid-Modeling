@@ -112,7 +112,7 @@ def test_a_measure_with_negative_values_keeps_its_sign_and_an_ordered_range():
 
 def test_a_group_absent_from_some_resamples_has_a_count_range_but_no_mean_range():
     rows = [{"model_id": str(i), "weight": 1.0, USE: "office" if i < 2 else "retail", ELEC: 1.0} for i in range(40)]
-    s = run(rows, product="comstock")
+    s = run(rows, product="resstock")
     count, mean = figure(s, "count", building_use="office"), figure(s, "mean", ELEC, building_use="office")
     assert (count["low"], count["range"]) == (0, "sampling only")
     assert mean["value"] == 1 and pd.isna(mean["low"]) and mean["range"] == "undefined in some resamples"
@@ -157,7 +157,7 @@ def test_the_written_method_is_complete(tmp_path):
 @pytest.mark.parametrize("ending", ["csv", "json"])
 def test_a_written_file_gives_back_every_figure_exactly(tmp_path, ending):
     """Including the difference between "too few models" and "undefined", which are both empty in the numbers."""
-    t = random_stock(7)
+    t = random_stock(7, "resstock")
     t.loc[t[USE] == "school", AREA] = 0.0
     t.loc[t.index[0], USE] = "lodging"
     s = run(t, min_models=2)
