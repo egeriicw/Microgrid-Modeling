@@ -110,7 +110,7 @@ def test_bad_top_level(tmp_path, change, message):
         ("stories: {from: a, is_estimate: true}", "stories.*unknown key.*is_estimate"),
         # missing tokens
         ("stories: {from: a, missing_tokens: None}", "stories.*missing_tokens"),
-        ("stories: {from: a, missing_tokens: [9]}", "stories.*missing_tokens"),
+        ("stories: {from: a, missing_tokens: [true]}", "stories.*missing_tokens"),
         ("stories: {from: a, missing_tokens: []}", "stories.*missing_tokens"),
     ],
 )
