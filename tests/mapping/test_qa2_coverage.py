@@ -79,7 +79,7 @@ def test_estimate_when_looks_at_every_input(tmp_path):
     r = run(tmp_path, {"n": [30, 3], "band": ["over_25", "3"]}, fields)
     assert values(r, "stories") == [30, 3]
     # Lead decision 2026-12-24: only the input that supplied the result can flag a row. Here that is n, not band.
-    assert r.table["stories__estimated"].tolist() == [False, False]
+    assert "stories__estimated" not in r.table.columns
 
 
 def test_a_filled_row_follows_default_is_estimate_and_is_counted_once(tmp_path):
