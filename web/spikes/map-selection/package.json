@@ -1,0 +1,32 @@
+{
+  "name": "map-selection-spike",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Spike: show a city's building footprints and select them by click or box with MapLibre GL JS.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "generate": "node scripts/generate.mjs",
+    "measure": "node scripts/measure.mjs"
+  },
+  "dependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
+    "@mui/material": "9.5.0",
+    "flatbush": "4.5.0",
+    "maplibre-gl": "6.21.0",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "shpjs": "6.2.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "7946.0.16",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "@vitejs/plugin-react": "6.1.2",
+    "typescript": "6.0.3",
+    "vite": "8.3.4"
+  }
+}

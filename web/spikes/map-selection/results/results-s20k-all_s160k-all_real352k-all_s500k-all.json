@@ -1,0 +1,174 @@
+[
+  {
+    "label": "s20k-all",
+    "count": 20000,
+    "fileMb": 5.7,
+    "parse": 78,
+    "index": 40,
+    "draw": 1404,
+    "total": 1522,
+    "boxN": 2025,
+    "boxLookup": 2,
+    "boxPainted": 82,
+    "renderedN": 2025,
+    "renderedMs": 16,
+    "savedN": 2025,
+    "summary": "2,025 selected, 342,981 m² footprint area",
+    "click": 46,
+    "clickMax": 64,
+    "clickOk": true,
+    "heapMb": 16,
+    "pageMb": 360,
+    "pagePeakMb": 404,
+    "gpuMb": 131,
+    "cityPan": {
+      "median": 33,
+      "p95": 33,
+      "max": 50
+    },
+    "cityZoom": {
+      "median": 33,
+      "p95": 50,
+      "max": 183
+    },
+    "streetPan": {
+      "median": 17,
+      "p95": 33,
+      "max": 33
+    },
+    "streetZoom": {
+      "median": 17,
+      "p95": 33,
+      "max": 50
+    }
+  },
+  {
+    "label": "s160k-all",
+    "count": 160000,
+    "fileMb": 45.7,
+    "parse": 431,
+    "index": 145,
+    "draw": 5234,
+    "total": 5810,
+    "boxN": 16085,
+    "boxLookup": 5,
+    "boxPainted": 149,
+    "renderedN": 16090,
+    "renderedMs": 86,
+    "savedN": 16085,
+    "summary": "16,085 selected, 2,718,823 m² footprint area",
+    "click": 51,
+    "clickMax": 63,
+    "clickOk": true,
+    "heapMb": 76,
+    "pageMb": 1258,
+    "pagePeakMb": 1500,
+    "gpuMb": 153,
+    "cityPan": {
+      "median": 50,
+      "p95": 67,
+      "max": 100
+    },
+    "cityZoom": {
+      "median": 50,
+      "p95": 167,
+      "max": 267
+    },
+    "streetPan": {
+      "median": 17,
+      "p95": 33,
+      "max": 50
+    },
+    "streetZoom": {
+      "median": 17,
+      "p95": 33,
+      "max": 50
+    }
+  },
+  {
+    "label": "real352k-all",
+    "count": 352355,
+    "fileMb": 148.1,
+    "parse": 1004,
+    "index": 545,
+    "draw": 14699,
+    "total": 16249,
+    "boxN": 35335,
+    "boxLookup": 9,
+    "boxPainted": 361,
+    "renderedN": 35318,
+    "renderedMs": 180,
+    "savedN": 35335,
+    "summary": "35,335 selected, 7,782,808 m² footprint area",
+    "click": 79,
+    "clickMax": 139,
+    "clickOk": true,
+    "heapMb": 222,
+    "pageMb": 2573,
+    "pagePeakMb": 2991,
+    "gpuMb": 204,
+    "cityPan": {
+      "median": 133,
+      "p95": 200,
+      "max": 500
+    },
+    "cityZoom": {
+      "median": 117,
+      "p95": 300,
+      "max": 400
+    },
+    "streetPan": {
+      "median": 17,
+      "p95": 33,
+      "max": 34
+    },
+    "streetZoom": {
+      "median": 33,
+      "p95": 100,
+      "max": 133
+    }
+  },
+  {
+    "label": "s500k-all",
+    "count": 500000,
+    "fileMb": 143.1,
+    "parse": 1234,
+    "index": 565,
+    "draw": 16780,
+    "total": 18580,
+    "boxN": 50103,
+    "boxLookup": 6,
+    "boxPainted": 303,
+    "renderedN": 50105,
+    "renderedMs": 129,
+    "savedN": 50103,
+    "summary": "50,103 selected, 8,507,317 m² footprint area",
+    "click": 67,
+    "clickMax": 84,
+    "clickOk": true,
+    "heapMb": 223,
+    "pageMb": 3457,
+    "pagePeakMb": 3871,
+    "gpuMb": 191,
+    "cityPan": {
+      "median": 83,
+      "p95": 100,
+      "max": 167
+    },
+    "cityZoom": {
+      "median": 67,
+      "p95": 167,
+      "max": 183
+    },
+    "streetPan": {
+      "median": 17,
+      "p95": 33,
+      "max": 50
+    },
+    "streetZoom": {
+      "median": 33,
+      "p95": 50,
+      "max": 83
+    }
+  }
+]
