@@ -5,6 +5,14 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Added (economics and battery dispatch, ported from the methodology branch, 2026-12-24)
+- Electricity bills from an hourly or 15-minute load under a tariff with time-of-use rates, demand charges, fixed charges and export credit; cash flows, net present value and payback; bill-minimising battery dispatch (`docs/economics.md`). No real tariff or cost ships; every example is illustrative. The battery result assumes perfect foresight, so it overstates achievable savings, and says so on the result.
+- A battery beside another energy asset in one study is refused for now (it would be dispatched against the load before that asset).
+- New dependency: scipy.
+
+### Security (API, 2026-12-24)
+- The distinct-apartment multifamily mode and `extends` are refused in any config submitted to the API, and in stored runs before the worker executes them.
+
 ### Changed (engine, ported from the methodology branch, 2026-12-24)
 - **[numbers change]** Building files stamped at interval END (as real ResStock files are: first stamp 00:15 on 1 January, last stamp midnight on the next 1 January) are now relabelled by interval start. A year is 8,760 hours, not 8,761; annual energy is unchanged; hourly peaks move (five real DC files: between -3% and +8%). Start-stamped data, including every test fixture, gives the same numbers as before.
 - **[numbers change]** A building file that is not one full, evenly spaced calendar year is refused instead of being used; profiles on different time indexes are never joined silently.

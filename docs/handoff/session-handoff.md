@@ -10,13 +10,15 @@ The owner said "Resume and resolve against other projects", then "keep going unt
 want" (decision log, 2026-12-24). `claude/nice-cori-evszjp` is now the trunk: it fast-forwarded to the stage 1 branch
 and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) by port, not merge.
 - **Merged and pushed:** census (ACS) and shapefile inputs, reviewed.
-- **In worktrees, NOT merged (lost if the container is recycled):**
+- **Also merged (each independently reviewed, except the API guard, which the lead read and re-ran):**
   - (Merged 2026-12-24) Engine port: lead ran 3,154 root tests, 949 API tests, lint, format, types on the merge.
-  - Economics and battery dispatch port, worktree `agent-a54c943dbac3746fc`: built (adds scipy);
-    independent review running; not merged.
+  - (Merged 2026-12-24) Economics and battery dispatch port, and the API guard for sampled multifamily mode: lead
+    ran 3,340 root tests, 1,052 API tests, lint, format, types on the merge. Nothing is left only in a worktree.
   - (Discarded) The lead also started its own S1-5 stock table and S1-4 review here. The stage 1 session had
     already done both with owner decisions, so those were stopped and are not to be merged.
-- **Next:** port OTHER's end-use perturbation wiring (commit 65c93e8) WITHOUT its run-seed change (decision log); refuse `multifamily` in raw API configs until reviewed. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
+- **Next (needs the owner: it changes numbers when perturbation is on):** port OTHER's end-use perturbation wiring
+  (commit 65c93e8) WITHOUT its run-seed change (decision log). Known gap: `LoadResult.annual_kwh`
+  (`src/microgrid/core/types.py`) assumes hourly data. `scripts/demo_chain_dc.py` has never been run. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
   in again before finishing (last merged at its commit of 2026-12-24 13:02). OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
 - **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with
   the runbook), plus five real DC 15-minute building files in `qa-timeseries/`. They are end-stamped.
