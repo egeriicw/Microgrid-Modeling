@@ -31,6 +31,7 @@ EXPECTED = {
     "location_county": "code",
     "location_puma": "code",
     "location_tract": "code",
+    "location_place": "text",
     "weight": "number",
 }
 
@@ -121,6 +122,7 @@ LINKS = {
     "location_county": (("in.county_and_puma", "split", BUILDING), ("in.nhgis_county_gisjoin", None, BUILDING)),
     "location_puma": (("in.county_and_puma", "split", BUILDING), ("in.nhgis_puma_gisjoin", None, BUILDING)),
     "location_tract": (NO_LINK, ("in.nhgis_tract_gisjoin", None, BUILDING)),
+    "location_place": (("in.city", None, BUILDING), NO_LINK),
     "weight": (("weight", None, UNIT), ("weight", None, BUILDING)),
 }
 
@@ -170,6 +172,17 @@ def test_equipment_is_defined_by_how_heat_is_made():
     [
         ("annual_energy.all_fuels.total", ["ResStock", "wood", "understated"]),
         ("location_tract", ["unverified"]),
+        (
+            "location_place",
+            [
+                "Cleveland, OH",
+                "In another census Place",
+                "Not in a census Place",
+                "missing",
+                "ComStock",
+                "list of tracts",
+            ],
+        ),
         ("stories", ["15_25", "over_25", "20", "30", "placeholder"]),
         ("tenure", ["Not Available", "vacant"]),
         ("model_id", ["ComStock", "tract", "independent"]),
