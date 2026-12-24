@@ -5,6 +5,13 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Added (stage 1: building stock layer, 2026-12-24)
+- Ontology version 1: one common vocabulary of building concepts, with a strict loader (`docs/reference/ontology.md`).
+- Import engine with mapping profiles: loads CSV or Parquet into the ontology and returns an import report (`docs/reference/mapping-profiles.md`).
+- NREL downloader: baseline ResStock and ComStock tables for one state, with a manifest and verification (`docs/runbooks/download-nrel-data.md`).
+- Shipped mapping profiles for ResStock 2025 Release 1 and ComStock 2025 Release 3, and a script to check them against real tables.
+- Map selection trial (spike: a throwaway experiment, not part of the app): `docs/research/map-selection-spike.md`.
+
 ### Decided, not yet implemented (owner, 2026-11-19)
 - Convergence: `prd_default` becomes the default rule when convergence is on. **[numbers change]** for adaptive runs that name no rule, once implemented. Waiting on the owner: both files in `configs/scenarios/` use the old rule's settings without naming a rule and would be refused.
 

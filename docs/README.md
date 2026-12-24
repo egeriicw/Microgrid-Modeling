@@ -23,6 +23,9 @@ Superseded v1 documents are in [`archive/`](./archive/README.md) and are history
 | [`reference/results-schema.md`](./reference/results-schema.md) | The results JSON format. |
 | [`reference/data-licenses.md`](./reference/data-licenses.md) | Data licenses and attribution (draft, mostly unverified). |
 | [`reference/resstock-upgrade-measures.md`](./reference/resstock-upgrade-measures.md), [`reference/comstock-upgrade-measures.md`](./reference/comstock-upgrade-measures.md) | Owner-supplied lists of upgrade measures. |
+| [`reference/ontology.md`](./reference/ontology.md) | The common vocabulary of building concepts, and warnings about the NREL numbers. |
+| [`reference/mapping-profiles.md`](./reference/mapping-profiles.md) | How to write a mapping profile to load a new data source. |
+| [`runbooks/download-nrel-data.md`](./runbooks/download-nrel-data.md) | Downloading and checking the public NREL building tables. |
 
 ## Project records
 

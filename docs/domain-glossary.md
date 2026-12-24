@@ -47,3 +47,25 @@ terms in code, API, UI, and docs.
 | **OEDI** | NREL's Open Energy Data Initiative — the S3/HTTPS source for ResStock/ComStock parquet + characteristics files. |
 | **Upgrade** | ResStock/ComStock scenario id (`upgrade=0` = baseline building stock). |
 | **`data_dirs`** | Mapping `{"resstock": Path, "comstock": Path}` locating the timeseries parquet trees; passed explicitly to the engine (no relative-path assumptions). |
+
+## Stage 1: building stock layer
+
+Terms for the vocabulary, import and download work. The design is in [`stage-1-design.md`](./stage-1-design.md)
+(section 3, corrected by section 12); the code is in `src/microgrid/ontology/` and `src/microgrid/mapping/`.
+
+| Term | Definition |
+|---|---|
+| **Modeled building** | A simulated building (or, in ResStock, a simulated dwelling unit) that stands for many real ones, identified by its model identifier. A ResStock row is one modeled dwelling unit. A ComStock model repeats across rows, one per census tract, so a row is not an independent sample. |
+| **Weight** | The number of real things a row stands for: dwelling units in ResStock, buildings in ComStock. Concept `weight`. Never add the two as a building count. |
+| **Basis** | What one row's value describes in a product: one `dwelling_unit` or the whole `building`. Set per concept and product in the ontology. |
+| **Source pool** | The set of modeled buildings available for a place, limited by how NREL tags location: state, county or census microdata area (and census tract in ComStock). |
+| **Community** | What the user wants an answer for, of any size from a few houses to a region. Planned (stage 2); not built. |
+| **Ontology** | The project's list of building concepts, each with a name, a type, and a unit or allowed values. File: `src/microgrid/ontology/ontology.yaml`. See [`reference/ontology.md`](./reference/ontology.md). |
+| **Concept** | One entry in the ontology, for example `floor_area` in square feet. |
+| **Concept family** | Concepts that share a meaning and differ by fuel and end use, keyed `<family>.<fuel>.<end_use>`, for example `annual_energy.electricity.heating`. |
+| **Mapping profile** | A YAML file that connects one data source's fields and values to ontology concepts. See [`reference/mapping-profiles.md`](./reference/mapping-profiles.md). |
+| **Transform function** | A named Python function, registered in the code, that a profile can call when a table of values is not enough. A profile cannot add one. |
+| **Import report** | What an import returns alongside the table: what mapped, what did not, what was filled or estimated, and which source fields were unused. |
+| **Estimate flag** | A true/false column, `<concept>__estimated`, present when any row of that concept was filled by a default or estimated. True for rows whose value is an estimate. |
+| **Model identifier** | Concept `model_id`: identifies the simulated model, not the row or a real building. Unique only within one product, so use it with the product. |
+
