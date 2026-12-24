@@ -149,6 +149,13 @@ fields:
     function: code_from_template
     inputs: [in.county_and_puma]
     args: {template: "G??0???0, G##0#####"}
+  # "OH, Cleveland" becomes "Cleveland, OH". All 1,104 places in the dictionary have this form. The two values below are
+  # the only others (0 / 6220 rows): they say NREL names no place, so they are missing. Any other text stops the import.
+  location_place:
+    function: swap_parts
+    inputs: [in.city]
+    args: {separator: ", "}
+    missing_tokens: [In another census Place, Not in a census Place]
 
   # Main heating plus heat pump backup, which ResStock reports apart (its own fans and pumps are separate end uses).
   annual_energy.electricity.heating:

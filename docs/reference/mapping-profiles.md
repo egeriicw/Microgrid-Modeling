@@ -196,6 +196,7 @@ A profile can name only these (`src/microgrid/mapping/functions.py`).
 | `sum_fields` | one or more | `missing_as_zero`: `true` or `false` (default `false`) | Adds the inputs. A row with any part missing has no sum, unless `missing_as_zero` is true. |
 | `band_to_integer` | one | `bands`: table of band text → whole number | Whole numbers pass through; named bands become the given number. |
 | `code_from_template` | one (text) | `template` | Picks digits out of a fixed-format code. `#` keeps a digit, `?` drops a digit, other characters must appear as written. `X##-###` turns `X01-002` into `01002`. |
+| `swap_parts` | one (text) | `separator` | Changes over the two parts of a text: with ", ", "OH, Cleveland" becomes "Cleveland, OH". Text without exactly two parts gives no value. |
 | `whole_number_to_text` | one | none | Writes a whole number as text (`7` and `7.0` become `"7"`). Digit-only text stays as is. A decimal number too large to be exact gives no value. |
 
 When a function cannot make sense of a value it returns nothing, and the import stops or reports the row (by

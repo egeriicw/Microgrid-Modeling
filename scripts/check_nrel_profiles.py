@@ -38,6 +38,8 @@ NOT_END_USES = ("total", "net", "purchased", "pv")
 SHOWN = ("electricity.total", "natural_gas.total", ".heating", "all_fuels.total")
 # Dictionary values the ResStock profile leaves out on purpose: another field says what the shared system is.
 LEFT_OUT = {"Shared Heating", "Shared Cooling"}
+# What ResStock's in.city holds for a home in no place it names. Only these may leave location_place missing.
+NO_NAMED_PLACE = ("In another census Place", "Not in a census Place")
 # Census state codes, given in alphabetical order of the states' names; 03, 07, 14, 43 and 52 are not in use.
 _POSTAL = """AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND
     OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY""".split()
@@ -51,6 +53,7 @@ SECOND_FIELDS = {
         "in.vacancy_status",
         "in.geometry_building_number_units_mf",
         "in.geometry_building_number_units_sfa",
+        "in.city",
     ],
     "comstock": ["in.hvac_cool_type", "in.hvac_combined_type", "in.number_stories"],
 }
@@ -110,6 +113,7 @@ def check(name: str, root: Path, state: str, ontology: Ontology) -> bool:
         _dictionary(release / "enumeration_dictionary.tsv", profile),
         _resstock(table, raw, results) if product == "resstock" else _comstock(table, raw),
     ]
+    _places(table)
     _shares(table, ontology)
     return good and all(checks)
 
@@ -153,7 +157,10 @@ def _report(results: list[ImportResult], linked: list[Concept]) -> bool:
         [
             _verdict("every linked concept is mapped", {c.key for c in linked} <= set(totals)),
             _verdict("no unrecognised, mistyped or out-of-range value", not any(r.report.problems for r in results)),
-            _verdict("no missing value", not any(t["missing"] for t in totals.values())),
+            _verdict(
+                "no missing value (location_place is checked separately)",
+                not any(t["missing"] for concept, t in totals.items() if concept != "location_place"),
+            ),
             _verdict("no energy field without a concept", not unmapped),
         ]
     )
@@ -178,6 +185,9 @@ def _location(table: pd.DataFrame, state: str, folders: list[str | None]) -> boo
         checks.append(
             _rows("location_tract is in location_county", table["location_tract"].str[:5] != table["location_county"])
         )
+    if "location_place" in table:
+        elsewhere = ~table["location_place"].dropna().str.endswith(f", {state}")
+        checks.append(_rows(f"location_place is in {state}", elsewhere))
     return all(checks)
 
 
@@ -227,6 +237,10 @@ def _resstock(table: pd.DataFrame, raw: pd.DataFrame, results: list[ImportResult
             ),
             _rows("dwelling_units has no source exactly for detached and mobile homes", no_count != single),
             _verdict(f"dwelling_units was filled by default in those {no_count.sum()} rows", filled == no_count.sum()),
+            _rows(
+                "location_place is missing exactly where in.city says there is no named place",
+                table["location_place"].isna() != raw["in.city"].isin(NO_NAMED_PLACE),
+            ),
             _rows("dwelling_units is 1 for detached and mobile homes", single & (table["dwelling_units"] != 1)),
         ]
     )
@@ -344,6 +358,16 @@ def _dictionary(path: Path, profile: MappingProfile) -> bool:
             if known and covered - known:
                 print(f"  {rule.concept}: not in NREL's dictionary: {', '.join(map(repr, sorted(covered - known)))}")
     return good
+
+
+def _places(table: pd.DataFrame) -> None:
+    if "location_place" not in table:
+        return
+    named = table["location_place"].astype(object)
+    groups = table.groupby(named.where(named.notna(), "no named place"))["weight"].agg(["size", "sum"])
+    print(f"  rows and weighted units by place ({named.nunique()} named):")
+    for place, (rows, units) in groups.sort_values("sum", ascending=False).iterrows():
+        print(f"    {place}: {rows:.0f} rows, {units:,.0f} units ({units / table['weight'].sum():.2%})")
 
 
 def _shares(table: pd.DataFrame, ontology: Ontology) -> None:
