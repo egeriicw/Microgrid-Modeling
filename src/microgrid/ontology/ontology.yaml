@@ -1,0 +1,533 @@
+# Ontology version 1: the project's common vocabulary of building concepts (docs/stage-1-design.md section 4).
+#
+# Loaded strictly by loader.py. `links` names the fields that carry each concept in NREL's data dictionaries
+# (ResStock 2025 Release 1 and ComStock 2025 Release 3, both AMY2018). How source values become allowed values is
+# decided in the mapping profiles, not here. `bedes` stays empty until a term has been checked against BEDES.
+version: 1
+
+concepts:
+  - key: sector
+    label: Sector
+    dtype: category
+    unit: null
+    allowed_values: [residential, commercial]
+    description: Not a source field. Each NREL product is one sector, so its profile sets a constant.
+
+  - key: building_use
+    label: Building use
+    dtype: category
+    unit: null
+    allowed_values:
+      - single_family_detached
+      - single_family_attached
+      - multifamily_2_to_4
+      - multifamily_5_plus
+      - mobile_home
+      - office
+      - retail
+      - grocery
+      - school
+      - warehouse
+      - health_care
+      - lodging
+      - food_service
+      - other
+    description: The main use of the building. `other` holds uses neither NREL product models.
+    links:
+      resstock: [in.geometry_building_type_recs]
+      comstock: [in.comstock_building_type]
+
+  - key: floor_area
+    label: Floor area
+    dtype: number
+    unit: ft2
+    description: >-
+      ResStock gives the conditioned floor area of one dwelling unit; ComStock gives the total floor area of the
+      building. Multiply by weight before comparing the two.
+    links:
+      resstock: [in.sqft..ft2]
+      comstock: [in.sqft..ft2]
+
+  - key: dwelling_units
+    label: Dwelling units in the building
+    dtype: integer
+    unit: dwelling units
+    description: ResStock fills one field for multifamily and the other for single-family attached buildings.
+    links:
+      resstock: [in.geometry_building_number_units_mf, in.geometry_building_number_units_sfa]
+
+  - key: stories
+    label: Stories above ground
+    dtype: integer
+    unit: stories
+    description: >-
+      In ComStock, in.number_of_stories is only in the full metadata file; in.number_stories is in both files, is
+      text, and has a top value of over_25.
+    links:
+      resstock: [in.geometry_stories]
+      comstock: [in.number_of_stories, in.number_stories]
+
+  - key: year_built
+    label: Year built
+    dtype: integer
+    unit: year
+    description: The year, where a source knows it. ResStock gives only a band; see vintage.
+    links:
+      comstock: [in.year_built]
+
+  - key: vintage
+    label: Construction period
+    dtype: category
+    unit: null
+    allowed_values: [before_1960, 1960s, 1970s, 1980s, 1990s, 2000_or_later]
+    description: >-
+      The finest bands that both NREL products fit without splitting a source band. ResStock and ComStock divide the
+      years before 1960 and after 1999 at different points.
+    links:
+      resstock: [in.vintage]
+      comstock: [in.vintage]
+
+  - key: heating_fuel
+    label: Main heating fuel
+    dtype: category
+    unit: null
+    allowed_values: [electricity, natural_gas, fuel_oil, propane, wood, district_heating, other, none]
+    links:
+      resstock: [in.heating_fuel]
+      comstock: [in.heating_fuel]
+
+  - key: heating_system
+    label: Main heating system
+    dtype: category
+    unit: null
+    allowed_values: [heat_pump, furnace, boiler, electric_resistance, district_heating, other, none]
+    links:
+      resstock: [in.hvac_heating_efficiency]
+      comstock: [in.hvac_heat_type]
+
+  - key: cooling_system
+    label: Main cooling system
+    dtype: category
+    unit: null
+    allowed_values: [central_ac, room_ac, heat_pump, chiller, district_cooling, other, none]
+    description: >-
+      ComStock's in.hvac_cool_type is not linked because its DX value covers both central and room equipment;
+      in.hvac_system_type tells them apart.
+    links:
+      resstock: [in.hvac_cooling_efficiency]
+      comstock: [in.hvac_system_type]
+
+  - key: water_heating_fuel
+    label: Water heating fuel
+    dtype: category
+    unit: null
+    allowed_values: [electricity, natural_gas, fuel_oil, propane, wood, solar_thermal, district_heating, other, none]
+    links:
+      resstock: [in.water_heater_fuel]
+      comstock: [in.service_water_heating_fuel]
+
+  - key: tenure
+    label: Tenure
+    dtype: category
+    unit: null
+    allowed_values: [owner, renter, unknown]
+    description: Residential only. Whether the household owns or rents its dwelling unit.
+    links:
+      resstock: [in.tenure]
+
+  - key: location_state
+    label: State
+    dtype: code
+    unit: null
+    description: Two-letter postal abbreviation.
+    links:
+      resstock: [in.state]
+      comstock: [in.state]
+
+  - key: location_county
+    label: County
+    dtype: code
+    unit: null
+    description: >-
+      Five-digit census code (state, then county). NREL writes counties as GISJOIN identifiers; ResStock's is the first
+      half of in.county_and_puma.
+    links:
+      resstock: [in.county_and_puma]
+      comstock: [in.nhgis_county_gisjoin]
+
+  - key: location_puma
+    label: Census microdata area
+    dtype: code
+    unit: null
+    description: >-
+      Seven-digit code (state, then Public Use Microdata Area). ResStock uses the 2010 areas; ResStock's identifier is
+      the second half of in.county_and_puma.
+    links:
+      resstock: [in.county_and_puma]
+      comstock: [in.nhgis_puma_gisjoin]
+
+  - key: location_tract
+    label: Census tract
+    dtype: code
+    unit: null
+    description: Eleven-digit census code (state, county, tract). ResStock has no tract.
+    links:
+      comstock: [in.nhgis_tract_gisjoin]
+
+  - key: weight
+    label: Weight
+    dtype: number
+    unit: null
+    description: >-
+      How many real ones this row stands for: dwelling units in ResStock, whole buildings in ComStock. Never add the
+      two together as a building count.
+    links:
+      resstock: [weight]
+      comstock: [weight]
+
+families:
+  # One concept per fuel and end use, keyed annual_energy.<fuel>.<end_use>. End uses keep the detail each product
+  # publishes; the two products share a key only where they measure the same thing.
+  - key: annual_energy
+    label: Annual energy
+    dtype: number
+    unit: kWh
+    description: >-
+      Site energy in one year for one row, before weighting. Both products already publish every fuel in kWh. Solar
+      generation (pv) is negative.
+    source_units: {resstock: kwh, comstock: kwh}
+    fuels:
+      - {key: electricity, label: Electricity}
+      - {key: natural_gas, label: Natural gas}
+      - {key: fuel_oil, label: Fuel oil}
+      - {key: propane, label: Propane}
+      - {key: district_heating, label: District heating}
+      - {key: district_cooling, label: District cooling}
+      - {key: other, label: Other fuels}
+      - {key: all_fuels, label: All fuels}
+    end_uses:
+      - {key: total, label: Total}
+      - {key: net, label: Total minus on-site generation}
+      - {key: purchased, label: Bought from the grid}
+      - {key: pv, label: Solar generation}
+      - {key: generators, label: Generators}
+      - {key: heating, label: Space heating}
+      - {key: heating_fans_pumps, label: Heating fans and pumps}
+      - {key: heating_hp_backup, label: Heat pump backup heating}
+      - {key: heating_hp_backup_fans_pumps, label: Heat pump backup fans and pumps}
+      - {key: cooling, label: Space cooling}
+      - {key: cooling_fans_pumps, label: Cooling fans and pumps}
+      - {key: fans, label: Fans}
+      - {key: pumps, label: Pumps}
+      - {key: heat_rejection, label: Heat rejection}
+      - {key: heat_recovery, label: Heat recovery}
+      - {key: mechanical_ventilation, label: Mechanical ventilation}
+      - {key: water_heating, label: Water heating}
+      - {key: water_heating_solar_thermal, label: Solar water heating system}
+      - {key: lighting, label: Lighting}
+      - {key: lighting_interior, label: Interior lighting}
+      - {key: lighting_exterior, label: Exterior lighting}
+      - {key: lighting_garage, label: Garage lighting}
+      - {key: interior_equipment, label: Interior equipment}
+      - {key: plug_loads, label: Plug loads}
+      - {key: refrigeration, label: Commercial refrigeration}
+      - {key: refrigerator, label: Refrigerator}
+      - {key: freezer, label: Freezer}
+      - {key: range_oven, label: Range and oven}
+      - {key: grill, label: Grill}
+      - {key: fireplace, label: Fireplace}
+      - {key: dishwasher, label: Dishwasher}
+      - {key: clothes_washer, label: Clothes washer}
+      - {key: clothes_dryer, label: Clothes dryer}
+      - {key: television, label: Television}
+      - {key: ceiling_fan, label: Ceiling fan}
+      - {key: well_pump, label: Well pump}
+      - {key: pool_heater, label: Pool heater}
+      - {key: pool_pump, label: Pool pump}
+      - {key: spa_heater, label: Hot tub heater}
+      - {key: spa_pump, label: Hot tub pump}
+      - {key: ev_charging, label: Electric vehicle charging}
+    members:
+      - fuel: electricity
+        end_use: total
+        links:
+          resstock: [out.electricity.total.energy_consumption..kwh]
+          comstock: [out.electricity.total.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: net
+        links:
+          resstock: [out.electricity.net.energy_consumption..kwh]
+          comstock: [out.electricity.net.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: purchased
+        links:
+          comstock: [out.electricity.purchased.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: pv
+        links:
+          resstock: [out.electricity.pv.energy_consumption..kwh]
+          comstock: [out.electricity.pv.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heating
+        links:
+          resstock: [out.electricity.heating.energy_consumption..kwh]
+          comstock: [out.electricity.heating.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heating_fans_pumps
+        links:
+          resstock: [out.electricity.heating_fans_pumps.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heating_hp_backup
+        links:
+          resstock: [out.electricity.heating_hp_bkup.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heating_hp_backup_fans_pumps
+        links:
+          resstock: [out.electricity.heating_hp_bkup_fa.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: cooling
+        links:
+          resstock: [out.electricity.cooling.energy_consumption..kwh]
+          comstock: [out.electricity.cooling.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: cooling_fans_pumps
+        links:
+          resstock: [out.electricity.cooling_fans_pumps.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: fans
+        links:
+          comstock: [out.electricity.fans.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: pumps
+        links:
+          comstock: [out.electricity.pumps.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heat_rejection
+        links:
+          comstock: [out.electricity.heat_rejection.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: heat_recovery
+        links:
+          comstock: [out.electricity.heat_recovery.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: mechanical_ventilation
+        links:
+          resstock: [out.electricity.mech_vent.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: water_heating
+        links:
+          resstock: [out.electricity.hot_water.energy_consumption..kwh]
+          comstock: [out.electricity.water_systems.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: water_heating_solar_thermal
+        links:
+          resstock: [out.electricity.hot_water_solar_th.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: lighting_interior
+        links:
+          resstock: [out.electricity.lighting_interior.energy_consumption..kwh]
+          comstock: [out.electricity.interior_lighting.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: lighting_exterior
+        links:
+          resstock: [out.electricity.lighting_exterior.energy_consumption..kwh]
+          comstock: [out.electricity.exterior_lighting.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: lighting_garage
+        links:
+          resstock: [out.electricity.lighting_garage.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: interior_equipment
+        links:
+          comstock: [out.electricity.interior_equipment.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: plug_loads
+        links:
+          resstock: [out.electricity.plug_loads.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: refrigeration
+        links:
+          comstock: [out.electricity.refrigeration.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: refrigerator
+        links:
+          resstock: [out.electricity.refrigerator.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: freezer
+        links:
+          resstock: [out.electricity.freezer.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: range_oven
+        links:
+          resstock: [out.electricity.range_oven.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: dishwasher
+        links:
+          resstock: [out.electricity.dishwasher.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: clothes_washer
+        links:
+          resstock: [out.electricity.clothes_washer.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: clothes_dryer
+        links:
+          resstock: [out.electricity.clothes_dryer.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: television
+        links:
+          resstock: [out.electricity.television.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: ceiling_fan
+        links:
+          resstock: [out.electricity.ceiling_fan.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: well_pump
+        links:
+          resstock: [out.electricity.well_pump.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: pool_heater
+        links:
+          resstock: [out.electricity.pool_heater.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: pool_pump
+        links:
+          resstock: [out.electricity.pool_pump.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: spa_heater
+        links:
+          resstock: [out.electricity.permanent_spa_heat.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: spa_pump
+        links:
+          resstock: [out.electricity.permanent_spa_pump.energy_consumption..kwh]
+      - fuel: electricity
+        end_use: ev_charging
+        links:
+          resstock: [out.electricity.ev_charging.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: total
+        links:
+          resstock: [out.natural_gas.total.energy_consumption..kwh]
+          comstock: [out.natural_gas.total.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: heating
+        links:
+          resstock: [out.natural_gas.heating.energy_consumption..kwh]
+          comstock: [out.natural_gas.heating.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: water_heating
+        links:
+          resstock: [out.natural_gas.hot_water.energy_consumption..kwh]
+          comstock: [out.natural_gas.water_systems.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: lighting
+        links:
+          resstock: [out.natural_gas.lighting.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: interior_equipment
+        links:
+          comstock: [out.natural_gas.interior_equipment.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: range_oven
+        links:
+          resstock: [out.natural_gas.range_oven.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: grill
+        links:
+          resstock: [out.natural_gas.grill.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: fireplace
+        links:
+          resstock: [out.natural_gas.fireplace.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: clothes_dryer
+        links:
+          resstock: [out.natural_gas.clothes_dryer.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: pool_heater
+        links:
+          resstock: [out.natural_gas.pool_heater.energy_consumption..kwh]
+      - fuel: natural_gas
+        end_use: spa_heater
+        links:
+          resstock: [out.natural_gas.permanent_spa_heat.energy_consumption..kwh]
+      - fuel: fuel_oil
+        end_use: total
+        links:
+          resstock: [out.fuel_oil.total.energy_consumption..kwh]
+          comstock: [out.fuel_oil.total.energy_consumption..kwh]
+      - fuel: fuel_oil
+        end_use: generators
+        links:
+          comstock: [out.fuel_oil.generators.energy_consumption..kwh]
+      - fuel: fuel_oil
+        end_use: heating
+        links:
+          resstock: [out.fuel_oil.heating.energy_consumption..kwh]
+          comstock: [out.fuel_oil.heating.energy_consumption..kwh]
+      - fuel: fuel_oil
+        end_use: water_heating
+        links:
+          resstock: [out.fuel_oil.hot_water.energy_consumption..kwh]
+          comstock: [out.fuel_oil.water_systems.energy_consumption..kwh]
+      - fuel: propane
+        end_use: total
+        links:
+          resstock: [out.propane.total.energy_consumption..kwh]
+          comstock: [out.propane.total.energy_consumption..kwh]
+      - fuel: propane
+        end_use: generators
+        links:
+          comstock: [out.propane.generators.energy_consumption..kwh]
+      - fuel: propane
+        end_use: heating
+        links:
+          resstock: [out.propane.heating.energy_consumption..kwh]
+          comstock: [out.propane.heating.energy_consumption..kwh]
+      - fuel: propane
+        end_use: water_heating
+        links:
+          resstock: [out.propane.hot_water.energy_consumption..kwh]
+          comstock: [out.propane.water_systems.energy_consumption..kwh]
+      - fuel: propane
+        end_use: range_oven
+        links:
+          resstock: [out.propane.range_oven.energy_consumption..kwh]
+      - fuel: propane
+        end_use: clothes_dryer
+        links:
+          resstock: [out.propane.clothes_dryer.energy_consumption..kwh]
+      - fuel: district_heating
+        end_use: total
+        links:
+          comstock: [out.district_heating.total.energy_consumption..kwh]
+      - fuel: district_heating
+        end_use: heating
+        links:
+          comstock: [out.district_heating.heating.energy_consumption..kwh]
+      - fuel: district_heating
+        end_use: water_heating
+        links:
+          comstock: [out.district_heating.water_systems.energy_consumption..kwh]
+      - fuel: district_cooling
+        end_use: total
+        links:
+          comstock: [out.district_cooling.total.energy_consumption..kwh]
+      - fuel: district_cooling
+        end_use: cooling
+        links:
+          comstock: [out.district_cooling.cooling.energy_consumption..kwh]
+      - fuel: other
+        end_use: total
+        links:
+          comstock: [out.other_fuel.total.energy_consumption..kwh]
+      - fuel: all_fuels
+        end_use: total
+        links:
+          resstock: [out.site_energy.total.energy_consumption..kwh]
+          comstock: [out.site_energy.total.energy_consumption..kwh]
+      - fuel: all_fuels
+        end_use: net
+        links:
+          resstock: [out.site_energy.net.energy_consumption..kwh]
+          comstock: [out.site_energy.net.energy_consumption..kwh]
