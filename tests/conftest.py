@@ -40,7 +40,7 @@ def minimal_cfg() -> ScenarioConfig:
     cfg = ScenarioConfig(
         name="test",
         rng=RNGConfig(composition_seed=1, archetype_seed=2, perturbation_seed=3),
-        data=DataConfig(upgrade="0", state="DC"),
+        data=DataConfig(upgrade="0", state="DC", require_full_year=False),
         composition=CompositionConfig(
             total_buildings=10,
             method="dirichlet",

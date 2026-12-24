@@ -91,6 +91,7 @@ def _run_single(
         perturbed = perturbation.perturb_building(
             loaded, cfg.perturbation, run_rng.perturbation,
             df_15min=df15, total_col=_get_electricity_col(sel.source), total_scale=scale,
+            require_full_year=cfg.data.require_full_year,
         )
         if "end_use_factors_skipped" in loaded.perturbation_log:
             perturbed.perturbation_log.setdefault(

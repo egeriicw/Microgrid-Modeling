@@ -90,6 +90,7 @@ def perturb_building(
     df_15min: pd.DataFrame | None = None,
     total_col: str = "out.electricity.total.energy_consumption..kwh",
     total_scale: float = 1.0,
+    require_full_year: bool = False,
 ) -> PerturbedProfile:
     """Apply all configured perturbations to one building profile.
 
@@ -114,7 +115,7 @@ def perturb_building(
             from microgrid.community_load.synthetic.loader import resample_to_hourly
 
             df_scaled = apply_end_use_factors(df_15min, factors, total_col, total_scale)
-            hourly = resample_to_hourly(df_scaled, total_col)
+            hourly = resample_to_hourly(df_scaled, total_col, require_full_year)
             log["end_use_factors"] = factors
 
     # --- Temporal shift (applied to hourly profile) ---

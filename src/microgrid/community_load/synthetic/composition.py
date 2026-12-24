@@ -20,6 +20,7 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodComposition,
 )
 from microgrid.community_load.synthetic.config import ScenarioConfig
+from microgrid.community_load.synthetic.loader import parse_unit_count
 from microgrid.community_load.synthetic.multifamily import draw_donors
 
 logger = logging.getLogger(__name__)
@@ -194,7 +195,8 @@ def building_draw_probabilities(pool_ids: list, chars: "pd.DataFrame") -> "np.nd
     import pandas as pd
 
     idx = chars.drop_duplicates("bldg_id").set_index("bldg_id").reindex(pool_ids)
-    n = pd.to_numeric(idx.get("in.geometry_building_number_units_mf"), errors="coerce").fillna(1.0).clip(lower=1.0)
+    n = pd.Series([parse_unit_count(v) or 1.0 for v in idx.get("in.geometry_building_number_units_mf", [None] * len(idx))],
+                  index=idx.index)
     w = pd.to_numeric(idx["weight"], errors="coerce").fillna(1.0) if "weight" in idx else 1.0
     p = (w / n).to_numpy(dtype=float)
     return p / p.sum()
@@ -255,8 +257,9 @@ def sample_buildings(
                     resstock_chars["bldg_id"] == bldg_id,
                     "in.geometry_building_number_units_mf",
                 ].values
-                if len(match) > 0 and not pd.isna(match[0]):
-                    unit_multiplier = float(match[0])
+                n_units = parse_unit_count(match[0]) if len(match) > 0 else None
+                if n_units is not None:
+                    unit_multiplier = n_units
                 elif _is_multifamily(resstock_chars, bldg_id):
                     _warn_missing_units(bldg_id)
 

@@ -61,8 +61,8 @@ def draw_donors(
     Candidates come from `category_ids` (the scenario's already-filtered pool). For each
     bedroom group the strictest match level with at least cfg.min_pool candidates is used;
     the loosest level (first column only) is accepted if it has any candidate; a group with
-    none at all falls back to ignoring bedrooms. Drawing is without replacement when the
-    pool is large enough, otherwise with replacement.
+    none at all falls back to ignoring bedrooms. Drawing is without replacement across the whole
+    building when enough unused apartments exist; repeats occur only once they run out.
     """
     anchor_rows = chars.loc[chars["bldg_id"] == anchor_id]
     if anchor_rows.empty:
@@ -94,7 +94,22 @@ def draw_donors(
             if len(pool) == 0:
                 pool = units["bldg_id"].to_numpy()
         worst = max(worst, level)
-        picks = rng.choice(pool, size=count, replace=len(pool) < count)
+        # Never repeat an apartment already taken by an earlier group (the bedroom fallback can reach
+        # into their pools). Draw from the unused ones; only if they run out, fill the rest with repeats.
+        unused = pool[~np.isin(pool, chosen)]
+        if len(unused) >= count:
+            picks = list(rng.choice(unused, size=count, replace=False))
+        else:
+            picks = list(rng.permutation(unused))
+            used = {int(i): 0 for i in pool}
+            for i in chosen + [int(x) for x in picks]:
+                if i in used:
+                    used[i] += 1
+            for _ in range(count - len(picks)):          # spread forced repeats: always pick a least-used one
+                low = min(used.values())
+                pick = int(rng.choice([i for i, c in used.items() if c == low]))
+                used[pick] += 1
+                picks.append(pick)
         chosen.extend(int(i) for i in picks)
 
     return DonorDraw(donor_ids=tuple(chosen), match_level=worst)

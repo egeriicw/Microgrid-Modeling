@@ -44,7 +44,7 @@ def _load_parquet_cached(path: str) -> pd.DataFrame:
 
 
 @functools.lru_cache(maxsize=None)
-def _hourly_cached(path: str, elec_col: str) -> pd.Series:
+def _hourly_cached(path: str, elec_col: str, require_full_year: bool = False) -> pd.Series:
     """Hourly series for one building file, cached. Reads only the two columns it needs and
     keeps the small hourly Series (not the 15-min frame), so hundreds of donor units stay cheap."""
     try:
@@ -57,7 +57,7 @@ def _hourly_cached(path: str, elec_col: str) -> pd.Series:
             ).to_pandas()
         else:
             raise
-    return resample_to_hourly(df, elec_col)
+    return resample_to_hourly(df, elec_col, require_full_year)
 
 
 def _resolve_parquet_path(
@@ -111,22 +111,70 @@ def apply_mf_unit_multiplier(
     return df
 
 
-def resample_to_hourly(df: pd.DataFrame, elec_col: str) -> pd.Series:
-    """Resample a sub-hourly kWh timeseries to hourly by summing within each hour.
+def parse_unit_count(value: object) -> float | None:
+    """Units in a multifamily building from a characteristics cell, or None when there is no usable count.
 
-    ResStock/ComStock stamp each interval at its END (first row 00:15, last row 00:00 of
-    the next year). Summing those stamps as-is puts the 00:00 interval in the wrong hour,
-    shifts every hour by one interval and yields 8,761 rows. When the first stamp is
-    exactly one step after midnight, shift stamps back one step so each interval is
-    labelled by its start; a full year then resamples to 8,760 hours with 4 intervals each.
+    Real ResStock metadata stores the text 'None' (and sometimes blanks) for non-multifamily rows,
+    and the column can be text throughout, so a bare float() is not safe. Counts below 1 are not counts.
     """
-    df = df.copy()
-    df.index = pd.to_datetime(df["timestamp"])
-    if len(df.index) > 1:
-        step = df.index[1] - df.index[0]
-        if step < pd.Timedelta(hours=1) and df.index[0] - df.index[0].normalize() == step:
-            df.index = df.index - step
-    return df.resample("h")[elec_col].sum()
+    if value is None:
+        return None
+    try:
+        n = float(str(value).strip())
+    except ValueError:
+        return None
+    return n if n == n and n >= 1.0 else None
+
+
+def resample_to_hourly(df: pd.DataFrame, elec_col: str, require_full_year: bool = False) -> pd.Series:
+    """Resample a sub-hourly (or hourly) kWh timeseries to hourly by summing within each hour.
+
+    ResStock/ComStock stamp each interval at its END (first row 00:15, last row 00:00 of the next
+    day or year); other data are stamped at the START (first 00:00, last 23:45). The convention is
+    decided from the first AND last stamps together, never from the first alone:
+      start-stamped: first stamp at midnight and last stamp one step before midnight
+      end-stamped:   first stamp one step after midnight and last stamp at midnight
+    Anything else (a start-stamped file missing its first row, data that stops mid-day) is ambiguous
+    and raises. Spacing must be uniform, so a gap raises rather than turning into a silent zero.
+    End-stamped intervals are shifted back one step so each is labelled by its start; a full year then
+    gives 8,760 hours (8,784 in a leap year). With `require_full_year`, anything else raises.
+    """
+    idx = pd.DatetimeIndex(pd.to_datetime(df["timestamp"]))
+    if len(idx) < 2:
+        raise ValueError("Need at least two timestamps to resample.")
+    steps = pd.Series(idx[1:] - idx[:-1])
+    step = steps.mode().iloc[0]
+    if step <= pd.Timedelta(0) or step > pd.Timedelta(hours=1) or pd.Timedelta(hours=1) % step != pd.Timedelta(0):
+        raise ValueError(f"Timestep {step} does not divide an hour.")
+    off = (steps != step).to_numpy().nonzero()[0]
+    if len(off):
+        i = int(off[0])
+        raise ValueError(
+            f"Irregular timestamps: expected {step} spacing, got {idx[i + 1] - idx[i]} between "
+            f"{idx[i]} and {idx[i + 1]} ({len(off)} irregular step(s))."
+        )
+    first, last = idx[0], idx[-1]
+    day_end = last.normalize() + pd.Timedelta(days=1) - step
+    start_stamped = first == first.normalize() and last == day_end
+    end_stamped = first - first.normalize() == step and last == last.normalize()
+    if start_stamped == end_stamped:     # neither (ambiguous / incomplete days) or both (one-step data)
+        raise ValueError(
+            f"Cannot tell whether timestamps mark interval starts or ends: first {first}, last {last}, "
+            f"step {step}. Expected first=00:00 and last={day_end.time()} (start-stamped), or "
+            f"first={(first.normalize() + step).time()} and last at midnight (end-stamped)."
+        )
+    out = df.copy()
+    out.index = idx - step if end_stamped else idx
+    hourly = out.resample("h")[elec_col].sum()
+    if require_full_year:
+        y = hourly.index[0].year
+        full = pd.date_range(f"{y}-01-01", f"{y}-12-31 23:00", freq="h")
+        if not hourly.index.equals(full):
+            raise ValueError(
+                f"Not a full calendar year: {len(hourly)} hours from {hourly.index[0]} to {hourly.index[-1]} "
+                f"(expected {len(full)} hours from {full[0]})."
+            )
+    return hourly
 
 
 def _get_unit_multiplier(
@@ -144,9 +192,8 @@ def _get_unit_multiplier(
         resstock_chars["bldg_id"] == selection.bldg_id,
         "in.geometry_building_number_units_mf",
     ].values
-    if len(match) > 0 and not pd.isna(match[0]):
-        return float(match[0])
-    return 1.0
+    n = parse_unit_count(match[0]) if len(match) > 0 else None
+    return n if n is not None else 1.0
 
 
 def load_and_scale_profile(
@@ -171,7 +218,7 @@ def load_and_scale_profile(
             path = _resolve_parquet_path(
                 donor, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state
             )
-            unit = _hourly_cached(str(path), elec_col)
+            unit = _hourly_cached(str(path), elec_col, cfg.data.require_full_year)
             hourly = unit if hourly is None else add_profiles(hourly, unit, f"donor unit {donor}")
         hourly = hourly.copy()
     else:
@@ -183,7 +230,7 @@ def load_and_scale_profile(
             cfg.data.state,
         )
         df = apply_mf_unit_multiplier(df, selection.unit_multiplier, building_type, elec_col)
-        hourly = resample_to_hourly(df, elec_col)
+        hourly = resample_to_hourly(df, elec_col, cfg.data.require_full_year)
     annual_kwh = float(hourly.sum())
 
     return PerturbedProfile(

@@ -45,7 +45,7 @@ downloaded from the OEDI bucket (metadata: `.../metadata_and_annual_results/by_s
 timeseries: `.../timeseries_individual_buildings/by_state/upgrade=0/state=DC/<bldg_id>-0.parquet`, ~6 MB each).
 
 - **Files are one apartment each.** All 799 DC multifamily rows have the identical `weight` (253.9); `bldg_id` is one dwelling unit.
-- **Timestamps are end-stamped** (first 00:15, last 2019-01-01 00:00, 35,040 rows). The loader gives 8,760 hourly rows starting 2018-01-01 00:00.
+- **Timestamps are end-stamped** (first 00:15, last 2019-01-01 00:00, 35,040 rows). The loader gives 8,760 hourly rows starting 2018-01-01 00:00, and rejects files whose convention is ambiguous, whose spacing is irregular, or (with `data.require_full_year`, default on) that are not one whole calendar year.
 - **Diversity.** Mean peak of N random units / (N x mean unit peak), 300 draws:
 
 | Pool | N=2 | N=5 | N=10 | N=24 |

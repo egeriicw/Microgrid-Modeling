@@ -151,6 +151,7 @@ class DataConfig:
     resstock_timeseries_dir: str = "../data/input/resstock/timeseries_individual_buildings"
     comstock_timeseries_dir: str = "../data/input/comstock/timeseries_individual_buildings"
     background_dir: str = "../data/background"
+    require_full_year: bool = True    # reject building files that are not one whole calendar year
 
 
 # ---------------------------------------------------------------------------
