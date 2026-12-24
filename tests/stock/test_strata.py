@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 
 from microgrid.stock import MISSING, TOTAL, StockError, StockTable, format_summary, summarize, write_summary
+from microgrid.stock.design import SAMPLE_DESIGNS
 from tests.stock.helpers import AREA, ELEC, GAS, SAMPLE_FIELDS, figure, stock
 from tests.stock.test_output import homes, line, provenance
 
@@ -22,7 +23,7 @@ USE = "building_use"
 REGION, SIZE = SAMPLE_FIELDS
 TYPE = "in.comstock_building_type"
 FIXED = "fixed by NREL's allocation (no sampling range)"
-NO_ALLOCATION = "no range: floor_area or NREL's allocation is not in the table"
+NO_ALLOCATION = "no range: floor area or NREL's sampling fields are missing in some rows"
 
 
 def model(name, area, size, intensity, **columns):
@@ -194,36 +195,41 @@ def test_a_group_of_one_model_adds_no_variation():
 
 
 def test_the_share_that_rests_on_single_models_is_reported_per_figure_and_in_a_note():
+    """The single model counts whole and the group of three by a third: (100 + 300 / 3) of 400 ft2, and so on."""
     s = run([*THREE, alone(100)])  # 100 of 400 ft2; 300 of 1200 kWh; 4 of 21.5 buildings
     for name, measure, share in (
-        ("total", AREA, 0.25),
-        ("total", ELEC, 0.25),
-        ("count", None, 4 / 21.5),
-        ("mean", ELEC, 0.25),  # the larger of the two parts of a division
-        ("share_of_count", None, 4 / 21.5),
+        ("total", AREA, 0.5),
+        ("total", ELEC, 0.5),
+        ("count", None, (4 + 17.5 / 3) / 21.5),
+        ("mean", ELEC, 0.5),  # the larger of the two parts of a division
+        ("share_of_count", None, (4 + 17.5 / 3) / 21.5),
     ):
         assert figure(s, name, measure)["single_model_share"] == pytest.approx(share), name
-    (note,) = [n for n in s.notes if "with one model" in n]
-    assert note.startswith("25% of floor area rests on strata with one model; its sampling variation is not captured.")
-    assert "25% of annual_energy.electricity.total" in note
-    (note,) = [n for n in run(THREE).notes if "with one model" in n]
-    assert note.startswith("0% of floor area rests on strata with one model")
+    (note,) = [n for n in s.notes if "single model" in n]
+    assert note == (
+        "25% of floor area and 25% of electricity comes from groups with a single model. The ranges leave out its "
+        "variation, so they are somewhat too narrow."
+    )
+    assert not [n for n in run(THREE).notes if "single model" in n]
 
 
-@pytest.mark.parametrize("area, limit, marked", [(30, 0.1, False), (40, 0.1, True), (40, 0.2, False), (100, 0.2, True)])
+FOUR = [*THREE, model("d", 100, 20, 3)]  # a group too large to count as small
+
+
+@pytest.mark.parametrize("area, limit, marked", [(40, 0.1, False), (50, 0.1, True), (50, 0.2, False), (150, 0.2, True)])
 def test_a_figure_above_the_limit_is_marked_and_keeps_its_range(area, limit, marked):
-    s = run([*THREE, alone(area)], max_single_model_share=limit)
+    s = run([*FOUR, alone(area)], max_single_model_share=limit)
     row = figure(s, "total", ELEC)
     assert bool(row["range_too_narrow"]) is marked and row["low"] < row["high"]
     assert not figure(s, "total", AREA)["range_too_narrow"]  # fixed by the allocation, so nothing is missing
-    withheld = run([*THREE, alone(area)], max_single_model_share=limit, min_models=30)
+    withheld = run([*FOUR, alone(area)], max_single_model_share=limit, min_models=30)
     assert not withheld.table["range_too_narrow"].any()
-    text = format_summary(s, provenance("comstock", 4))
-    assert ("too narrow" in line(text, f"{ELEC}: total", "(all)")) is marked
+    text = format_summary(s, provenance("comstock", 5))
+    assert ("too narrow: about" in line(text, f"{ELEC}: total", "(all)")) is marked
 
 
 def test_the_mark_is_per_group():
-    rows = [r | {USE: "office"} for r in THREE] + [alone(50) | {USE: "retail"}]
+    rows = [r | {USE: "office"} for r in FOUR] + [alone(50) | {USE: "retail"}]
     s = run(rows, by=(USE,), max_single_model_share=0.2)
     marks = [figure(s, "total", ELEC, building_use=u)["range_too_narrow"] for u in ("office", "retail", TOTAL)]
     assert marks == [False, True, False]
@@ -311,7 +317,7 @@ def test_resstock_ranges_are_what_they_were():
         assert (row["low"], row["high"]) == pytest.approx(expected, rel=1e-14), (use, name)
     assert s.table["single_model_share"].isna().all() and not s.table["range_too_narrow"].any()
     assert s.method["name"] == "whole models" and "strata" not in s.method
-    assert not any("with one model" in n for n in s.notes)
+    assert not any("single model" in n for n in s.notes)
 
 
 # --- subsets ------------------------------------------------------------------------------------------------------------
@@ -323,9 +329,10 @@ def test_a_subset_forms_its_own_groups_and_says_that_models_are_regional():
     )
     t = pd.concat([t, t.assign(location_county="24005")], ignore_index=True)
     whole = StockTable(t, provenance("comstock", len(t)), ())
-    regional = "Regional models weighted to this place's floor area; not simulated for local weather or construction."
+    regional = SAMPLE_DESIGNS["comstock"].regional_note
+    assert "not simulated for local weather or construction" in regional
     part = summarize(whole.in_counties(["24001"]), measures=[ELEC], min_models=1, resamples=5000)
-    assert regional in part.notes and regional not in summarize(whole).notes
+    assert regional in part.notes and regional in summarize(whole).notes
     row = figure(part, "total", ELEC)
     assert (row["value"], row["low"], row["high"]) == pytest.approx((900, 400, 1400))
     assert (part.method["strata"], part.method["single_model_strata"]) == (1, 0)
@@ -356,7 +363,7 @@ def test_fixed_floor_area_is_printed_as_such():
     for group in ("office", "warehouse", "(all)"):
         assert FIXED in line(text, f"{AREA}: total", group)
         assert " to " in line(text, "count", group) and " to " in line(text, f"{ELEC}: total", group)
-    assert "resampled only within the same sampling region, building type and size" in text
+    assert "fills it with models of the same region, building type and size" in text
 
 
 def test_a_count_of_buildings_of_one_size_is_fixed_too():
@@ -372,7 +379,8 @@ def test_the_method_and_its_parameters_are_recorded(tmp_path):
     assert method["allocation_fields"] == ["location_tract", TYPE, SIZE]
     assert (method["resampled"], method["held_fixed"]) == ("model_id", "floor_area")
     assert (method["strata"], method["single_model_strata"], method["max_single_model_share"]) == (2, 1, 0.3)
-    assert method["single_model_share"][AREA] == pytest.approx(0.25)
+    assert method["single_model_share"][AREA] == pytest.approx(0.5)
+    assert method["one_model_strata_share"][AREA] == pytest.approx(0.25)
     write_summary(s, provenance("comstock", 4), tmp_path / "o.json")
     assert json.loads((tmp_path / "o.json").read_text())["method"] == method
 

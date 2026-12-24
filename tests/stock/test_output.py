@@ -50,7 +50,7 @@ def test_the_words_of_the_review_are_used():
         "the accuracy of the figure."
     ) in text
     headers = [x for x in text.splitlines() if "range (sampling only)" in x]
-    assert len(headers) == 5 and not any(" rows  " in h or h.split("models")[0].endswith("rows ") for h in headers)
+    assert len(headers) == 6 and not any(" rows  " in h or h.split("models")[0].endswith("rows ") for h in headers)
 
 
 def test_a_count_that_cannot_vary_is_called_fixed_and_the_share_of_all_is_empty():
