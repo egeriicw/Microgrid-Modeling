@@ -58,6 +58,7 @@ def test_units_state_the_basis():
         "kWh",
         "kWh per dwelling unit",
         "kWh per ft2",
+        "share of kWh",
     }
     shops = [{"model_id": "1", "weight": 2.0, USE: "office", AREA: 10.0, ELEC: 1.0}]
     s = run(shops, product="comstock")
@@ -441,10 +442,10 @@ def test_only_the_floor_area_of_the_whole_has_no_width_where_the_design_fixes_it
     t = s.table
     assert set(t["range"]) == {"sampling only"}
     fixed = (t["figure"] == "total") & (t["measure"] == AREA) & (t[USE] == TOTAL)
-    fixed |= (t["figure"] == "share_of_count") & (t[USE] == TOTAL)
+    fixed |= t["figure"].isin(["share_of_count", "share_of_total"]) & (t[USE] == TOTAL)
     assert (t.loc[fixed, "low"] == t.loc[fixed, "high"]).all() and (t.loc[~fixed, "low"] < t.loc[~fixed, "high"]).all()
     assert any(
-        n.startswith("ComStock: NREL's files show floor area set in advance for each census tract") for n in s.notes
+        n.startswith("ComStock: NREL starts from the floor area of the buildings in each census tract") for n in s.notes
     )
 
 

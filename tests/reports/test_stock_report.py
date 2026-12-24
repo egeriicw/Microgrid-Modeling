@@ -95,7 +95,7 @@ def test_the_tables_cover_every_grouping_asked_for(reports):
 def test_floor_area_comes_before_the_building_count(reports):
     tables = [b for b in section(reports["city"], 4)["blocks"] if b["type"] == "table"]
     for t in tables[1:]:
-        assert t["columns"][1].startswith("Floor area") and t["columns"][2].startswith("Buildings")
+        assert t["columns"][1:4] == ["Floor area, million ft2", "Share of floor area", "Buildings"]
     assert tables[0]["rows"][0][0].startswith("Floor area") and "count" in reports["city"].markdown
 
 
@@ -310,7 +310,7 @@ def test_a_city_is_selected_by_name_and_by_tract(reports):
     assert match == {"both": 41, "only_2010": 40, "only_2020": 40, "neither": 75, "missing": 0}
     assert selection["commercial"]["rows"] == 121
     text = reports["city"].markdown.split("## 5.")[1].split("## 6.")[0]
-    assert all(words in text for words in ("Bethesda, MD", "both censuses", "41", "Regional models weighted"))
+    assert all(words in text for words in ("Bethesda, MD", "both censuses", "41", "Models come from a region"))
 
 
 def test_a_county_and_a_state(reports):
@@ -318,7 +318,29 @@ def test_a_county_and_a_state(reports):
     assert (county["homes"]["rows"], county["commercial"]["rows"]) == (60, 161)
     assert "24031" in county["homes"]["how"] and "tract_match" not in county["commercial"]
     assert (state["homes"]["rows"], state["commercial"]["rows"]) == (80, 196)
-    assert "Regional models weighted" not in reports["state"].markdown
+    note = "Models come from a region that can be larger than this place, and many were simulated elsewhere."
+    assert all(note in reports[kind].markdown.split("## 5.")[1].split("## 6.")[0] for kind in KINDS)
+
+
+def test_the_share_of_floor_area_is_in_every_commercial_table(reports):
+    tables = [b for b in section(reports["county"], 4)["blocks"] if b["type"] == "table"]
+    assert not any("Share" in row[0] for row in tables[0]["rows"])  # of all buildings together it is always 100%
+    for t in tables[1:]:
+        shares = [row[2] for row in t["rows"]]
+        assert {(c["source"]["figure"], c["source"]["measure"]) for c in shares} == {("share_of_total", "floor_area")}
+        assert shares[-1]["text"] == "100%" and shares[-1]["marks"] == []
+        assert sum(c["value"] for c in shares[:-1]) == pytest.approx(1)
+        assert all("%" in c["text"] for c in shares)
+    by_use = [row[2] for row in tables[1]["rows"]]
+    assert any(c["text"].endswith("(fixed)") for c in by_use[:-1])
+
+
+def test_tables_by_heating_fuel_and_system_say_that_their_ranges_are_too_wide(reports):
+    for t in (b for b in section(reports["county"], 4)["blocks"] if b["type"] == "table"):
+        said = any("too wide, often by 1.5 to 3 times" in n for n in t["notes"])
+        assert said is ("heating" in t["title"]), t["title"]
+    for t in (b for b in section(reports["county"], 3)["blocks"] if b["type"] == "table"):
+        assert not any("too wide" in n for n in t["notes"])
 
 
 def test_a_city_that_resstock_does_not_name_falls_back_to_its_county(reports):

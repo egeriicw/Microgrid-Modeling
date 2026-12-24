@@ -66,10 +66,10 @@ def test_json_carries_provenance_and_method(go, tmp_path):
 
 
 def test_the_limit_for_single_models_can_be_set(go):
-    """Both models are in one stratum, so nothing rests on a single one; a county with one model rests on it whole."""
+    """Both models are in one stratum, which leaves out half of its variation; a county with one model leaves out all."""
     options = ("--measure", "annual_energy.electricity.total", "--min-models", 1, "--county", "24001")
-    assert "too narrow: 100% rests on single models" in go(*options)[1]
-    assert "too narrow" not in go(*options, "--max-single-model-share", 1)[1]
+    assert "too narrow: about 100% of its variation is missing (groups of 3 models or fewer)" in go(*options)[1]
+    assert "too narrow: about" not in go(*options, "--max-single-model-share", 1)[1]
     code, _, err = go(*options, "--max-single-model-share", 2)
     assert code == 2 and "max_single_model_share" in err
 

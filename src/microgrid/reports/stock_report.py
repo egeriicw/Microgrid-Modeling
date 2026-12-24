@@ -28,9 +28,10 @@ from microgrid.stock import (
     summarize,
 )
 from microgrid.stock.design import SAMPLE_DESIGNS
+from microgrid.stock.summary import SHARES
 
 TITLE = "Building stock report"
-FORMAT = 1  # of the data; raise it when a key changes its meaning
+FORMAT = 2  # of the data; raise it when a key changes its meaning (2: single_model_share counts groups of 2 and 3)
 RELEASES = {"homes": ("resstock", "2025_release_1"), "commercial": ("comstock", "2025_release_3")}
 WEATHER = "amy2018"
 NAMES = {"homes": "Homes", "commercial": "Commercial buildings"}
@@ -51,6 +52,7 @@ COLUMNS: dict[str, tuple[tuple[str, str, str | None], ...]] = {
     ),
     "commercial": (
         ("Floor area, million ft2", "total", _AREA),
+        ("Share of floor area", "share_of_total", _AREA),
         ("Buildings", "count", None),
         ("Electricity, GWh", "total", _ELEC),
         ("Gas, GWh", "total", _GAS),
@@ -246,7 +248,9 @@ def _select(
     column = tables["commercial"].table["location_tract"]
     commercial = _Selected(
         tables["commercial"].subset(
-            column.isin(tracts.either), f"only census tracts of {where.name}, as drawn in the 2010 or the 2020 census"
+            column.isin(tracts.either),
+            f"only census tracts of {where.name}, as drawn in the 2010 or the 2020 census",
+            kind="place",
         ),
         rows["commercial"],
         f"by census tract: the tracts listed for {where.name}. The list has the codes of both censuses, 2010 and 2020, "
@@ -275,7 +279,7 @@ def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -
         how = f"by county: census county {listed}, because ResStock has no homes under the name {where.name}"
         area = Place(where.key, f"census county {listed}", counties=counties)
         return _Selected(stock.in_counties(counties), rows, how, (caution,)), area
-    chosen = stock.subset(named, f"only homes in the city or town {where.name}")
+    chosen = stock.subset(named, f"only homes in the city or town {where.name}", kind="place")
     elsewhere = sorted(set(chosen.table["location_county"].astype(object)) - set(counties))
     cautions: tuple[str, ...] = ()
     if elsewhere:
@@ -322,10 +326,13 @@ class _Maker:
     def part(self, part: str) -> list[Block]:
         blocks = self._homes_first() if part == "homes" else []
         columns = COLUMNS[part]
-        rows = [[heading, self._cell(part, None, figure, measure, None)] for heading, figure, measure in columns]
-        if part == "homes":
-            rows = rows[1:]  # the share of all homes is always 100%
+        rows = [
+            [heading, self._cell(part, None, figure, measure, None)]
+            for heading, figure, measure in columns
+            if figure not in SHARES  # of all together it is always 100%
+        ]
         notes = self._scale_note() if part == "homes" else []
+        too_wide = SAMPLE_DESIGNS[RELEASES[part][0]].too_wide_note
         blocks.append(table(f"{NAMES[part]}, all together", ["", "Figure (range)"], rows, notes))
         for by in GROUPINGS[part]:
             summary = self.summaries[part][by]
@@ -342,7 +349,7 @@ class _Maker:
                         ]
                         for group in groups
                     ],
-                    notes,
+                    [*notes, *([too_wide] if too_wide in summary.notes else [])],
                 )
             )
         blocks.append(text("Notes from the calculation:"))
@@ -474,17 +481,7 @@ def _selection_blocks(
         )
         shown = [[what, f"{n:,}"] for what, n in lines]
         blocks.append(table("Commercial rows of the state against the tract list", ["", "Rows"], shown, [note]))
-    if summaries["commercial"][None].filters:
-        blocks.append(text(f"Commercial buildings of part of a state: {_regional_note(summaries['commercial'][None])}"))
-    return blocks
-
-
-def _regional_note(summary: Summary) -> str:
-    """The product's own note on part of a table, as the summary gives it."""
-    note = SAMPLE_DESIGNS[RELEASES["commercial"][0]].subset_note
-    if note not in summary.notes:
-        raise AssertionError("the summary of part of a state does not carry the note on regional models")
-    return note
+    return [*blocks, text(f"Commercial buildings: {SAMPLE_DESIGNS[RELEASES['commercial'][0]].regional_note}")]
 
 
 def _withheld_blocks(withheld: list[dict[str, Any]], maker: _Maker) -> list[Block]:

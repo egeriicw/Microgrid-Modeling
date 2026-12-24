@@ -12,7 +12,8 @@ from typing import Any
 import pandas as pd
 
 from microgrid.stock import Summary
-from microgrid.stock.summary import SAMPLING_ONLY, TOO_FEW
+from microgrid.stock.output import fixed_by_allocation, no_range_reason, too_narrow_reason
+from microgrid.stock.summary import SAMPLING_ONLY, SHARES
 
 ROUNDING_RULE = (
     "Figures are rounded to three significant digits, or to fewer where the range is wide: the last digit shown is "
@@ -55,10 +56,10 @@ def figure_cell(
     if factor is not None:
         values = {k: None if v is None else v * factor for k, v in values.items()}
     unit, divisor = _SHOWN.get((str(row["unit"]), figure == "total"), (str(row["unit"]), 1.0))
-    if figure == "share_of_count":
+    if figure in SHARES:
         unit, divisor = "%", 0.01
     whole = group is None or group == _whole(summary)
-    marks = [] if figure == "share_of_count" and whole else _marks(row, summary)
+    marks = [] if figure in SHARES and whole else _marks(row, summary)
     cell: dict[str, Any] = {
         "text": _text(values, unit, divisor, _is_fixed(row, summary), [m["kind"] for m in marks]),
         **values,
@@ -67,7 +68,7 @@ def figure_cell(
         "marks": marks,
         "source": source,
     }
-    if figure == "share_of_count" and whole:
+    if figure in SHARES and whole:
         cell["text"] = "100%"
     if factor is not None:
         cell["scaled_by"] = factor
@@ -98,13 +99,11 @@ def _marks(row: pd.Series, summary: Summary) -> list[dict[str, str]]:
     """Why the range is withheld, or marked, in the words of ``microgrid.stock.format_summary``."""
     marks = []
     if row["range"] != SAMPLING_ONLY:
-        few = f"no range: fewer than {summary.method['min_models']} models"
-        marks.append({"kind": NO_RANGE, "reason": few if row["range"] == TOO_FEW else str(row["range"])})
+        marks.append({"kind": NO_RANGE, "reason": no_range_reason(row, summary.method)})
     if row["carried_by_few_models"]:
         marks.append({"kind": FEW_MODELS, "reason": "carried by few models"})
     if row["range_too_narrow"]:
-        reason = f"too narrow: {row['single_model_share']:.0%} rests on single models"
-        marks.append({"kind": TOO_NARROW, "reason": reason})
+        marks.append({"kind": TOO_NARROW, "reason": too_narrow_reason(row)})
     return marks
 
 
@@ -114,7 +113,7 @@ def _is_fixed(row: pd.Series, summary: Summary) -> bool:
         return False
     if row["figure"] == "count":
         return True
-    return "held_fixed" in summary.method and row["figure"] == "total" and row["measure"] == "floor_area"
+    return "held_fixed" in summary.method and fixed_by_allocation(row)
 
 
 def _text(values: dict[str, float | None], unit: str, divisor: float, fixed: bool, kinds: list[str]) -> str:

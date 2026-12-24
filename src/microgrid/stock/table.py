@@ -32,11 +32,12 @@ from microgrid.datasets.oedi import (
 from microgrid.mapping import ImportReport, ImportResult, MappingError, MappingProfile, import_file
 from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
 from microgrid.ontology import Ontology, load_ontology
-from microgrid.stock.design import SAMPLE_DESIGNS
+from microgrid.stock.design import SAMPLE_DESIGNS, SampleDesign
 from microgrid.stock.errors import StockError
 
 SOURCE_COLUMNS = ("product", "release", "weather")  # not concepts: they say which dataset a row is from
 ESTIMATED = "__estimated"
+PLACE, MODEL = "place", "model"  # what a subset can go by (``StockTable.subset``)
 _NAMES_SHOWN = 5
 
 
@@ -77,24 +78,51 @@ class Provenance:
 
 
 @dataclass(frozen=True)
+class RangeBasis:
+    """What ranges must know about the rows that a subset left out, where NREL allocated floor area (``design.py``).
+
+    ``table`` holds the rows of the place, before any were left out by a property of the models, and ``kept`` says which
+    of them are left. Both are None if none were. ``known`` is false if some were left out in a way that follows neither
+    places nor models, so that no range can be given. ``too_wide``: rows were left out by a concept that the design
+    names in ``too_wide_by``.
+    """
+
+    table: pd.DataFrame | None = None
+    kept: np.ndarray | None = None
+    known: bool = True
+    too_wide: bool = False
+
+
+@dataclass(frozen=True)
 class StockTable:
     """``table`` has one row per source row, in ontology terms. Every concept column is followed by a true/false column
     ``<concept>__estimated``, and the columns ``product``, ``release`` and ``weather`` say where the row is from. A
     product may also have columns of its own under the source's names (``design.py``); they are not concepts.
 
-    ``reports`` holds the import report of each file, in the order of ``provenance.files``.
+    ``reports`` holds the import report of each file, in the order of ``provenance.files``. ``range_basis`` is kept by
+    ``subset`` and ``in_counties``.
     """
 
     table: pd.DataFrame
     provenance: Provenance
     reports: tuple[ImportReport, ...]
+    range_basis: RangeBasis = RangeBasis()
 
-    def subset(self, mask: Any, description: str) -> StockTable:
+    def subset(self, mask: Any, description: str, *, kind: str | None = None) -> StockTable:
         """The rows where ``mask`` is true, as a stock table that says so in every output.
 
         ``mask`` holds one true or false per row, such as ``stock.table["vintage"] == "1970s"``. ``description`` says in
         plain words which rows are kept. The import reports still describe the whole files.
+
+        ``kind`` matters for the ranges of ComStock. In a subset by "place", NREL set the floor area in advance. In one
+        by a property of the "model", such as its vintage, it did not: the ranges are those of the same group in a
+        breakdown of the table. A mask that does not fit the ``kind`` given is refused. Without ``kind`` it is read off
+        the mask: by place if it keeps all rows of a place or none, by model if it keeps all rows of a model or none. If
+        it does neither, or both, the subset has figures but no ranges. For a place and a property, take two steps, the
+        place first.
         """
+        if kind not in (None, PLACE, MODEL):
+            raise StockError(f"the kind of a subset is {PLACE!r}, {MODEL!r} or None, not {kind!r}")
         if not isinstance(description, str) or not description.strip():
             raise StockError("a subset needs a description of which rows it keeps")
         if isinstance(mask, pd.Series) and not mask.index.equals(self.table.index):
@@ -102,15 +130,46 @@ class StockTable:
         keep = pd.Series(np.asarray(mask, dtype=object).ravel())
         if len(keep) != len(self.table) or not keep.map(lambda v: isinstance(v, bool | np.bool_)).all():
             raise StockError(f"the mask must hold true or false for each of the {len(self.table)} rows")
-        table = self.table[keep.to_numpy(dtype=bool)].reset_index(drop=True)
+        kept = keep.to_numpy(dtype=bool)
+        return self._keep(kept, description, self._basis_after(kept, kind))
+
+    def _keep(self, kept: np.ndarray, description: str, basis: RangeBasis) -> StockTable:
+        table = self.table[kept].reset_index(drop=True)
         if not len(table):
             raise StockError(f"no rows are left: {description}")
         provenance = replace(self.provenance, filters=(*self.provenance.filters, description.strip()))
-        return replace(self, table=table, provenance=provenance)
+        return replace(self, table=table, provenance=provenance, range_basis=basis)
+
+    def _basis_after(self, kept: np.ndarray, kind: str | None) -> RangeBasis:
+        """What ranges must know once only the rows ``kept`` are left."""
+        basis, design = self.range_basis, SAMPLE_DESIGNS.get(self.provenance.product, SampleDesign())
+        if not design.floor_area_allocated or not basis.known or kept.all():
+            return basis
+        places = [c for c in map(str, self.table) if c.startswith("location_") and not c.endswith(ESTIMATED)]
+        by = {PLACE: _follows(self.table, kept, places), MODEL: _follows(self.table, kept, ["model_id"])}
+        if kind is not None and not by[kind]:
+            what = "place" if kind == PLACE else "a property of the models"
+            raise StockError(f"the mask is not by {what}: it splits the rows of a {kind}")
+        if kind is None and by[PLACE] != by[MODEL]:
+            kind = PLACE if by[PLACE] else MODEL
+        if kind == MODEL:
+            if basis.table is None or basis.kept is None:
+                everything = replace(basis, table=self.table, kept=kept)
+            else:
+                left = basis.kept.copy()
+                left[left] = kept
+                everything = replace(basis, kept=left)
+            steered = [c for c in design.too_wide_by if c in self.table]
+            return replace(everything, too_wide=basis.too_wide or any(_follows(self.table, kept, [c]) for c in steered))
+        if kind == PLACE and basis.table is None:
+            return basis
+        # Not known, or a place whose tracts without any of the models still left cannot be told from the mask.
+        return RangeBasis(known=False)
 
     def in_counties(self, codes: Sequence[str]) -> StockTable:
         """The rows of these counties, by five-digit census code. A code without rows is refused."""
         found = self.table["location_county"].astype(object)
+        basis = self.range_basis
         if isinstance(codes, str) or not codes:
             raise StockError(f"give a list of county codes, not {codes!r}")
         absent = sorted(set(codes) - set(found))
@@ -118,7 +177,10 @@ class StockTable:
             known = _some(sorted(set(found.dropna())))
             raise StockError(f"no rows for county {absent}; {self.provenance.state} has {known}")
         wanted = sorted(set(codes))
-        return self.subset(found.isin(wanted), f"only census county {', '.join(wanted)}")
+        if basis.table is not None and basis.kept is not None:  # models were left out before; the place holds them all
+            here = basis.table["location_county"].isin(wanted).to_numpy(dtype=bool)
+            basis = replace(basis, table=basis.table[here].reset_index(drop=True), kept=basis.kept[here])
+        return self._keep(found.isin(wanted).to_numpy(dtype=bool), f"only census county {', '.join(wanted)}", basis)
 
     def combined_report(self) -> dict[str, Any]:
         """The import reports of all files, added up."""
@@ -136,6 +198,15 @@ class StockTable:
             "rows_out": sum(r.rows_out for r in self.reports),
             "concepts": concepts,
         }
+
+
+def _follows(table: pd.DataFrame, kept: np.ndarray, columns: list[str]) -> bool:
+    """Whether the rows with the same values in ``columns`` are all kept or all left out."""
+    if not columns or any(c not in table for c in columns):
+        return False
+    group = table.groupby(columns, dropna=False, observed=True, sort=False).ngroup().to_numpy()
+    rows, left = np.bincount(group), np.bincount(group, weights=kept)
+    return bool(((left == 0) | (left == rows)).all())
 
 
 def build_stock_table(

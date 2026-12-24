@@ -11,8 +11,9 @@ from typing import Any
 
 import pandas as pd
 
+from microgrid.stock.design import SAMPLE_DESIGNS
 from microgrid.stock.errors import StockError
-from microgrid.stock.summary import SAMPLING_ONLY, TOO_FEW, TOTAL, Summary
+from microgrid.stock.summary import LEFT_OUT, SAMPLING_ONLY, SHARES, TOO_FEW, TOTAL, UNDEFINED, Summary
 from microgrid.stock.table import Provenance
 
 FORMATS = (".csv", ".json")
@@ -67,7 +68,11 @@ def _notes(summary: Summary, provenance: Provenance) -> list[str]:
         notes.insert(
             0,
             f"{summary.method['rows']:,} rows were summarised but the files have {whole:,}, and the reason was not "
-            "recorded. These are not figures for the whole state.",
+            "recorded. These are not figures for the whole state."
+            + (
+                " The ranges may be too narrow, because it is not known which models could have been drawn."
+                * SAMPLE_DESIGNS[provenance.product].floor_area_allocated
+            ),
         )
     return notes
 
@@ -79,27 +84,43 @@ def _number(v: float) -> str:
 
 
 def _range(row: pd.Series, method: dict[str, Any], whole: bool) -> str:
-    if row["figure"] == "share_of_count" and whole:
+    if row["figure"] in SHARES and whole:
         return ""  # always 1
-    if row["range"] == TOO_FEW:
-        return f"no range: fewer than {method['min_models']} models"
     if row["range"] != SAMPLING_ONLY:
-        return str(row["range"])
+        return no_range_reason(row, method)
     text = _ends(row, "held_fixed" in method)
     if row["range_too_narrow"]:
-        text += f"; too narrow: {row['single_model_share']:.0%} rests on single models"
+        text += f"; {too_narrow_reason(row)}"
     return text
+
+
+def no_range_reason(row: pd.Series, method: dict[str, Any]) -> str:
+    """Why a figure has no range, in words."""
+    if row["range"] == TOO_FEW:
+        return f"no range: fewer than {method['min_models']} models"
+    return "no range: it cannot be worked out in every repeat" if row["range"] == UNDEFINED else str(row["range"])
+
+
+def too_narrow_reason(row: pd.Series) -> str:
+    """Why a figure is marked ``range_too_narrow``, in words."""
+    share = row["single_model_share"]
+    return f"too narrow: about {share:.0%} of its variation is missing (groups of {max(LEFT_OUT)} models or fewer)"
+
+
+def fixed_by_allocation(row: pd.Series) -> bool:
+    """Whether this is a floor area, or a share of it, that NREL set in advance, given that floor area is held."""
+    return row["figure"] in ("total", "share_of_total") and row["measure"] == "floor_area" and row["low"] == row["high"]
 
 
 def _ends(row: pd.Series, allocated: bool) -> str:
     if row["low"] == row["high"] and not row["range_too_narrow"]:
-        if allocated and (row["figure"] == "count" or (row["figure"] == "total" and row["measure"] == "floor_area")):
+        if allocated and (row["figure"] == "count" or fixed_by_allocation(row)):
             return "fixed by NREL's allocation (no sampling range)"
         if not allocated and row["figure"] == "count":
             return "fixed by NREL's weights (no sampling range)"
     text = f"{_number(row['low'])} to {_number(row['high'])}"
     value = row["value"]
-    if row["figure"] == "share_of_count" or not value:
+    if row["figure"] in SHARES or not value:
         return text
     # Against the size of the figure, so that the low end of a negative one is still marked as lower.
     return text + " ({:+.1%}/{:+.1%})".format(*((row[end] - value) / abs(value) for end in ("low", "high")))
