@@ -8,7 +8,8 @@
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.
 Read `docs/stage-1-design.md` (DRAFT, awaiting approval) before anything below. The launch plan is on hold. Working
-branch: `claude/intelligent-curie-nk1lb4`, started from `claude/nice-cori-evszjp`. No code has been written for stage 1.
+branch: `claude/intelligent-curie-nk1lb4`, started from `claude/nice-cori-evszjp`. Stage 1 status and the corrections the real data forced are in sections 12 and 13 of that document (2026-12-24).
+Real NREL tables for DC and MD are downloaded to a data root outside the repo (`/home/user/microgrid-data` in that cloud session; re-download with `python -m microgrid.datasets.oedi`).
 
 ## 0. Paused by the owner (2026-12-10)
 The owner asked to pause. Everything merged is pushed. Three built-but-unmerged stories (L2-5, L2-6, L2-8) are saved
