@@ -1,7 +1,7 @@
 # Stage 1 design: the building stock layer
 
 **Written:** 2026-12-23 by the project lead, from the owner's direction in the session of that date.
-**Status:** DRAFT for the owner's approval. Nothing here is built yet.
+**Status:** Approved by the owner 2026-12-24 (decisions 1 and 2 in section 10). First wave started the same day.
 **Relation to other plans:** the owner asked to step back from the web app and build an underlying community energy
 model. This document covers stage 1 of four. The web app and API stay paused (`docs/launch-plan.md` is on hold, not
 cancelled). The tested sampling engine in `src/microgrid/community_load/synthetic/` is kept and will later draw from
