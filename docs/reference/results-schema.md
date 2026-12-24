@@ -1,11 +1,11 @@
-# Results JSON schema (`schema_version` "1.3")
+# Results JSON schema (`schema_version` "1.4")
 
 Produced by `RunResult.to_dict()` (`src/microgrid/community_load/synthetic/run.py`); the `results` block is built by
 `synthetic/results.py::build_results`. All numbers are computed in the engine; the browser only draws them.
 Strict JSON: no NaN or Infinity (a value that cannot exist, such as a season with no data, is `null`).
 Any change to the shape of this document bumps `schema_version` (and this file).
 
-**Version history.** `1.3` adds, with no existing value changed: per-run `peak_15min_kw`,
+**Version history.** `1.4` adds `results.time.interval_stamp_detected` (how each source file was stamped: start or end), `results.time.interval_stamp_alignment`, sets `interval_stamp_verified` to true, and adds `results.multifamily` (mode, anchor weighting, and in sampled mode `n_buildings_by_match_level` and `n_buildings_with_repeated_donors`); on end-stamped input the hourly figures change (see CHANGELOG). `1.3` adds, with no existing value changed: per-run `peak_15min_kw`,
 `coincidence_factor_hourly`, `diversity_factor_hourly`, `coincidence_factor_15min` and `diversity_factor_15min` (in
 each `metrics` row and as statistics in `results.scalars`; null when undefined); `results.representative_cases`
 (`median`, `high_peak`, `low_load_factor`: each `{rule, run_index, metrics, composition, hourly_total_kw}`);
@@ -37,7 +37,7 @@ interpolation, `numpy.percentile`). Only feasible runs (the ensemble members) ar
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | string | `"1.3"` |
+| `schema_version` | string | `"1.4"` |
 | `engine_version` | string | package version |
 | `seeds` | `{composition_seed, archetype_seed, perturbation_seed}` ints | seeds used; supply as `rng` to replay |
 | `config_snapshot` | object | `config_from_dict` shape; replayable |

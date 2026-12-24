@@ -5,6 +5,18 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Changed (engine, ported from the methodology branch, 2026-12-24)
+- **[numbers change]** Building files stamped at interval END (as real ResStock files are: first stamp 00:15 on 1 January, last stamp midnight on the next 1 January) are now relabelled by interval start. A year is 8,760 hours, not 8,761; annual energy is unchanged; hourly peaks move (five real DC files: between -3% and +8%). Start-stamped data, including every test fixture, gives the same numbers as before.
+- **[numbers change]** A building file that is not one full, evenly spaced calendar year is refused instead of being used; profiles on different time indexes are never joined silently.
+- A file whose step is not 15 minutes gives hourly results only (no 15-minute peak).
+- Results schema 1.4: `results.time.interval_stamp_detected`, `interval_stamp_alignment`, `results.multifamily`.
+- `configs/scenarios/`: follows the methodology branch. `dc_multifamily_baseline_2.yaml` is replaced by `dc_mixed_adaptive.yaml`, edited so the strict engine accepts it (`max_sqft`, `require_no_garage`; three adoption filters that no code read are removed).
+
+### Added (engine, 2026-12-24)
+- Scenario files can build on another with `extends`.
+- `multifamily.mode: sampled` draws distinct apartments for an apartment building instead of one unit times the unit count; `multifamily.anchor_weighting`. Default stays `copy`, so results are unchanged unless switched on (`docs/multifamily-unit-model.md`).
+- Census (ACS) housing import and shapefile building footprints (`docs/acs-import.md`). New dependencies: pyproj, pyshp.
+
 ### Added (stage 1: building stock layer, 2026-12-24)
 - Ontology version 1: one common vocabulary of building concepts, with a strict loader (`docs/reference/ontology.md`).
 - Import engine with mapping profiles: loads CSV or Parquet into the ontology and returns an import report (`docs/reference/mapping-profiles.md`).

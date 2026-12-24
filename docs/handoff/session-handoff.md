@@ -11,15 +11,12 @@ want" (decision log, 2026-12-24). `claude/nice-cori-evszjp` is now the trunk: it
 and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) by port, not merge.
 - **Merged and pushed:** census (ACS) and shapefile inputs, reviewed.
 - **In worktrees, NOT merged (lost if the container is recycled):**
-  - Engine port, worktree `agent-a977a23e6d806d53d`: `extends`, multifamily `sampled` mode, louder failures, the
-    owner-approved end-stamp alignment (D1), results schema 1.4. Reviewed: "merge after fixes"; fix pass running
-    (non-15-minute files refused, distinct donors, text `'None'` unit counts, anchor weighting, scenario files to
-    OTHER's tip with `dc_mixed_adaptive.yaml` edited to load).
-  - Economics and battery dispatch port, worktree `agent-a54c943dbac3746fc`: started.
+  - (Merged 2026-12-24) Engine port: lead ran 3,154 root tests, 949 API tests, lint, format, types on the merge.
+  - Economics and battery dispatch port, worktree `agent-a54c943dbac3746fc`: built (adds scipy);
+    independent review running; not merged.
   - (Discarded) The lead also started its own S1-5 stock table and S1-4 review here. The stage 1 session had
     already done both with owner decisions, so those were stopped and are not to be merged.
-- **Next:** port OTHER's end-use perturbation wiring and run-seed change (commit 65c93e8; the seed change alters every
-  result: analyse first); refuse `multifamily` in raw API configs until reviewed. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
+- **Next:** port OTHER's end-use perturbation wiring (commit 65c93e8) WITHOUT its run-seed change (decision log); refuse `multifamily` in raw API configs until reviewed. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
   in again before finishing (last merged at its commit of 2026-12-24 13:02). OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
 - **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with
   the runbook), plus five real DC 15-minute building files in `qa-timeseries/`. They are end-stamped.
