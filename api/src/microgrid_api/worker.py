@@ -200,6 +200,13 @@ def execute_run(run_id: uuid.UUID | str, session_factory: SessionFactory) -> Non
                 session.add(RunEvent(run_id=rid, stage=ev.stage, message=ev.message[:1000], payload=payload))
             session.commit()
 
+        try:  # a row stored before this guard existed must not run either
+            svc.check_supported_features(config)
+        except svc.UnsupportedConfigError as exc:
+            logger.error("run %s refused before execution: %s", rid, exc)
+            session.rollback()
+            _finish(session, rid, RunStatus.failed, error_message=str(exc))
+            return
         try:
             # Defence in depth: the stored paths must still be inside the data root, and the files must exist.
             svc.check_stored_data_section(config.get("data"), current_settings().data_dir)

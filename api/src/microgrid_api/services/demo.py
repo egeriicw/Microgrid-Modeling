@@ -36,6 +36,7 @@ def _validate(name: str, cfg: dict[str, Any], settings: Settings) -> dict[str, A
     if isinstance(cfg.get("output"), dict) and "base_dir" in cfg["output"]:
         raise ConfigurationError(f"demo composition '{name}': output.base_dir is set by the server.")
     try:
+        svc.check_supported_features(cfg)
         parsed = config_from_dict(copy.deepcopy(cfg), source=f"<demo composition {name}>")
         validate_filters_allowed(DEMO_ROLE, parsed)
     except FilterPermissionError as exc:
