@@ -22,8 +22,8 @@ MARKS = (
     "(no range): too few models to judge, or no range could be worked out. The reason is in section 6.",
     "(fixed): NREL set this in advance, so it has no sampling range. That does not mean that it is certain.",
     "[few models]: a few models carry this figure, so one model matters a lot.",
-    "[too narrow]: part of the figure rests on models that had no other to be exchanged with, so the true range is "
-    "wider than the one shown.",
+    "[too narrow]: part of the figure rests on models that had no other, or only one or two others, to be exchanged "
+    "with, so the true range is wider than the one shown.",
 )
 WORDS = (
     "Model: one example building or home that NREL simulated.",

@@ -52,7 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         "--max-single-model-share",
         type=float,
         default=DEFAULT_MAX_SINGLE_MODEL_SHARE,
-        help="mark a figure when more than this share of it rests on groups of one model (default %(default)s)",
+        help="mark a figure when groups of three models or fewer leave out more than this share of its variation "
+        "(default %(default)s)",
     )
     ap.add_argument("--out", type=Path, default=None, help="also write the figures to this .csv or .json file")
     ap.add_argument("--force", action="store_true", help="replace the --out file if it exists")
