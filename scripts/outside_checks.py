@@ -28,6 +28,11 @@ import openpyxl
 import pandas as pd
 import pyarrow.parquet as pq
 
+from microgrid.reference import ReferenceDataError as OutsideCheckError
+from microgrid.reference import geoid_to_gisjoin_tract, gisjoin_tract_to_geoid
+from microgrid.reference.files import need, read_acs, read_acs_sequence, read_tract_codes
+from microgrid.reference.tracts import classify_codes
+
 BTU_PER_KWH = 3412.14
 Z90 = 1.645  # half-width, in standard errors, of a 5th-to-95th percentile range
 YEAR = 2018
@@ -104,10 +109,6 @@ ACTIVITY = {
 NOT_MODELLED = ("Public assembly", "Public order and safety", "Religious worship", "Service", "Other", "Vacant")
 
 
-class OutsideCheckError(ValueError):
-    """An input file is missing or not what this script expects."""
-
-
 # --- small calculations, tested on made-up numbers -------------------------------------------------------------------
 
 
@@ -146,28 +147,6 @@ def count_half_width(rows: int, of_rows: int, weight: float) -> float:
     return Z90 * weight * math.sqrt(of_rows * share * (1 - share))
 
 
-def gisjoin_tract_to_geoid(code: str) -> str:
-    """G3900350107701 -> 39035107701: NHGIS adds a zero after the state and after the county."""
-    if not re.fullmatch(r"G\d{2}0\d{3}0\d{6}", code):
-        raise OutsideCheckError(f"not a tract code: {code!r}")
-    return code[1:3] + code[4:7] + code[8:]
-
-
-def geoid_to_gisjoin_tract(geoid: str) -> str:
-    if not re.fullmatch(r"\d{11}", geoid):
-        raise OutsideCheckError(f"not a tract GEOID: {geoid!r}")
-    return f"G{geoid[:2]}0{geoid[2:5]}0{geoid[5:]}"
-
-
-def classify_codes(codes: Iterable[str], in_2010: set[str], in_2020: set[str]) -> dict[str, set[str]]:
-    """Split tract codes by the census they exist in."""
-    out: dict[str, set[str]] = {"both": set(), "2010 only": set(), "2020 only": set(), "neither": set()}
-    for code in codes:
-        old, new = code in in_2010, code in in_2020
-        out["both" if old and new else "2010 only" if old else "2020 only" if new else "neither"].add(code)
-    return out
-
-
 def land_share_in_place(blocks: pd.DataFrame, place: str) -> pd.Series:
     """Per tract, the share of land area in ``place``. Needs ``block`` (15 digits), ``place`` and ``land``."""
     if blocks["block"].duplicated().any():
@@ -202,12 +181,6 @@ def markdown(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
 
 
 # --- readers ---------------------------------------------------------------------------------------------------------
-
-
-def need(path: Path) -> Path:
-    if not path.is_file():
-        raise OutsideCheckError(f"missing file: {path}")
-    return path
 
 
 def read_resstock(root: Path, state: str) -> pd.DataFrame:
@@ -259,34 +232,6 @@ def read_eia_sales(path: Path, year: int = YEAR) -> dict[str, dict[str, float]]:
     return {str(r[1]).strip(): {n: float(str(r[i])) for n, i in names.items()} for r in rows[3:] if r[0] == year}
 
 
-def read_acs(path: Path, geoids: Iterable[str]) -> dict[str, list[float]]:
-    """GEOID -> estimates, from a table file of the ACS summary file (estimates and margins alternate)."""
-    wanted, out = set(geoids), {}
-    with need(path).open() as handle:
-        header = handle.readline().strip().split("|")
-        if header[0] != "GEO_ID":
-            raise OutsideCheckError(f"{path.name} is not an ACS table file")
-        keep = [i for i, name in enumerate(header) if re.search(r"_E\d+$", name)]
-        for line in handle:
-            if line[: line.index("|")] in wanted:
-                cells = line.strip().split("|")
-                out[cells[0]] = [float(cells[i]) for i in keep]
-    return out
-
-
-def read_acs_sequence(folder: Path, lookup: Path, year: int, state: str, table: str) -> dict[str, list[float]]:
-    """GEOID -> estimates of one table, from the older by-state 'sequence' files."""
-    with need(lookup).open(encoding="latin-1", newline="") as handle:
-        first = next(r for r in csv.reader(handle) if r[1] == table and "CELL" in r[5])
-    sequence, start, cells = first[2], int(first[4]) - 1, int(first[5].split()[0])
-    with need(folder / f"g{year}5{state}.csv").open(encoding="latin-1", newline="") as handle:
-        names = {r[4]: r[48] for r in csv.reader(handle)}
-    member = f"e{year}5{state}{sequence}000.txt"
-    with zipfile.ZipFile(need(folder / f"{year}5{state}{sequence}000.zip")) as archive:
-        rows = csv.reader(io.TextIOWrapper(archive.open(member), encoding="latin-1", newline=""))
-        return {names[r[5]]: [float(c or "nan") for c in r[start : start + cells]] for r in rows}
-
-
 def read_cbecs(path: Path, columns: dict[str, int], sheet: str = "data") -> dict[str, dict[str, float]]:
     """First column label -> named columns; the first row with a label wins. Withheld cells (Q, N) become NaN."""
     out: dict[str, dict[str, float]] = {}
@@ -304,11 +249,6 @@ def _number(cell: object) -> float:
         return float(str(cell).replace(",", ""))
     except ValueError:
         return math.nan
-
-
-def read_tract_codes(path: Path) -> tuple[set[str], set[str]]:
-    df = pd.read_csv(need(path), sep="|", dtype=str, encoding="utf-8-sig", usecols=["GEOID_TRACT_20", "GEOID_TRACT_10"])
-    return set(df["GEOID_TRACT_10"].dropna()), set(df["GEOID_TRACT_20"].dropna())
 
 
 def replaced_and_present(path: Path, old: set[str], new: set[str]) -> set[str]:

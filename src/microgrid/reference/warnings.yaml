@@ -1,0 +1,34 @@
+# Known problems in the stock data, shown in reports beside the figures they affect.
+# Format, and how to add one: docs/reference/reference-data.md. Say only what the evidence says.
+version: 1
+warnings:
+  - id: comstock-va-richmond-building-count
+    scope: {product: comstock, state: VA, county: "51760", measure: weight}
+    text: >-
+      The number of commercial buildings NREL's ComStock gives for Richmond, Virginia is not believable. It has 14,148
+      commercial buildings where the census counts 6,260 business sites. That is 2.3 buildings per site, against a
+      middle value of 0.64, and the highest of the 148 counties compared. The error is in NREL's weights, not in this
+      project's import. It distorts the building count much more than the energy.
+    evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
+    added: 2026-12-24
+
+  - id: comstock-pa-hospital-floor-area
+    scope: {product: comstock, state: PA, building_use: health_care, measure: floor_area}
+    text: >-
+      The hospital floor area NREL's ComStock gives for Pennsylvania is not believable. It has 237 million square feet
+      of hospitals, which is 86% of what the federal survey of commercial buildings (CBECS) gives to New Jersey, New
+      York and Pennsylvania together, for 31% of the people. Hospitals are 17% of Pennsylvania's modelled commercial
+      electricity, against 3-4% in the other places checked. This probably accounts for Pennsylvania's commercial
+      total being on the high side.
+    evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
+    added: 2026-12-24
+
+  - id: comstock-md-totals
+    scope: {product: comstock, state: MD}
+    text: >-
+      NREL's ComStock totals for Maryland are low, and we do not know why. For 2018 it gives 54% of the electricity and
+      26% of the gas in federal figures for commercial customers. Some shortfall is expected, because ComStock leaves
+      out some kinds of building, but after allowing for that Maryland is still about 20% low for electricity and 45%
+      low for gas.
+    evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
+    added: 2026-12-24

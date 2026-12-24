@@ -8,6 +8,7 @@
     datasets  (dataset identity, catalog, manifest; stdlib + pandas + PyYAML only, imports no other microgrid package)
     ontology  (building concepts and their strict loader; stdlib + pandas + PyYAML only, imports no other microgrid package)
     mapping -> ontology  (mapping profiles, transform functions and import; stdlib + pandas + numpy + PyYAML + pyarrow)
+    reference -> datasets, ontology  (census home counts, places and their tracts, data warnings)
     stock -> mapping, ontology, datasets  (stock table of a state and its weighted summaries; nothing below imports it)
 
 `geo` and `community_load` are parallel siblings: load profiling reads geography,
@@ -25,7 +26,7 @@ import pytest
 SRC = Path(__file__).parent.parent / "src" / "microgrid"
 
 _ALL = ["core", "geo", "community_load", "der", "dispatch", "economics", "study", "datasets", "ontology", "mapping"]
-_ALL += ["stock"]
+_ALL += ["stock", "reference"]
 
 
 def _ban(*allowed: str) -> list[str]:
@@ -39,6 +40,7 @@ FORBIDDEN = {
     "microgrid.datasets": _ban("datasets"),
     "microgrid.ontology": _ban("ontology"),
     "microgrid.mapping": _ban("mapping", "ontology"),
+    "microgrid.reference": _ban("reference", "ontology", "datasets"),
     "microgrid.stock": _ban("stock", "mapping", "ontology", "datasets"),
     "microgrid.community_load": _ban("core", "geo", "community_load", "datasets"),
     "microgrid.community_load.synthetic": _ban("community_load")
