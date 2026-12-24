@@ -13,6 +13,14 @@ from typing import Any
 import pandas as pd
 
 DTYPES = ("category", "number", "integer", "code", "text")
+# What one row's value describes: a single home, or the whole building.
+BASES = ("dwelling_unit", "building")
+# How the fields linked to one concept combine:
+#   sum            add them all up
+#   first_present  take the first that says something about the concept; "None", a gap, or a value about something else
+#                  counts as absent, except in the last field, which always answers
+#   split          one field holds this concept beside another; take only this concept's part
+RELATIONS = ("sum", "first_present", "split")
 _EXAMPLES = 5  # how many bad values a wrong_type message shows
 
 
@@ -28,16 +36,18 @@ class Problem:
     kind: str  # "wrong_type" (one per column) or "unrecognised_value" (one per distinct value)
     count: int  # rows affected
     message: str
-    value: Any = None
+    value: Any = None  # the raw value, or a text stand-in when Python cannot print it
 
 
 @dataclass(frozen=True)
 class Links:
-    """Names under which outside vocabularies carry a concept."""
+    """Names under which outside vocabularies carry a concept. A relation is None when one field is the concept."""
 
     resstock: tuple[str, ...] = ()
     comstock: tuple[str, ...] = ()
     bedes: tuple[str, ...] = ()
+    resstock_relation: str | None = None  # one of RELATIONS
+    comstock_relation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +59,8 @@ class Concept:
     allowed_values: tuple[str, ...] = ()
     description: str = ""
     links: Links = field(default_factory=Links)
+    definitions: tuple[tuple[str, str], ...] = ()  # (allowed value, meaning), where the name alone is ambiguous
+    basis: tuple[tuple[str, str], ...] = ()  # (product, one of BASES) for each linked product
 
     def validate(self, series: pd.Series) -> list[Problem]:
         """Problems in ``series``, most frequent first. Reports, never raises, whatever the data holds.
@@ -57,19 +69,19 @@ class Concept:
         """
         if not isinstance(series, pd.Series):
             raise TypeError(f"{self.key}: validate needs a pandas Series, got {type(series).__name__}")
-        values = list(series[series.notna()].astype(object))
+        values = [v for v in series.astype(object) if not _is_missing(v)]
         if self.dtype == "category":
             allowed = set(self.allowed_values)
-            bad = _count([v for v in values if not (isinstance(v, str) and v in allowed)])
+            bad = [v for v in values if not _holds(lambda x: isinstance(x, str) and x in allowed, v)]
             return [
-                Problem(self.key, "unrecognised_value", n, f"{self.key}: {v!r} is not an allowed value ({n} rows)", v)
-                for v, n in bad
+                Problem(self.key, "unrecognised_value", n, f"{self.key}: {shown} is not an allowed value ({n} rows)", v)
+                for v, shown, n in _count(bad)
             ]
         accepts = _ACCEPTS[self.dtype]
-        wrong = [v for v in values if not accepts(v)]
+        wrong = [v for v in values if not _holds(accepts, v)]
         if not wrong:
             return []
-        examples = ", ".join(repr(v) for v, _ in _count(wrong)[:_EXAMPLES])
+        examples = ", ".join(shown for _, shown, _ in _count(wrong)[:_EXAMPLES])
         message = f"{self.key}: {len(wrong)} rows are not a valid {self.dtype}, for example {examples}"
         return [Problem(self.key, "wrong_type", len(wrong), message)]
 
@@ -87,6 +99,7 @@ class ConceptFamily:
     end_uses: tuple[tuple[str, str], ...]  # (key, label)
     members: tuple[Concept, ...]
     description: str = ""
+    basis: tuple[tuple[str, str], ...] = ()  # (product, one of BASES)
 
 
 @dataclass(frozen=True)
@@ -108,15 +121,40 @@ class Ontology:
         raise OntologyError(f"concept {key!r} is not in the ontology; known: {known}")
 
 
-def _count(values: list[Any]) -> list[tuple[Any, int]]:
-    """Distinct values with counts, most frequent first. Keeps 1 and True apart and copes with unhashable values."""
+def _count(values: list[Any]) -> list[tuple[Any, str, int]]:
+    """(value, how to print it, count) for each distinct value, most frequent first.
+
+    Compares type and printed form, which keeps 1 and True apart and copes with unhashable values. Values of one type
+    that cannot be printed are counted together, and a text stand-in replaces the value so a report can be printed.
+    """
     first: dict[Hashable, Any] = {}
     counts: Counter[Hashable] = Counter()
     for v in values:
-        k = (type(v), repr(v))
-        first.setdefault(k, v)
+        try:
+            shown = repr(v)
+        except Exception:
+            shown = v = f"<{type(v).__name__} that cannot be printed>"
+        k = (type(v), shown)
+        first.setdefault(k, (v, shown))
         counts[k] += 1
-    return [(first[k], n) for k, n in counts.most_common()]
+    return [(*first[k], n) for k, n in counts.most_common()]
+
+
+def _is_missing(v: Any) -> bool:
+    if isinstance(v, Decimal):  # pandas compares it with itself, which raises for a signalling NaN
+        return v.is_qnan()
+    try:
+        return pd.isna(v) is True  # a list gives an array: not missing
+    except Exception:
+        return False
+
+
+def _holds(test: Callable[[Any], bool], v: Any) -> bool:
+    """``test(v)``, where a value so broken that the test itself fails does not pass."""
+    try:
+        return test(v)
+    except Exception:
+        return False
 
 
 def _is_number(v: Any) -> bool:
