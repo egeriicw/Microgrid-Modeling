@@ -21,7 +21,7 @@ python -m microgrid.cli select buildings.shp --boundary tract.geojson \
   `footprint x roof_usable_fraction (0.25) x kw_per_m2 (0.20)`; both factors are assumptions. Weather comes from `der.weather.read_amy_weather`
   (ResStock AMY CSV; hour-ending stamps shifted to match the start-stamped load). Uses pvlib (Hay-Davies transposition, Faiman cell
   temperature, PVWatts DC, 14% system losses, 1.2 DC/AC ratio).
-- **`Battery`**: a placeholder peak-shaving rule (lowest net-load ceiling it can hold all year; round-trip efficiency 0.90). Real dispatch
+- **`Battery`**: a placeholder peak-shaving rule (see `economics.md` for the tariff-aware `OptimalBattery`) (lowest net-load ceiling it can hold all year; round-trip efficiency 0.90). Real dispatch
   optimisation belongs in `microgrid.dispatch`. **It sees the neighborhood's aggregate load**, so a battery "at building X" shaves the
   aggregate and the placement only records where it is; per-building load is not modelled.
 - **`Study`** now runs DER models in order, each seeing the net load left by the ones before it (PV first, then a battery shaves the post-PV peak).

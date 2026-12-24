@@ -90,3 +90,17 @@ def compute_bill(net_kw: pd.Series, tariff: Tariff) -> Bill:
     df["fixed"] = tariff.fixed_monthly
     df["total"] = df["energy"] + df["demand"] + df["fixed"]
     return Bill(df)
+
+
+def tariff_prices(tariff: Tariff, index: pd.DatetimeIndex) -> tuple[pd.Series, pd.Series | float, float]:
+    """(import price, export price, demand rate) for a dispatch model, from a tariff."""
+    rate = tariff.rates(index)
+    return rate, (rate if tariff.export_rate is None else tariff.export_rate), tariff.demand_rate
+
+
+def optimal_battery(placements, tariff: Tariff, index: pd.DatetimeIndex, **kwargs):
+    """A bill-minimising `OptimalBattery` for this tariff (perfect foresight)."""
+    from microgrid.dispatch import OptimalBattery
+
+    imp, exp, dem = tariff_prices(tariff, index)
+    return OptimalBattery(placements, imp, exp, dem, **kwargs)

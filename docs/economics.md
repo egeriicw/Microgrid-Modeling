@@ -18,5 +18,14 @@ costs are illustrative placeholders, so the dollar results it prints should not 
 ## Limits
 - Hourly data understates 15-minute demand peaks, and utilities bill demand on 15- or 30-minute intervals.
 - One representative year is repeated. No replacement costs, tax credits, financing, or changing tariffs.
-- The battery rule is a placeholder, so savings that depend on dispatch (demand and TOU arbitrage) are only as good as that rule.
-- Dispatch optimisation (`microgrid.dispatch`) is still empty.
+- The simple `Battery` rule is a placeholder. Prefer `optimal_battery(placements, tariff, index)` (below).
+
+## Optimal battery dispatch
+`microgrid.dispatch.OptimalBattery` solves a linear program (SciPy/HiGHS) that minimises the bill implied by hourly import and export
+prices plus a monthly demand charge, subject to power limits, state-of-charge dynamics and round-trip efficiency; a year (8,760 h) solves in about a second.
+`economics.optimal_battery(placements, tariff, index)` builds one from a `Tariff`. Tests check it against hand-solved arbitrage and demand-shaving cases,
+SOC and energy invariants, and that its objective equals `compute_bill` on the resulting net load.
+
+**It has perfect foresight**, so it is an upper bound on what the battery can save; a real controller working from forecasts does worse.
+On the demo building (illustrative tariff) it saves $8,155 a year against $4,902 for the placeholder rule. It does not model battery
+degradation or cycle costs, ramp limits, or exports being restricted by the utility.
