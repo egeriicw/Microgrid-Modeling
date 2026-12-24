@@ -36,6 +36,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "microgrid.community_load" = ["*.yaml"]
 "microgrid.ontology" = ["*.yaml"]
+"microgrid.reference" = ["*.yaml"]
 "microgrid.mapping" = ["profiles/*.yaml"]
 
 [tool.pytest.ini_options]
