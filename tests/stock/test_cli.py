@@ -61,11 +61,17 @@ def test_json_carries_provenance_and_method(go, tmp_path):
     assert (doc["method"]["seed"], doc["method"]["resamples"]) == (9, 250)
     assert doc["basis"] == "buildings" and doc["notes"]
     first = doc["figures"][0]
-    assert (
-        first["vintage"] == "before_1960"
-        and first["low"] is None
-        and first["range"].startswith("no range: totals are fixed")
-    )
+    assert (first["vintage"], first["low"], first["range"]) == ("before_1960", None, "too few models")
+    assert doc["method"]["name"] == "models within strata, floor area held fixed"
+
+
+def test_the_limit_for_single_models_can_be_set(go):
+    """Both models are in one stratum, so nothing rests on a single one; a county with one model rests on it whole."""
+    options = ("--measure", "annual_energy.electricity.total", "--min-models", 1, "--county", "24001")
+    assert "too narrow: 100% rests on single models" in go(*options)[1]
+    assert "too narrow" not in go(*options, "--max-single-model-share", 1)[1]
+    code, _, err = go(*options, "--max-single-model-share", 2)
+    assert code == 2 and "max_single_model_share" in err
 
 
 def test_csv_carries_provenance_in_comment_lines(go, tmp_path):

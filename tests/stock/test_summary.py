@@ -166,7 +166,7 @@ def test_ranges_resample_models_not_rows():
 def test_repeating_every_row_changes_no_relative_range():
     rng = np.random.default_rng(3)
     rows = [{"model_id": str(i), "weight": 1.0, USE: "office", ELEC: float(rng.lognormal())} for i in range(50)]
-    once, often = (figure(run(r, by=(), product="comstock"), "mean", ELEC) for r in (rows, rows * 12))
+    once, often = (figure(run(r, by=()), "mean", ELEC) for r in (rows, rows * 12))
     assert (once["low"], once["high"]) == pytest.approx((often["low"], often["high"]))
 
 
@@ -436,24 +436,24 @@ def test_the_same_state_twice_is_refused():
 # --- which ranges are shown (statistical review, 2026-12-24) ---------------------------------------------------------
 
 
-def test_totals_that_the_sample_design_fixes_get_no_range():
+def test_only_the_floor_area_of_the_whole_has_no_width_where_the_design_fixes_it():
     s = run(random_stock(3), measures=(ELEC, AREA))
-    fixed = s.table["figure"].isin(["count", "share_of_count", "total"])
-    assert set(s.table.loc[fixed, "range"]) == {"no range: totals are fixed by NREL's allocation; method under review"}
-    assert s.table.loc[fixed, ["low", "high"]].isna().all(axis=None) and s.table.loc[fixed, "value"].notna().all()
-    rest = s.table[~fixed]
-    assert set(rest["figure"]) == {"mean", "per_floor_area"} and set(rest["range"]) == {"sampling only"}
-    assert (rest["low"] < rest["high"]).all()
-    assert any(n.startswith("ComStock: NREL's files show floor area set by tract") for n in s.notes)
+    t = s.table
+    assert set(t["range"]) == {"sampling only"}
+    fixed = (t["figure"] == "total") & (t["measure"] == AREA) & (t[USE] == TOTAL)
+    fixed |= (t["figure"] == "share_of_count") & (t[USE] == TOTAL)
+    assert (t.loc[fixed, "low"] == t.loc[fixed, "high"]).all() and (t.loc[~fixed, "low"] < t.loc[~fixed, "high"]).all()
+    assert any(
+        n.startswith("ComStock: NREL's files show floor area set in advance for each census tract") for n in s.notes
+    )
 
 
-def test_the_design_changes_only_which_ranges_are_shown():
+def test_the_design_changes_ranges_and_no_figure():
     com, res = (run(random_stock(3, p)).table for p in ("comstock", "resstock"))
     same = ["value", "rows", "models", "effective_models", "carried_by_few_models"]
     pd.testing.assert_frame_equal(com[same], res[same])
-    kept = com["figure"].isin(["mean", "per_floor_area"])
-    pd.testing.assert_frame_equal(com.loc[kept, ["low", "high"]], res.loc[kept, ["low", "high"]])
-    assert res["low"].notna().all()
+    assert com["low"].notna().all() and res["low"].notna().all()
+    assert not np.allclose(com["low"], res["low"])
 
 
 def test_a_product_without_a_declared_design_is_refused(monkeypatch):
