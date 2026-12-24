@@ -16,7 +16,9 @@ building's timeseries parquet, or a separate weather file per dataset/location. 
 
 ``none`` (the default) gives a results block with ``available: false`` and the reason, never a silent omission.
 
-Alignment (exact time stamps, no shifting): values are converted to deg C (``F`` is converted, ``C`` kept), then
+Alignment (exact time stamps): building temperature columns follow the load's per-file stamp rule (an end-stamped
+file is relabelled by interval start, ``loader.align_interval_stamps``); weather files are used exactly as stamped.
+Then values are converted to deg C (``F`` is converted, ``C`` kept), then
 
 * a 15-minute source gives the 15-minute series directly and the hourly series as the mean of the four 15-minute
   values labelled within each hour (the same grouping that sums the hourly load);
@@ -41,7 +43,11 @@ import pandas as pd
 
 from microgrid.community_load.synthetic._types import NeighborhoodResult
 from microgrid.community_load.synthetic.config import ScenarioConfig
-from microgrid.community_load.synthetic.loader import building_column_names, load_building_profile
+from microgrid.community_load.synthetic.loader import (
+    align_interval_stamps,
+    building_column_names,
+    load_building_profile,
+)
 
 UNITS = "degC"
 #: Two buildings' series closer than this (deg C, everywhere) count as the same weather. Placeholder chosen by the
@@ -202,7 +208,11 @@ def _from_buildings(
             cfg.data.state,
             columns=list(dict.fromkeys(["timestamp", col])),
         )
-        s = _series(df["timestamp"], df[col].to_numpy(), units, where)
+        # The same per-file stamp rule as the load (loader.align_interval_stamps): a row of an end-stamped file is
+        # relabelled by its interval's start, so temperature and load rows stay paired. Whether a temperature in such
+        # a row is an instant or an interval average is not confirmed [verify].
+        stamps, _ = align_interval_stamps(pd.DatetimeIndex(pd.to_datetime(df["timestamp"])), where)
+        s = _series(stamps, df[col].to_numpy(), units, where)
         bad = ~np.isfinite(s.to_numpy())
         if bad.any():  # checked per building, so a gap can never hide inside the comparison below
             raise ValueError(

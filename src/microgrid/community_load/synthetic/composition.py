@@ -9,6 +9,8 @@ Both produce integer building counts that sum exactly to total_buildings.
 
 from __future__ import annotations
 
+import functools
+import logging
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -20,9 +22,14 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodComposition,
 )
 from microgrid.community_load.synthetic.config import ScenarioConfig
+from microgrid.community_load.synthetic.multifamily import UNITS_COL, draw_donors, parse_unit_count
+
+__all__ = ["building_draw_probabilities", "parse_unit_count", "sample_buildings", "sample_composition"]
 
 if TYPE_CHECKING:
     import pandas as pd
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -166,19 +173,74 @@ def sample_composition(
     return NeighborhoodComposition(counts=counts, proportions=proportions)
 
 
+def _is_multifamily(resstock_chars: pd.DataFrame, bldg_id: BuildingId) -> bool:
+    from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
+
+    t = resstock_chars.loc[resstock_chars["bldg_id"] == bldg_id, "in.geometry_building_type_height"].values
+    return len(t) > 0 and t[0] in MF_BUILDING_TYPES
+
+
+@functools.lru_cache(maxsize=None)
+def _warn_missing_units(bldg_id: BuildingId) -> None:
+    """Warn once per building per process: a multifamily row with no unit count is modelled as one unit."""
+    logger.warning(
+        "Multifamily building %s has no in.geometry_building_number_units_mf; treating it as a single unit, "
+        "which understates its load.",
+        bldg_id,
+    )
+
+
+def building_draw_probabilities(pool_ids: list[BuildingId], chars: pd.DataFrame) -> np.ndarray:
+    """P(anchor = row) so each real building is equally likely, not each apartment (``anchor_weighting: building``).
+
+    A ResStock row stands for ``weight`` real dwellings in a building of N units, i.e. ``weight / N`` buildings.
+    Rows with no unit count (single-family, or the text ``'None'``) count as N = 1. Ported from the
+    methodology-plan branch, except that a missing ``weight`` column or a missing, non-finite or non-positive
+    weight fails loudly here (the source branch counted it as 1).
+    """
+    import pandas as pd
+
+    if "weight" not in chars.columns:
+        raise ValueError(
+            "multifamily.anchor_weighting 'building' needs a 'weight' column in the ResStock characteristics table"
+        )
+    rows = chars.drop_duplicates("bldg_id").set_index("bldg_id")
+    missing = [b for b in pool_ids if b not in rows.index]
+    if missing:
+        raise ValueError(f"anchor_weighting 'building': building(s) {missing[:5]} not in the characteristics table")
+    idx = rows.loc[list(pool_ids)]
+    n = np.array(
+        [
+            max(1.0, u) if (u := parse_unit_count(v, b)) is not None else 1.0
+            for b, v in zip(idx.index, idx[UNITS_COL] if UNITS_COL in idx else [None] * len(idx), strict=True)
+        ]
+    )
+    w = pd.to_numeric(idx["weight"], errors="coerce").to_numpy(dtype=float)
+    bad = ~(np.isfinite(w) & (w > 0))
+    if bad.any():
+        raise ValueError(
+            f"anchor_weighting 'building': building {idx.index[int(np.argmax(bad))]} has weight "
+            f"{idx['weight'].iloc[int(np.argmax(bad))]!r}; every weight must be a positive number"
+        )
+    p = w / n
+    return p / p.sum()
+
+
 def sample_buildings(
     composition: NeighborhoodComposition,
     pool: ArchetypePool,
     cfg: ScenarioConfig,
     rng: np.random.Generator,
     resstock_chars: pd.DataFrame | None = None,
+    donor_rng: np.random.Generator | None = None,
 ) -> list[BuildingSelection]:
     """Draw building instances for each category using Layer 2 RNG.
 
     For each category, samples `count` buildings with replacement from
-    the filtered pool. Resolves multifamily unit multipliers.
+    the filtered pool. Resolves multifamily unit multipliers. In ``multifamily.mode: sampled`` each multifamily
+    building with 2 or more units also gets its distinct donor units, drawn from ``donor_rng`` only (the archetype
+    draws, and so the buildings chosen, are the same in both modes).
     """
-    import pandas as pd
 
     selections: list[BuildingSelection] = []
     comp_cfg = cfg.composition
@@ -200,17 +262,42 @@ def sample_buildings(
                 f"Category '{cat}' has no buildings in the filtered pool. Check archetype_filters in your config."
             )
 
-        chosen_ids: list[BuildingId] = rng.choice(bldg_pool, size=count, replace=True).tolist()
+        if source == "resstock" and cfg.multifamily.anchor_weighting == "building":
+            if resstock_chars is None:
+                raise ValueError("multifamily.anchor_weighting 'building' needs the ResStock characteristics table")
+            probs = building_draw_probabilities(bldg_pool, resstock_chars)
+            chosen_ids: list[BuildingId] = rng.choice(bldg_pool, size=count, replace=True, p=probs).tolist()
+        else:  # 'dwelling' (default): the uniform draw, exactly as before
+            chosen_ids = rng.choice(bldg_pool, size=count, replace=True).tolist()
 
         for bldg_id in chosen_ids:
             unit_multiplier = 1.0
             if source == "resstock" and resstock_chars is not None:
-                match = resstock_chars.loc[
-                    resstock_chars["bldg_id"] == bldg_id,
-                    "in.geometry_building_number_units_mf",
-                ].values
-                if len(match) > 0 and not pd.isna(match[0]):
-                    unit_multiplier = float(match[0])
+                match = resstock_chars.loc[resstock_chars["bldg_id"] == bldg_id, UNITS_COL].values
+                units = parse_unit_count(match[0], bldg_id) if len(match) > 0 else None
+                if units is not None:
+                    unit_multiplier = units
+                elif _is_multifamily(resstock_chars, bldg_id):
+                    _warn_missing_units(bldg_id)
+
+            donors: tuple[BuildingId, ...] = ()
+            match_level = 0
+            if (
+                source == "resstock"
+                and cfg.multifamily.mode == "sampled"
+                and resstock_chars is not None
+                and unit_multiplier >= 2
+                and _is_multifamily(resstock_chars, bldg_id)
+            ):
+                if donor_rng is None:
+                    raise ValueError("multifamily.mode='sampled' needs a donor_rng stream.")
+                if not float(unit_multiplier).is_integer():
+                    raise ValueError(
+                        f"multifamily building {bldg_id} has a unit count of {unit_multiplier}, not a whole number; "
+                        "sampled mode needs one donor unit per dwelling unit"
+                    )
+                draw = draw_donors(bldg_id, int(unit_multiplier), bldg_pool, resstock_chars, cfg.multifamily, donor_rng)
+                donors, match_level = draw.donor_ids, draw.match_level
 
             selections.append(
                 BuildingSelection(
@@ -218,6 +305,8 @@ def sample_buildings(
                     category=cat,
                     source=source,
                     unit_multiplier=unit_multiplier,
+                    donor_ids=donors,
+                    match_level=match_level,
                 )
             )
 

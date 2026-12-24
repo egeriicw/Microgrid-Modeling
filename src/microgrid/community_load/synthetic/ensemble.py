@@ -35,6 +35,7 @@ from microgrid.community_load.synthetic.composition import sample_buildings, sam
 from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig, check_runnable
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck, ConvergenceTracker
 from microgrid.community_load.synthetic.loader import load_and_scale_profile
+from microgrid.community_load.synthetic.multifamily import check_donor_columns
 from microgrid.community_load.synthetic.results import ENERGY_RTOL
 from microgrid.community_load.synthetic.rng import (
     RNGBundle,
@@ -81,7 +82,8 @@ def building_profiles(
 ) -> list[PerturbedProfile]:
     """Per-building hourly and 15-minute kWh of one run (FR-ENG-13 b), in the order of ``run.selections``.
 
-    Rebuilt from the files with the run's own loading and multifamily scaling, then the perturbation recorded in
+    Rebuilt from the files with the run's own loading and multifamily scaling (or its donor units in sampled
+    mode), then the perturbation recorded in
     ``run.perturbation_logs`` is replayed (no random numbers are drawn), so the buildings sum to the run's totals.
     Use the same ``pool``, ``cfg`` and ``data_dirs`` the run used. Only temporal shifts can be replayed; a log
     with end-use factors (which the ensemble does not apply today) raises NotImplementedError.
@@ -161,14 +163,17 @@ def _run_single(
         cfg,
         run_rng.archetype,
         resstock_chars=pool.resstock_chars,
+        donor_rng=run_rng.donor,  # used only in multifamily.mode 'sampled'
     )
 
     # --- Load profiles + Layer 3 perturbations ---
     profiles: list[PerturbedProfile] = []
     perturbation_logs: list[dict] = []
+    interval_stamps: dict[str, str] = {}
 
     for sel in selections:
         loaded = _load_selection(sel, pool, cfg, data_dirs)
+        interval_stamps.update(loaded.interval_stamps)
 
         perturbed = perturbation.perturb_building(loaded, cfg.perturbation, run_rng.perturbation)
         profiles.append(perturbed)
@@ -188,7 +193,7 @@ def _run_single(
     elif commercial_hourly.empty:
         total_hourly = residential_hourly
     else:
-        total_hourly = residential_hourly.add(commercial_hourly, fill_value=0.0)
+        total_hourly = aggregation.add_profiles(residential_hourly, commercial_hourly, "residential + commercial")
 
     metrics = aggregation.compute_metrics(total_hourly)
 
@@ -241,6 +246,7 @@ def _run_single(
         peak_15min_kw=peak_15min_kw,
         coincidence_factor_hourly=cf_hourly if math.isfinite(cf_hourly) else None,
         coincidence_factor_15min=cf_15min,
+        interval_stamps=interval_stamps,
     )
 
 
@@ -378,6 +384,8 @@ def run_ensemble(
     # A public entry point (sources/snlg_source.py calls it directly): the same validation as config_from_dict,
     # so a ScenarioConfig built or edited in code never reaches sampling with an invalid composition.
     check_runnable(cfg)
+    if cfg.multifamily.mode == "sampled":
+        check_donor_columns(pool.resstock_chars, cfg.multifamily)  # before any run, not at the first building
     # Random seeds unless the config fixes them; always recorded in the result so the run can be replayed.
     used = seed_triple(resolve_seeds(cfg.rng))
     root_rng = make_rng_bundle(*used)

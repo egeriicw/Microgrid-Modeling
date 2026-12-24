@@ -25,6 +25,12 @@ def validate_per_sample(result: NeighborhoodResult) -> list[str]:
     """
     warnings: list[str] = []
 
+    n = len(result.total_profile)
+    if n not in (8760, 8784):
+        warnings.append(
+            f"Run {result.run_index}: total_profile has {n} hourly values, expected 8760 (or 8784 in a leap year)."
+        )
+
     if result.peak_kw <= 0:
         warnings.append(f"Run {result.run_index}: peak_kw={result.peak_kw:.3f} is non-positive.")
 

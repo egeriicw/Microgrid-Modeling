@@ -1,0 +1,47 @@
+# Overlay on the baseline: only what differs is written here.
+# Mappings merge key by key; scalars and lists replace the baseline's value.
+extends: dc_multifamily_baseline.yaml
+
+scenario:
+  name: DC Mixed Use, Adaptive
+  description: >
+    50-building Washington DC neighborhood: multifamily, single-family detached and
+    attached, and 4 commercial. Perturbations on; adaptive ensemble (50-300 runs).
+
+composition:
+  total_buildings: 50
+  categories:
+    single_family_detached:
+      min_fraction: 0.20
+      max_fraction: 0.30
+      source: resstock
+    single_family_attached:
+      min_fraction: 0.20
+      max_fraction: 0.30
+      source: resstock
+    mf_small:
+      min_fraction: 0.10
+    mf_large:
+      min_fraction: 0.05
+
+# Edited for the strict loader, same meaning as the source branch: arealimit -> max_sqft, garage: false -> require_no_garage: true; heatpump/electric_vehicle/solar_pv removed (never applied).
+archetype_filters:
+  resstock:
+    single_family_detached:
+      building_type_heights: ["Single-Family Detached"]
+      max_sqft: 2000
+      require_no_garage: true
+      require_data_complete: true
+    single_family_attached:
+      building_type_heights: ["Single-Family Attached"]
+      max_sqft: 2000
+      require_no_garage: true
+      require_data_complete: true
+
+perturbation:
+  enabled: true
+
+ensemble:
+  mode: adaptive
+  min_runs: 50
+  max_runs: 300

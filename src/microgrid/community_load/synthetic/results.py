@@ -35,7 +35,14 @@ from microgrid.community_load.synthetic.temperature import not_available
 #      (hourly and 15-minute) in each metrics row and in ``scalars``; ``representative_cases``;
 #      ``composition_summary``; ``definitions``; ``time.time_zone``/``time_zone_note``/``interval_stamp_assumed``/
 #      ``interval_stamp_note``/``interval_stamp_verified``/``interval_stamp_verified_note``/``year``.
-SCHEMA_VERSION = "1.3"
+# 1.4: ``multifamily`` (mode, n_buildings_with_donors, max_donor_match_level; in sampled mode also
+#      n_buildings_by_match_level and n_buildings_with_repeated_donors); ``time.interval_stamp_detected`` and
+#      ``time.interval_stamp_alignment`` (the loader now classifies every source file's stamping and aligns
+#      end-stamped files to interval start, launch plan D1, owner-approved), with ``interval_stamp_verified`` now
+#      true when every run recorded what it found, and new texts for ``interval_stamp_note`` /
+#      ``interval_stamp_verified_note``; in multifamily sampled mode the coincidence-factor ``definitions`` say that
+#      a building is the sum of distinct units. ``config_snapshot.multifamily`` appears only in sampled mode.
+SCHEMA_VERSION = "1.4"
 PERCENTILES = (10, 50, 90)
 #: 15-minute and hourly energy must agree to this relative tolerance (float32 source data summed in float64).
 ENERGY_RTOL = 1e-5
@@ -132,47 +139,99 @@ _ADDED_SCALARS = (
 
 #: Plain-language definitions written into ``results.definitions`` (1.3), next to the scalars they explain.
 _MF_ONE = "a multifamily building counts as one building whose units peak together"
-DEFINITIONS: dict[str, str] = {
-    "peak_15min_kw": "the highest 15-minute average demand of the neighbourhood in kW (the largest kWh in one "
-    "15-minute interval times 4); not below peak_kw, which is the highest hourly average",
-    "coincidence_factor_hourly": "the neighbourhood's highest hourly demand divided by the sum of each sampled "
-    f"building's own highest hourly demand (1 = all buildings peak in the same hour); {_MF_ONE}",
-    "diversity_factor_hourly": "the reciprocal of coincidence_factor_hourly (1 or more)",
-    "coincidence_factor_15min": "the neighbourhood's highest 15-minute demand divided by the sum of each sampled "
-    f"building's own highest 15-minute demand (1 = all buildings peak in the same 15 minutes); {_MF_ONE}",
-    "diversity_factor_15min": "the reciprocal of coincidence_factor_15min (1 or more)",
-    "diversity_factor_statistics": "the scalars of diversity_factor_hourly and diversity_factor_15min summarise "
-    "each variation's own reciprocal, so their mean is not 1 / mean coincidence factor",
-}
-
-_INTERVAL_NOTE = (
-    "Each 15-minute value keeps the time stamp of the source file. Each hourly value is the sum of the 15-minute "
-    "values whose stamps fall in the clock hour that starts at the hourly stamp. The stamps are interval starts "
-    "only if the source stamps each interval at its start, as the test data does. The real ResStock files stamp "
-    "each interval at its end (launch plan D1, not yet fixed): on such data each 15-minute value ends at its stamp, "
-    "and each hourly value covers from 15 minutes before its stamp to 45 minutes after it."
+_MF_SAMPLED = (
+    "a multifamily building counts as one building, the sum of its distinct sampled dwelling units "
+    "(multifamily mode 'sampled')"
 )
 
 
-def time_conventions(index: pd.DatetimeIndex) -> dict[str, Any]:
-    """The ``time`` block's convention keys (1.3), stated from what the engine knows about ``index``.
+def definitions(multifamily_mode: str = "copy") -> dict[str, str]:
+    """``results.definitions``; the coincidence-factor texts depend on how multifamily buildings were built."""
+    mf = _MF_SAMPLED if multifamily_mode == "sampled" else _MF_ONE
+    return {
+        "peak_15min_kw": "the highest 15-minute average demand of the neighbourhood in kW (the largest kWh in one "
+        "15-minute interval times 4); not below peak_kw, which is the highest hourly average",
+        "coincidence_factor_hourly": "the neighbourhood's highest hourly demand divided by the sum of each sampled "
+        f"building's own highest hourly demand (1 = all buildings peak in the same hour); {mf}",
+        "diversity_factor_hourly": "the reciprocal of coincidence_factor_hourly (1 or more)",
+        "coincidence_factor_15min": "the neighbourhood's highest 15-minute demand divided by the sum of each "
+        f"sampled building's own highest 15-minute demand (1 = all buildings peak in the same 15 minutes); {mf}",
+        "diversity_factor_15min": "the reciprocal of coincidence_factor_15min (1 or more)",
+        "diversity_factor_statistics": "the scalars of diversity_factor_hourly and diversity_factor_15min summarise "
+        "each variation's own reciprocal, so their mean is not 1 / mean coincidence factor",
+    }
+
+
+DEFINITIONS: dict[str, str] = definitions("copy")
+
+_INTERVAL_NOTE = (
+    "Every time stamp is the START of its interval: each 15-minute value covers the 15 minutes from its stamp, and "
+    "each hourly value is the sum of the four 15-minute values of the clock hour that starts at its stamp. The "
+    "loader classifies each source file: a file stamped at interval start is used as it is; a file stamped at "
+    "interval end (first stamp 00:15 on 1 January, last stamp 00:00 on the next 1 January, as the real ResStock "
+    "files are) has every stamp moved back one interval. A file that fits neither is refused."
+)
+_ALIGNMENT = (
+    "end-stamped source files were relabelled to interval start (each stamp moved back one interval); "
+    "start-stamped files are unchanged"
+)
+
+
+def time_conventions(index: pd.DatetimeIndex, detected: dict[str, int] | None = None) -> dict[str, Any]:
+    """The ``time`` block's convention keys (1.3, 1.4), stated from what the engine knows about ``index``.
 
     ``time_zone``: the zone carried by the source time stamps, or null with the note "not stated" when they carry
-    none (the engine assumes nothing). ``interval_stamp_assumed``: "start", what the engine assumes when it bins
-    and builds axes (a stamp labels the clock hour that begins at it); the note says when that is not true of the
-    data (D1). ``interval_stamp_verified``: always false today, because the source convention is not checked.
-    ``year``: the calendar year of the first hourly stamp.
+    none (the engine assumes nothing). ``interval_stamp_assumed``: "start" (every stamp of the results is an
+    interval start). ``interval_stamp_detected`` (1.4): how many distinct source files were found stamped at
+    interval start and at interval end, or null when the runs did not record it (built by hand);
+    ``interval_stamp_verified`` is true exactly when it is not null. ``interval_stamp_alignment`` (1.4): what was
+    done to end-stamped files. ``year``: the calendar year of the first hourly stamp.
     """
     tz = index.tz
+    verified = detected is not None
     return {
         "time_zone": None if tz is None else str(tz),
         "time_zone_note": "not stated" if tz is None else "as carried by the source time stamps",
         "interval_stamp_assumed": "start",
         "interval_stamp_note": _INTERVAL_NOTE,
-        "interval_stamp_verified": False,
-        "interval_stamp_verified_note": "the engine does not check the source files' time-stamp convention yet",
+        "interval_stamp_verified": verified,
+        "interval_stamp_verified_note": (
+            "the loader checked every source file's stamps: one full calendar year, stamped at interval start or end"
+            if verified
+            else "these runs carry no record of the source files' stamping (not built by the engine's loader)"
+        ),
+        "interval_stamp_detected": None if detected is None else {k: int(detected[k]) for k in ("start", "end")},
+        "interval_stamp_alignment": _ALIGNMENT,
         "year": int(index[0].year),
     }
+
+
+def _detected_stamps(runs: list[NeighborhoodResult]) -> dict[str, int] | None:
+    """Distinct source files by stamping across ``runs``; None when any run recorded none."""
+    if not runs or any(not r.interval_stamps for r in runs):
+        return None
+    files: dict[str, str] = {}
+    for r in runs:
+        files.update(r.interval_stamps)
+    kinds = list(files.values())
+    return {"start": kinds.count("start"), "end": kinds.count("end")}
+
+
+def _multifamily_block(runs: list[NeighborhoodResult], mode: str) -> dict[str, Any]:
+    """``results.multifamily`` (1.4): which multifamily method ran and how many buildings used donor units."""
+    with_donors = [s for r in runs for s in r.selections if s.donor_ids]
+    block: dict[str, Any] = {
+        "mode": mode,
+        "n_buildings_with_donors": len(with_donors),
+        "max_donor_match_level": max((s.match_level for s in with_donors), default=None),
+    }
+    if mode == "sampled":  # donor statistics exist only in sampled mode; copy-mode blocks keep three keys
+        levels: dict[str, int] = {}
+        for lvl in sorted({s.match_level for s in with_donors}):
+            levels[str(lvl)] = sum(s.match_level == lvl for s in with_donors)
+        block["n_buildings_by_match_level"] = levels
+        block["n_buildings_with_repeated_donors"] = sum(len(set(s.donor_ids)) < len(s.donor_ids) for s in with_donors)
+    return block
 
 
 def _representative_cases(ensemble: EnsembleResult) -> dict[str, Any]:
@@ -247,7 +306,7 @@ class ResultsModel:
         return self.data
 
 
-def _empty(temperature: dict[str, Any]) -> ResultsModel:
+def _empty(temperature: dict[str, Any], multifamily_mode: str) -> ResultsModel:
     return ResultsModel(
         {
             "schema_version": SCHEMA_VERSION,
@@ -264,7 +323,8 @@ def _empty(temperature: dict[str, Any]) -> ResultsModel:
             "temperature": temperature,
             "representative_cases": {},
             "composition_summary": None,
-            "definitions": dict(DEFINITIONS),
+            "definitions": definitions(multifamily_mode),
+            "multifamily": _multifamily_block([], multifamily_mode),
         }
     )
 
@@ -335,18 +395,20 @@ def build_results(
     ensemble: EnsembleResult,
     temperature: dict[str, Any] | None = None,
     composition: CompositionConfig | None = None,
+    multifamily_mode: str = "copy",
 ) -> ResultsModel:
     """Compute the results document from the feasible runs of ``ensemble`` (see module docstring).
 
     ``temperature`` is the ``results.temperature`` block (``synthetic.temperature.build_temperature``); without
     it the block says explicitly that temperature was not computed. It never affects any load number.
     ``composition`` (the run's ``cfg.composition``) supplies the requested rules of ``composition_summary``;
-    without it they are null.
+    without it they are null. ``multifamily_mode`` (the run's ``cfg.multifamily.mode``) is stated in
+    ``multifamily`` and chooses the coincidence-factor definitions.
     """
     temperature = not_available(_NOT_COMPUTED) if temperature is None else temperature
     runs: list[NeighborhoodResult] = list(ensemble.runs)
     if not runs:
-        return _empty(temperature)
+        return _empty(temperature, multifamily_mode)
 
     index = runs[0].total_profile.index
     time: dict[str, Any] = {"hourly": _axis(index, "hourly"), "15min": None}
@@ -441,7 +503,7 @@ def build_results(
         scalars[key] = _optional_stats([row[key] for row in rows])
 
     _check_temperature(temperature, time)
-    time.update(time_conventions(pd.DatetimeIndex(index)))
+    time.update(time_conventions(pd.DatetimeIndex(index), _detected_stamps(runs)))
     return ResultsModel(
         {
             "schema_version": SCHEMA_VERSION,
@@ -458,6 +520,7 @@ def build_results(
             "temperature": temperature,
             "representative_cases": _representative_cases(ensemble),
             "composition_summary": _composition_summary(runs, composition),
-            "definitions": dict(DEFINITIONS),
+            "definitions": definitions(multifamily_mode),
+            "multifamily": _multifamily_block(runs, multifamily_mode),
         }
     )

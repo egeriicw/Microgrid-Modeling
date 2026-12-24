@@ -58,7 +58,7 @@ __all__ = ["config", "rng", "archetype", "loader", "composition",
 ```python
 from microgrid.community_load.synthetic import archetype, config, ensemble, outputs, validation
 
-cfg  = config.load_config(Path("../configs/scenarios/dc_multifamily_baseline_2.yaml"))
+cfg  = config.load_config(Path("../configs/scenarios/dc_mixed_adaptive.yaml"))  # an overlay on dc_multifamily_baseline.yaml
 pool = archetype.build_archetype_pool(resstock_chars_path, comstock_chars_path, cfg)
 data_dirs = {"resstock": Path(cfg.data.resstock_timeseries_dir),
              "comstock": Path(cfg.data.comstock_timeseries_dir)}
@@ -181,8 +181,8 @@ no data-path existence). FR-E6 expands this.
 
 | ID | Gap | Evidence |
 |---|---|---|
-| G-1 | `dc_multifamily_baseline_2.yaml` sets `archetype_filters.resstock.*` keys `arealimit`, `garage`, `heatpump`, `electric_vehicle`, `solar_pv` — **none are parsed**; `_parse_res_filter` reads only `building_type_heights, hvac_types, hvac_types_exclude, max_sqft, require_no_garage, require_data_complete`. Silent no-op. |
-| G-2 | `scenario.name`/`description` are YAML **lists** (`- "DC Multifamily Baseline 2"`) in the shipped configs; `raw.get("scenario",{}).get("name")` yields a list → `cfg.name` becomes `['DC Multifamily Baseline 2']` and is later f-string-interpolated as `"['...']"`. |
+| G-1 | `dc_multifamily_baseline_2.yaml` (since removed; `dc_mixed_adaptive.yaml` replaces it, with these keys mapped to `max_sqft` / `require_no_garage` or removed) set `archetype_filters.resstock.*` keys `arealimit`, `garage`, `heatpump`, `electric_vehicle`, `solar_pv` — **none are parsed**; `_parse_res_filter` reads only `building_type_heights, hvac_types, hvac_types_exclude, max_sqft, require_no_garage, require_data_complete`. Silent no-op. |
+| G-2 | `scenario.name`/`description` were YAML **lists** (`- "DC Multifamily Baseline 2"`) in the former `dc_multifamily_baseline_2.yaml` (now removed); `raw.get("scenario",{}).get("name")` yields a list → `cfg.name` becomes `['DC Multifamily Baseline 2']` and is later f-string-interpolated as `"['...']"`. |
 | G-3 | `require_data_complete` is stored but never used by `archetype.py` filters. |
 | G-4 | `data.*` paths are relative (`../data/...`) — only correct when CWD is `notebooks/`. Breaks from repo root / API worker. |
 | G-5 | `ensemble.mode` / `composition.method` accept any string; a typo silently falls through to the "else" branch. |
@@ -344,9 +344,10 @@ When enabled, two structured perturbations:
 > **Wiring gap:** `ensemble._run_single` calls
 > `perturbation.perturb_building(loaded, cfg.perturbation, rng)` **without**
 > `df_15min`, so **end-use factors are effectively never applied in the
-> ensemble path today** — only the temporal shift runs. `dc_multifamily_
-> baseline_2.yaml` sets `perturbation.enabled: true` with four end-use
-> sigmas that currently have no effect through `run_ensemble`. FR-E3/FR-E7
+> ensemble path today** — only the temporal shift runs. The former
+> `dc_multifamily_baseline_2.yaml` (now removed) set `perturbation.enabled: true`
+> with four end-use sigmas that had no effect through `run_ensemble`;
+> `dc_mixed_adaptive.yaml` inherits the same sigmas from the baseline. FR-E3/FR-E7
 > should decide: thread `df_15min` through `loader`→`ensemble`, or document
 > end-use perturbation as CLI/notebook-only.
 

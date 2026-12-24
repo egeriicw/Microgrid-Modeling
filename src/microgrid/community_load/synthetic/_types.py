@@ -63,6 +63,9 @@ class BuildingSelection:
     category: str
     source: str  # "resstock" or "comstock"
     unit_multiplier: float  # 1.0 for non-MF; MF unit count otherwise
+    # multifamily.mode 'sampled': the distinct ResStock units summed for this building (empty = copy mode / not MF)
+    donor_ids: tuple[BuildingId, ...] = ()
+    match_level: int = 0  # 0 = strictest donor match; higher = more relaxed (see multifamily.draw_donors)
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +87,9 @@ class PerturbedProfile:
     # The same profile at the source's 15-minute resolution (kWh per interval), when available. Its sum equals
     # ``hourly_kwh.sum()``; the hourly series is always the one existing numbers are computed from.
     kwh_15min: LoadProfile | None = None
+    # How each source file read for this profile was stamped ("start" or "end"), keyed "<source>/<bldg_id>"; every
+    # series above is labelled by interval start whatever the file did (loader.align_interval_stamps).
+    interval_stamps: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -117,6 +123,8 @@ class NeighborhoodResult:
     peak_15min_kw: float | None = None
     coincidence_factor_hourly: float | None = None
     coincidence_factor_15min: float | None = None
+    # Stamping found in every source file this run read, keyed "<source>/<bldg_id>" -> "start" | "end" (schema 1.4).
+    interval_stamps: dict[str, str] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

@@ -31,12 +31,29 @@ def aggregate_profiles(
         # Return an empty series with a placeholder index
         return pd.Series(dtype=float)
 
-    # Align on the common index (inner join handles any edge-case mismatches)
     total = profiles[0].hourly_kwh.copy()
     for p in profiles[1:]:
-        total = total.add(p.hourly_kwh, fill_value=0.0)
+        total = add_profiles(total, p.hourly_kwh, f"building {p.bldg_id} ({p.source})")
 
     return total
+
+
+def add_profiles(a: pd.Series, b: pd.Series, what: str = "profile") -> pd.Series:
+    """``a + b`` for two load series on the SAME time index; refuses (ValueError) when the indexes differ.
+
+    A union join with zero fill would silently drop or invent intervals, e.g. when ResStock and ComStock files cover
+    different years or lengths. On equal indexes this is exactly the old ``a.add(b, fill_value=0.0)``.
+    """
+    if not a.index.equals(b.index):
+        raise ValueError(
+            f"Cannot add {what}: time indexes differ "
+            f"({_span(a)}, n={len(a)} vs {_span(b)}, n={len(b)}); every building must cover the same time stamps"
+        )
+    return a.add(b, fill_value=0.0)
+
+
+def _span(s: pd.Series) -> str:
+    return "empty" if len(s) == 0 else f"{s.index.min()}..{s.index.max()}"
 
 
 def aggregate_profiles_15min(profiles: list[PerturbedProfile]) -> pd.Series | None:
@@ -45,10 +62,12 @@ def aggregate_profiles_15min(profiles: list[PerturbedProfile]) -> pd.Series | No
         return pd.Series(dtype=float)
     if any(p.kwh_15min is None for p in profiles):
         return None
-    series = [p.kwh_15min for p in profiles if p.kwh_15min is not None]
-    total = series[0].copy()
-    for s in series[1:]:
-        total = total.add(s, fill_value=0.0)
+    first = profiles[0].kwh_15min
+    assert first is not None
+    total = first.copy()
+    for p in profiles[1:]:
+        assert p.kwh_15min is not None
+        total = add_profiles(total, p.kwh_15min, f"building {p.bldg_id} ({p.source}, 15-minute)")
     return total
 
 
@@ -89,7 +108,7 @@ def compute_peak_15min_kw(residential_15min: pd.Series | None, commercial_15min:
     parts = [s for s in (residential_15min, commercial_15min) if len(s) > 0]
     if not parts:
         return None
-    total = parts[0] if len(parts) == 1 else parts[0].add(parts[1], fill_value=0.0)
+    total = parts[0] if len(parts) == 1 else add_profiles(parts[0], parts[1], "residential + commercial (15-minute)")
     return 4.0 * float(total.max())
 
 
@@ -109,8 +128,9 @@ def coincidence_factor(individual_peaks: list[float], neighbourhood_peak: float)
 def compute_coincidence_factor_15min(profiles: list[PerturbedProfile]) -> float | None:
     """Coincidence factor on the 15-minute basis (see ``coincidence_factor``); None without 15-minute data.
 
-    Each profile is ONE building: a multifamily building is one sampled unit multiplied by its unit count, so its
-    units are assumed to peak together (launch plan D7) and the building enters with one peak.
+    Each profile is ONE building, entering with one peak. In multifamily copy mode a building is one sampled unit
+    multiplied by its unit count, so its units peak together (launch plan D7); in sampled mode it is the sum of its
+    distinct donor units.
     """
     total = aggregate_profiles_15min(profiles)
     if total is None or len(total) == 0:
@@ -127,8 +147,8 @@ def compute_coincidence_factor(
 
     This is the standard coincidence factor: the neighbourhood's highest hourly kWh divided by the sum of each
     building's own highest hourly kWh, so between 0 and 1 for non-negative loads; the diversity factor is its
-    reciprocal. Each profile is ONE building: a multifamily building is one sampled unit multiplied by its unit
-    count, so its units are assumed to peak together (launch plan D7). NaN when undefined.
+    reciprocal. Each profile is ONE building (multifamily: copy mode = one unit times the unit count, whose units
+    peak together, launch plan D7; sampled mode = the sum of distinct donor units). NaN when undefined.
 
     Values < 1 indicate load diversity (peaks don't all occur simultaneously).
     """
