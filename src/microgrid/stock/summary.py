@@ -268,13 +268,11 @@ def _concepts(table: pd.DataFrame, keys: Any, dtype: str, ontology: Ontology) ->
 
 
 def _no_rows_twice(table: pd.DataFrame, ontology: Ontology) -> None:
-    """A model stands for a place once. Rows without the product's location columns cannot be checked."""
+    """A model stands for a place once. Rows with none of the product's location columns cannot be checked."""
     product = str(table["product"].iloc[0])
-    key = [
-        "model_id",
-        *(c.key for c in ontology.concepts if c.key.startswith("location_") and product in dict(c.basis)),
-    ]
-    if all(k in table for k in key) and (twice := int(table.duplicated(key).sum())):
+    places = [c.key for c in ontology.concepts if c.key.startswith("location_") and product in dict(c.basis)]
+    key = ["model_id", *(k for k in places if k in table)]  # a location concept the table lacks cannot tell rows apart
+    if len(key) > 1 and (twice := int(table.duplicated(key).sum())):
         raise StockError(f"{twice} rows have the same model and place as another row; is the same state in it twice?")
 
 
