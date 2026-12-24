@@ -58,6 +58,44 @@ def _path_keys_present(snapshot: dict[str, Any]) -> list[str]:
 path_keys_present = _path_keys_present  # public alias for the HTTP layer
 
 
+class UnsupportedConfigError(ValueError):
+    """The config uses an engine feature the API does not offer. The message is safe to show any caller."""
+
+
+# The only multifamily settings the API runs. Written out, not read from the engine's defaults, so that a changed
+# engine default can never widen what a caller may send. Sampled mode names raw metadata columns (`match_on`) and
+# reads one donor file per dwelling unit with no cap, so it stays off until both are controlled.
+ALLOWED_MULTIFAMILY = {"mode": "copy", "anchor_weighting": "dwelling"}
+
+
+def check_supported_features(config: dict[str, Any]) -> None:
+    """Refuse (UnsupportedConfigError) sampled multifamily mode and `extends`. Used wherever a config enters the API
+    and again by the worker for stored rows. `extends` is refused at any depth and in any letter case: the engine
+    follows it only in YAML files and refuses it at the top level, but its free-form maps (e.g. soft weights,
+    benchmarks) would silently accept it. Iterative: no recursion on hostile input."""
+    stack: list[Any] = [config]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if any(isinstance(k, str) and k.strip().casefold() == "extends" for k in node):
+                raise UnsupportedConfigError(
+                    "'extends' is not accepted through the API; send the complete config instead"
+                )
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    if "multifamily" not in config:
+        return
+    mf = config["multifamily"]
+    if not isinstance(mf, dict) or any(
+        k not in ALLOWED_MULTIFAMILY or v != ALLOWED_MULTIFAMILY[k] for k, v in mf.items()
+    ):
+        raise UnsupportedConfigError(
+            "sampled multifamily mode is not available through the API yet; remove the 'multifamily' section or send "
+            "only its defaults (mode: copy, anchor_weighting: dwelling)"
+        )
+
+
 class DataSectionError(ValueError):
     """The server cannot build a usable `data` section. ``public`` is safe to show any caller (no paths, no file
     names); ``str(exc)`` adds the setting involved, for the server log."""
@@ -267,6 +305,7 @@ def create_run(
     resolved = _resolved_seeds(snapshot, seeds)
     snapshot["rng"] = dict(resolved)
     if validate:
+        check_supported_features(snapshot)
         config_from_dict(copy.deepcopy(snapshot), source="<run snapshot>")
     run = Run(
         id=run_id or uuid.uuid4(),

@@ -241,8 +241,13 @@ def check_pools(
 
 
 def check_client_config(config: dict[str, Any]) -> None:
-    """Refuse anything in a client config the server must own: paths, the data section, raw column filters."""
+    """Refuse anything in a client config the server must own (paths, the data section, raw column filters) or that
+    the API does not offer (sampled multifamily mode, `extends`)."""
     check_config_shape(config)
+    try:
+        svc.check_supported_features(config)
+    except svc.UnsupportedConfigError as exc:
+        raise HTTPException(422, str(exc)) from None
     if "data" in config:
         raise HTTPException(
             422, "the 'data' section is built by the server and must not be sent; remove it from the config"
