@@ -28,7 +28,9 @@ from microgrid.community_load.synthetic._types import (
 )
 from microgrid.community_load.synthetic.composition import sample_buildings, sample_composition
 from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig
-from microgrid.community_load.synthetic.loader import load_and_scale_profile
+from microgrid.community_load.synthetic.loader import (
+    _get_electricity_col, load_and_scale_profile, load_unit_scaled_15min,
+)
 from microgrid.community_load.synthetic.rng import RNGBundle, derive_run_rng, make_rng_bundle
 
 logger = logging.getLogger(__name__)
@@ -78,9 +80,21 @@ def _run_single(
             building_type=building_type,
         )
 
+        # End-use factors need the raw 15-min frame. A sampled multifamily building is a sum of
+        # distinct real apartments, which already carries unit-to-unit variability, so it skips them.
+        df15, scale = None, 1.0
+        if cfg.perturbation.enabled and cfg.perturbation.end_use_factors:
+            if sel.donor_ids:
+                loaded.perturbation_log["end_use_factors_skipped"] = "sampled multifamily donors"
+            else:
+                df15, scale = load_unit_scaled_15min(sel, data_dirs, cfg, building_type)
         perturbed = perturbation.perturb_building(
-            loaded, cfg.perturbation, run_rng.perturbation
+            loaded, cfg.perturbation, run_rng.perturbation,
+            df_15min=df15, total_col=_get_electricity_col(sel.source), total_scale=scale,
         )
+        if "end_use_factors_skipped" in loaded.perturbation_log:
+            perturbed.perturbation_log.setdefault(
+                "end_use_factors_skipped", loaded.perturbation_log["end_use_factors_skipped"])
         profiles.append(perturbed)
         perturbation_logs.append(perturbed.perturbation_log)
 

@@ -51,14 +51,19 @@ but no parquet file was available here, so it is not confirmed against your file
 start-stamped, the code changes nothing. If they are end-stamped, hourly values move by 15 minutes.
 Total energy is conserved either way.
 
-## 4. Still open
+## 4. Status of the remaining items
 
-- **Multifamily units are copies.** Multiplying one unit's load by the unit count makes every unit
-  identical, which overstates coincident peaks. An opt-in alternative now exists
-  (`multifamily.mode: sampled`, see [`multifamily-unit-model.md`](./multifamily-unit-model.md));
-  the default is still `copy` for parity.
-- **ResStock sample weights are ignored** in the uniform draw, if the characteristics file carries them.
-- **Single-family filter keys are not parsed:** `arealimit`, `garage`, `heatpump`, `electric_vehicle`,
-  `solar_pv`. The draw is therefore not restricted by them (engine-reference gap G-1).
-- **`derive_run_rng` adds `run_index` to a seed,** which can collide across runs (PRD item FE-3).
-- **The perturbation's end-use factors are not applied** on the ensemble path (engine-reference §7).
+- **Multifamily units are copies.** Opt-in alternative: `multifamily.mode: sampled`
+  ([`multifamily-unit-model.md`](./multifamily-unit-model.md)); validated on real DC data. Default is still `copy` for parity.
+- **Large buildings were over-drawn** (ResStock rows are apartments). Opt-in fix: `multifamily.anchor_weighting: building`.
+  Default stays `dwelling` for parity.
+- **Run seeds** were `draw + run_index`; now a `SeedSequence` over both. Collisions were possible but very unlikely
+  (~1e-5 over 300 runs); the change alters random draws for any fixed seed.
+- **End-use perturbation** was never wired into the ensemble, and `apply_end_use_factors` would have produced a wrong total on
+  real files (it scaled fuel columns and rebuilt the total from every float column). Now: only
+  `out.electricity.<end_use>.energy_consumption..kwh` columns are scaled, the total moves by exactly the change
+  (times the unit count for multifamily), and it runs in the ensemble. Checked on a real DC file: +764.3 kWh expected, +764.3 actual.
+  Sampled multifamily buildings skip it (their distinct real apartments already carry unit-to-unit variability); the log says so.
+- **Still open:** ResStock sample weights are ignored in the uniform draw (DC's are all identical, so no effect there; other
+  states differ), and the single-family filter keys `arealimit`, `garage`, `heatpump`, `electric_vehicle`, `solar_pv` are
+  not parsed (engine-reference gap G-1).

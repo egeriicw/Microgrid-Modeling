@@ -197,6 +197,25 @@ def load_and_scale_profile(
     )
 
 
+def load_unit_scaled_15min(
+    selection: BuildingSelection,
+    data_dirs: dict[str, Path],
+    cfg: ScenarioConfig,
+    building_type: str,
+) -> tuple[pd.DataFrame, float]:
+    """Raw 15-minute frame with the total column unit-scaled, and that scale.
+
+    Needed by end-use perturbation: it must change the end-use columns and then move the total
+    by (scale x change). The scale is 1.0 for anything that is not a multi-unit multifamily file.
+    """
+    elec_col = _get_electricity_col(selection.source)
+    df = load_building_profile(
+        selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state
+    )
+    scale = selection.unit_multiplier if (building_type in MF_BUILDING_TYPES and selection.unit_multiplier > 1.0) else 1.0
+    return apply_mf_unit_multiplier(df, selection.unit_multiplier, building_type, elec_col), scale
+
+
 def clear_cache() -> None:
     """Clear the parquet file cache (useful between test runs)."""
     _load_parquet_cached.cache_clear()

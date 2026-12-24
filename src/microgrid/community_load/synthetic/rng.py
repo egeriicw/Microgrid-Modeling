@@ -44,19 +44,21 @@ def make_rng_bundle(
 def derive_run_rng(root: RNGBundle, run_index: int) -> RNGBundle:
     """Fork a per-run bundle from the root.
 
-    Each run_index produces a unique, reproducible sub-bundle.
+    Each run_index produces a unique, reproducible sub-bundle. The seed is a SeedSequence over
+    (root draw, run_index) rather than their sum, so two runs can never share a seed by
+    coincidence (draw_a + i == draw_b + j).
     The root generators advance deterministically so the overall
     sequence across runs is also reproducible.
     """
     return RNGBundle(
         composition=np.random.default_rng(
-            int(root.composition.integers(2**31)) + run_index
+            np.random.SeedSequence([int(root.composition.integers(2**31)), run_index])
         ),
         archetype=np.random.default_rng(
-            int(root.archetype.integers(2**31)) + run_index
+            np.random.SeedSequence([int(root.archetype.integers(2**31)), run_index])
         ),
         perturbation=np.random.default_rng(
-            int(root.perturbation.integers(2**31)) + run_index
+            np.random.SeedSequence([int(root.perturbation.integers(2**31)), run_index])
         ),
         donor=np.random.default_rng(
             np.random.SeedSequence([int(root.donor.integers(2**31)), run_index])

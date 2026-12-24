@@ -9,6 +9,8 @@ returns the profile unchanged with an empty perturbation_log.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -45,40 +47,39 @@ def apply_temporal_shift(profile: pd.Series, shift_hours: int) -> pd.Series:
     return pd.Series(shifted, index=profile.index, name=profile.name)
 
 
+_ELEC_END_USE = re.compile(r"^out\.electricity\.(?P<use>[a-z0-9_]+)\.energy_consumption\.\.kwh$")
+_NOT_END_USES = {"total", "net", "pv"}
+
+
 def apply_end_use_factors(
     df_15min: pd.DataFrame,
     factors: dict[str, float],
     total_col: str,
+    total_scale: float = 1.0,
 ) -> pd.DataFrame:
-    """Apply per-end-use multiplicative factors at 15-min resolution.
+    """Scale ELECTRIC end-use columns by group factors and move the total by the same amount.
 
-    Factors are keyed by group name (lighting, plug_loads, hvac, hot_water).
-    The total electricity column is recomputed from the end-use columns after
-    scaling so the aggregate is consistent.
+    Only `out.electricity.<end_use>.energy_consumption..kwh` columns are touched (never fuels,
+    intensities, totals, net or pv). Factors are keyed by group (lighting, plug_loads, hvac,
+    hot_water). The total changes by total_scale x sum(scaled - original); everything not
+    scaled stays exactly as it was. `total_scale` is the multifamily unit count when the total
+    column has already been multiplied by it but the end-use columns have not.
     """
     if not factors:
         return df_15min
-
     df = df_15min.copy()
-    end_use_cols = [c for c in df.columns if c != total_col and c != "timestamp" and c != "bldg_id"]
-
-    affected_cols: list[str] = []
-    for col in end_use_cols:
-        group = _classify_end_use_column(col)
+    delta = pd.Series(0.0, index=df.index)
+    for col in df.columns:
+        m = _ELEC_END_USE.match(col)
+        if not m or m.group("use") in _NOT_END_USES:
+            continue
+        group = _classify_end_use_column(m.group("use"))
         if group and group in factors:
-            df[col] = df[col] * factors[group]
-            affected_cols.append(col)
-
-    # Recompute total from end-use columns when any were scaled
-    if affected_cols and total_col in df.columns:
-        # Sum all end-use columns that are numeric and represent consumption
-        kwh_cols = [
-            c for c in end_use_cols
-            if df[c].dtype in (float, "float32", "float64")
-        ]
-        if kwh_cols:
-            df[total_col] = df[kwh_cols].sum(axis=1)
-
+            scaled = df[col] * factors[group]
+            delta = delta + (scaled - df[col])
+            df[col] = scaled
+    if total_col in df.columns:
+        df[total_col] = df[total_col] + total_scale * delta
     return df
 
 
@@ -88,6 +89,7 @@ def perturb_building(
     rng: np.random.Generator,
     df_15min: pd.DataFrame | None = None,
     total_col: str = "out.electricity.total.energy_consumption..kwh",
+    total_scale: float = 1.0,
 ) -> PerturbedProfile:
     """Apply all configured perturbations to one building profile.
 
@@ -109,9 +111,10 @@ def perturb_building(
                 factors[group] = float(rng.lognormal(mean=0.0, sigma=factor_cfg.sigma))
 
         if factors:
-            df_scaled = apply_end_use_factors(df_15min, factors, total_col)
-            df_scaled.index = pd.to_datetime(df_scaled["timestamp"])
-            hourly = df_scaled.resample("h")[total_col].sum()
+            from microgrid.community_load.synthetic.loader import resample_to_hourly
+
+            df_scaled = apply_end_use_factors(df_15min, factors, total_col, total_scale)
+            hourly = resample_to_hourly(df_scaled, total_col)
             log["end_use_factors"] = factors
 
     # --- Temporal shift (applied to hourly profile) ---
