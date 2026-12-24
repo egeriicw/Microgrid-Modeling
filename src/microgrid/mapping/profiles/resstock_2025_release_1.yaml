@@ -15,7 +15,10 @@ fields:
   model_id: {function: whole_number_to_text, inputs: [bldg_id]}
   sector: {constant: residential}
   weight: {from: weight}
+  # A representative value per size band, not a measured area: 27 distinct values nationally. Every row is an estimate in
+  # that sense, so rows are not flagged; estimate flags are for rows that differ from the others.
   floor_area: {from: in.sqft..ft2, unit: ft2}
+  # These, and the unit counts below, look like bands at the high end. Inferred from the values; unverified.
   stories: {from: in.geometry_stories}
 
   # The two fields are never both filled. Detached and mobile homes have "None" in both: one dwelling unit, by definition.
@@ -124,9 +127,9 @@ fields:
       Natural Gas: natural_gas        # 552 / 3492
       Fuel Oil: fuel_oil              # 11 / 200
       Propane: propane                # 8 / 294
-      Wood: wood                      # 0 / 3
-      Solar Thermal: solar_thermal    # 0 / 56
-      Other Fuel: other               # unseen. "Wood, coal, solar", so no single fuel fits
+      Wood: wood                      # 0 / 3. No energy is published for it
+      Solar Thermal: solar_thermal    # 0 / 56. Only the backup heater's energy is published as water heating
+      Other Fuel: other               # 0 / 0, but at least 159 rows nationally. "Wood, coal, solar": no single fuel fits
 
   tenure:
     from: in.tenure

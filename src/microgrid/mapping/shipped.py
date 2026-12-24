@@ -1,4 +1,13 @@
-"""The mapping profiles that ship with the package, for public sources whose layout is known."""
+"""The mapping profiles that ship with the package, for public sources whose layout is known.
+
+When importing several files and stacking the results: a ``<concept>__estimated`` column exists only in the results of
+files that have an estimated or default-filled row. After stacking, fill the gaps in those columns with false, and treat
+a column that no file has as all false. ComStock has one file per county, and many counties have no estimated story
+count.
+
+``floor_area`` is a representative value per size band in both NREL products, so it is an estimate in every row. It has
+no ``__estimated`` column, and the import report does not say so: a profile has no way to pass a note to the report.
+"""
 
 from __future__ import annotations
 

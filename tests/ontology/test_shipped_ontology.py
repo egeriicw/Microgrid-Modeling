@@ -150,6 +150,14 @@ def test_space_heating_includes_heat_pump_backup(fuel):
     assert links.comstock_relation is None
 
 
+def test_definitions_say_where_the_name_misleads():
+    heat = {k: " ".join(v.split()) for k, v in ONT.concept("heating_system").definitions}
+    for words in ("fuel boiler", "29%", "56%", "11%", "70%", "26%"):
+        assert words in heat["heat_pump"]
+    for words in ("electric reheat", "71%", "9.7%", "7.2%"):
+        assert words in heat["furnace"]
+
+
 def test_equipment_is_defined_by_how_heat_is_made():
     heat = dict(ONT.concept("heating_system").definitions)
     assert "electric furnace" in heat["electric_resistance"].lower()
@@ -165,6 +173,11 @@ def test_equipment_is_defined_by_how_heat_is_made():
         ("stories", ["15_25", "over_25", "20", "30", "placeholder"]),
         ("tenure", ["Not Available", "vacant"]),
         ("model_id", ["ComStock", "tract", "independent"]),
+        ("floor_area", ["representative", "27", "17", "every row is an estimate"]),
+        ("dwelling_units", ["band", "unverified"]),
+        ("heating_system", ["never says none", "not modelled"]),
+        ("cooling_system", ["never says none", "not modelled"]),
+        ("water_heating_fuel", ["warehouse", "zero", "21%", "42%", "wood", "backup"]),
     ],
 )
 def test_traps_are_described(key, words):

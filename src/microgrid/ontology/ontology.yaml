@@ -64,7 +64,9 @@ concepts:
     minimum: 0
     description: >-
       ResStock gives the conditioned floor area of one dwelling unit; ComStock gives the total floor area of the
-      building. Multiply by weight before comparing the two.
+      building. Multiply by weight before comparing the two. In both products it is a representative value for a size
+      band, not a measured area: ResStock has 27 distinct values nationally and ComStock 17 in DC and MD together. So
+      every row is an estimate, and rows are not flagged one by one.
     links:
       resstock: [in.sqft..ft2]
       comstock: [in.sqft..ft2]
@@ -77,7 +79,9 @@ concepts:
     minimum: 1
     description: >-
       ResStock fills one field for multifamily buildings and the other for single-family attached ones, never both. It
-      writes "None" in both for a detached or mobile home, which is one dwelling unit.
+      writes "None" in both for a detached or mobile home, which is one dwelling unit. Larger counts look like
+      representative values of a band (43, 67, 116, 183 and 326 are the only ones above 36 in multifamily buildings);
+      this is inferred from the values and unverified.
     links:
       resstock:
         relation: first_present
@@ -92,7 +96,8 @@ concepts:
     description: >-
       In ComStock, in.number_of_stories is only in the full metadata file; in.number_stories is in both files, is
       text, and has two bands, 15_25 and over_25. In the full file those bands are stored as 20 and 30. These are
-      placeholders for the band, not real heights.
+      placeholders for the band, not real heights. ResStock's higher values (nationally, 20, 21 and
+      35 are the only ones above 15) look like bands too; this is inferred from the values and unverified.
     links:
       resstock: [in.geometry_stories]
       comstock:
@@ -129,6 +134,7 @@ concepts:
     dtype: category
     unit: null
     allowed_values: [electricity, natural_gas, fuel_oil, propane, wood, district_heating, other, none]
+    description: ComStock models heating in every building and never says none, so 0% none there means not modelled.
     links:
       resstock: [in.heating_fuel]
       comstock: [in.heating_fuel]
@@ -140,8 +146,16 @@ concepts:
     unit: null
     allowed_values: [heat_pump, furnace, boiler, electric_resistance, district_heating, other, none]
     definitions:
-      heat_pump: Moves heat from air, water or the ground, with or without backup heat.
-      furnace: Burns fuel to heat air. Includes fuel-fired wall and floor furnaces.
+      heat_pump: >-
+        Moves heat from air, water or the ground, with or without backup heat. Not the same as electric heating: in
+        ComStock it includes heat pumps on a water loop that a fuel boiler keeps warm. Only 29% of the heating energy of
+        ComStock's heat_pump buildings in DC, and 56% in MD, is electricity. The water-loop systems are 11% (DC) and 7%
+        (MD) of those buildings but 70% and 26% of their floor area. Use annual_energy by fuel to tell them apart.
+      furnace: >-
+        Burns fuel to heat air. Includes fuel-fired wall and floor furnaces. In ComStock it includes a rooftop system
+        with a gas furnace and electric reheat ("PVAV with gas heat with electric reheat"). About 71% of that system's
+        heating energy is electricity, which makes 9.7% (DC) and 7.2% (MD) of the heating energy of all ComStock furnace
+        buildings electric.
       boiler: Burns fuel to heat water or steam for heating. Includes one boiler shared by several dwelling units.
       electric_resistance: >-
         Turns electricity straight into heat. Includes baseboards, an electric furnace, an electric wall furnace, an
@@ -150,7 +164,8 @@ concepts:
     description: >-
       Sorted by how the heat is made, not by what the equipment is called: an electric furnace or electric boiler is
       electric_resistance in both products. ResStock's "Shared Heating" does not say how the heat is made;
-      in.hvac_shared_efficiencies does.
+      in.hvac_shared_efficiencies does. ComStock models heating in every building and never says none, so 0% none there
+      means not modelled, not that no such buildings exist.
     links:
       resstock:
         relation: first_present
@@ -172,7 +187,8 @@ concepts:
     description: >-
       Sorted by how the cooling is made. ResStock's "Shared Cooling" is a chiller, as in.hvac_shared_efficiencies shows.
       ComStock's in.hvac_cool_type is not linked because its DX value covers both central and room equipment;
-      in.hvac_system_type tells them apart.
+      in.hvac_system_type tells them apart. ComStock models cooling in every building and never says none, so 0% none
+      there means not modelled, not that no such buildings exist.
     links:
       resstock:
         relation: first_present
@@ -185,6 +201,11 @@ concepts:
     dtype: category
     unit: null
     allowed_values: [electricity, natural_gas, fuel_oil, propane, wood, solar_thermal, district_heating, other, none]
+    description: >-
+      A fuel here does not prove that energy is used. ComStock names one for every standalone retail and warehouse
+      building, but their water heating energy is zero in every row (21% of buildings in DC, 42% in MD). ResStock
+      publishes no energy for wood, and for solar_thermal only the backup heater's energy and, as a separate end use, the
+      solar system's own electricity.
     links:
       resstock: [in.water_heater_fuel]
       comstock: [in.service_water_heating_fuel]
@@ -272,7 +293,8 @@ families:
     description: >-
       Site energy in one year for one row, before weighting. Both products already publish every fuel in kWh. Solar
       generation (pv) is negative. Space heating includes heat pump backup in both products. ResStock publishes no energy
-      for wood or for its "Other Fuel", so all_fuels leaves them out and homes heated that way are understated.
+      for wood or for its "Other Fuel", for space or water heating, so all_fuels leaves them out and homes heated that
+      way are understated.
     source_units: {resstock: kwh, comstock: kwh}
     basis: {resstock: dwelling_unit, comstock: building}
     fuels:
