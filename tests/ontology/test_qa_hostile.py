@@ -29,6 +29,7 @@ def _doc() -> dict:
                 "unit": "kWh",
                 "description": "Site energy.",
                 "source_units": {"resstock": "kwh"},
+                "basis": {"resstock": "dwelling_unit"},
                 "fuels": [{"key": "gas", "label": "Gas"}],
                 "end_uses": [{"key": "total", "label": "Total"}],
                 "members": [{"fuel": "gas", "end_use": "total", "links": {"resstock": ["out.gas"]}}],

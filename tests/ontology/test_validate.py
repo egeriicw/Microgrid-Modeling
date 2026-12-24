@@ -89,3 +89,31 @@ def test_wrong_type_message_shows_a_few_examples_only():
 def test_a_frame_is_a_programming_error():
     with pytest.raises(TypeError, match="Series"):
         _concept("text").validate(pd.DataFrame({"a": [1]}))  # type: ignore[arg-type]
+
+
+class _Broken:
+    def __repr__(self):
+        raise RuntimeError("no")
+
+    __str__ = __repr__
+
+
+class _BrokenText(str):
+    def __hash__(self):
+        raise RuntimeError("no")
+
+
+@pytest.mark.parametrize("dtype", ["category", "number", "integer", "code", "text"])
+def test_values_that_cannot_be_shown_or_compared_are_reported(dtype):
+    data = [_Broken(), Decimal("sNaN")]
+    got = _check(dtype, data)
+    assert sum(p.count for p in got) == 2
+    assert all(isinstance(p.message, str) and repr(p) for p in got)  # the report itself can be printed
+
+
+def test_text_that_cannot_be_hashed_is_reported_not_raised():
+    assert [p.count for p in _check("category", [_BrokenText("gas")])] == [1]
+
+
+def test_quiet_decimal_nan_is_missing():
+    assert _check("number", [Decimal("NaN")]) == []

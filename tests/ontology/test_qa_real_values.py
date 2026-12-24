@@ -120,13 +120,13 @@ REAL = {
 # Fields that exist in every DC and MD file, for the concepts outside the energy family.
 FIELDS = {
     "resstock": """
-        in.geometry_building_type_recs in.sqft..ft2 in.geometry_building_number_units_mf
+        bldg_id in.geometry_building_type_recs in.sqft..ft2 in.geometry_building_number_units_mf
         in.geometry_building_number_units_sfa in.geometry_stories in.vintage in.heating_fuel in.hvac_heating_efficiency
         in.hvac_cooling_efficiency in.hvac_shared_efficiencies in.water_heater_fuel in.tenure in.state in.county_and_puma
         weight
     """,
     "comstock": """
-        in.comstock_building_type in.sqft..ft2 in.number_of_stories in.number_stories in.year_built in.vintage
+        bldg_id in.comstock_building_type in.sqft..ft2 in.number_of_stories in.number_stories in.year_built in.vintage
         in.heating_fuel in.hvac_heat_type in.hvac_cool_type in.hvac_system_type in.service_water_heating_fuel in.state
         in.nhgis_county_gisjoin in.nhgis_puma_gisjoin in.nhgis_tract_gisjoin weight
     """,
