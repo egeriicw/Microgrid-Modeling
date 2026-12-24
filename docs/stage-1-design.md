@@ -238,11 +238,21 @@ Added to the ontology beyond section 4: `model_id`; `vintage` separate from `yea
 | # | Work package | Status |
 |---|---|---|
 | S1-1 | Ontology v1 and strict loader | Built, independently reviewed, review conditions fixed, merged |
-| S1-2 | Mapping profiles, functions, import step and report | Built; lead has read the core; independent review running; not yet merged |
+| S1-2 | Mapping profiles, functions, import step and report | Built, independently reviewed twice (19 then 18 defects pinned and fixed), merged |
 | S1-3 | Downloader | Built, independently reviewed, review conditions fixed, merged. Real DC and MD tables downloaded and verified |
-| S1-4 to S1-7 | NREL profiles, stock table, outside checks, reports | Not started |
+| S1-4 | Shipped ResStock and ComStock mapping profiles and `scripts/check_nrel_profiles.py` | Built, independently reviewed once (no wrong translation; check script strengthened), merged |
+| S1-5 | Stock table and summaries with uncertainty | Being built. Uncertainty method chosen by the owner: resample whole models, 5th to 95th percentile |
+| S1-6, S1-7 | Outside checks, stock reports | Not started |
+| Documentation | `docs/reference/ontology.md`, `docs/reference/mapping-profiles.md`, `docs/runbooks/download-nrel-data.md` | Written from the code; commands not yet run by the writer |
 | Map trial | Stage 2 question, not stage 1 | Done: `docs/research/map-selection-spike.md` |
 
 Real tables (baseline): ResStock DC 1,259 rows, MD 9,940; ComStock DC 19,216 rows, MD 134,266. Sums of weights: DC
 319,665 dwelling units and 10,040 commercial buildings; MD 2,523,803 and 72,163. Not yet checked against outside
 figures (S1-6).
+
+Corrections to earlier sections, found when the reference documentation was written from the code (the code is
+right): section 5's "derived fields by formula" does not exist, only registered functions; the import step returns
+its report and writes no file; section 5's example profile is illustrative and not the real syntax (see
+`docs/reference/mapping-profiles.md`); downloaded data lives in a data root outside the repository, not under
+`data/`. Test cities added by the owner on 2026-12-24: Philadelphia, Richmond, Alexandria and Cleveland (tables for
+PA, VA and OH downloaded for them).
