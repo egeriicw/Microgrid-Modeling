@@ -1,13 +1,20 @@
 """Apply a mapping profile to a table.
 
 Nothing is dropped or filled silently: one row out per row in, and every value that was not carried over, filled or
-estimated is counted in the report.
+estimated is counted in the report. Three things are left as they are; the report has a note where one applies:
+
+- A concept's allowed range is checked on the result of a sum, not its parts.
+- Number text that is not exactly a whole number is rounded to the nearest float.
+- A blank line is not a row, which in a CSV with one column means that an empty cell must be written as "".
+
+A cell in a CSV may hold up to ``MAX_CELL`` characters, and a row up to ``_CSV_BLOCK`` bytes.
 """
 
 from __future__ import annotations
 
 import copy
 import csv
+import io
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -21,7 +28,7 @@ import pyarrow.csv as pa_csv
 import pyarrow.parquet as pq
 
 from microgrid.mapping.errors import MappingError
-from microgrid.mapping.functions import get_transform, needs_every_input
+from microgrid.mapping.functions import get_transform, picked_input, usable_part
 from microgrid.mapping.profile import FamilyPattern, FieldRule, MappingProfile
 from microgrid.mapping.report import ConceptReport, ImportReport, describe
 from microgrid.mapping.units import is_convertible
@@ -32,6 +39,7 @@ from microgrid.mapping.values import (
     missing,
     normalise,
     read_number,
+    text_holding,
     too_large,
     value_key,
     with_none,
@@ -63,7 +71,7 @@ def import_table(df: pd.DataFrame, profile: MappingProfile, ontology: Ontology) 
 def import_file(path: Path | str, profile: MappingProfile, ontology: Ontology) -> ImportResult:
     """``import_table`` for a Parquet or CSV file, reading only the fields the profile needs. Everything in a CSV is
     read as text and only an empty cell is missing, so codes keep their leading zeros and "NA" stays a value. A blank
-    line in a CSV is not a row.
+    line in a CSV is not a row, and a header alone is a table without rows.
     """
     path = Path(path)
     readers = {".parquet": (_parquet_fields, _read_parquet), ".csv": (_csv_fields, _read_csv)}
@@ -75,7 +83,10 @@ def import_file(path: Path | str, profile: MappingProfile, ontology: Ontology) -
         plan = _plan(profile, ontology, fields)
         # With no field needed (constants only), one is still read, for the number of rows.
         needed = [f for f in fields if f in plan.used] or fields[:1]
-        return _run(read(path, needed), plan, profile, ontology)
+        notes = (
+            ("a blank line in a CSV with one column is not a row",) if read is _read_csv and len(fields) == 1 else ()
+        )
+        return _run(read(path, needed), plan, profile, ontology, notes)
     except (OSError, UnicodeDecodeError, pa.ArrowException) as exc:
         raise MappingError(f"cannot read {path}: {exc}") from exc
     except MappingError as exc:
@@ -92,12 +103,36 @@ def _read_parquet(path: Path, fields: list[str]) -> pd.DataFrame:
     return table.to_pandas(ignore_metadata=True, integer_object_nulls=True)
 
 
-_CSV_PARSE = {"newlines_in_values": True}
+MAX_CELL = 10_000_000
+_CSV_BLOCK = 1 << 26  # Arrow needs every row to fit in one block; this holds the longest cell in any alphabet
+_CSV_PARSE = pa_csv.ParseOptions(newlines_in_values=True)
+
+
+def _csv_read_options() -> pa_csv.ReadOptions:
+    return pa_csv.ReadOptions(block_size=_CSV_BLOCK)
+
+
+def _csv_source(path: Path) -> Any:
+    """The file, with a line end added to a short one that lacks it: Arrow refuses a header line that never ends."""
+    size = path.stat().st_size
+    if not 0 < size < _CSV_BLOCK:
+        return path
+    data = path.read_bytes()
+    return path if data.endswith((b"\n", b"\r")) else io.BytesIO(data + b"\n")
+
+
+def _explain_csv(exc: pa.ArrowException) -> MappingError:
+    if "straddling" in str(exc):
+        return MappingError(f"a row is longer than {_CSV_BLOCK:,} bytes, or a quote is never closed")
+    return MappingError(f"cannot be read as CSV: {exc}")
 
 
 def _csv_fields(path: Path) -> list[str]:
-    with pa_csv.open_csv(path, parse_options=pa_csv.ParseOptions(**_CSV_PARSE)) as reader:
-        return list(reader.schema.names)
+    try:
+        with pa_csv.open_csv(_csv_source(path), _csv_read_options(), _CSV_PARSE) as reader:
+            return list(reader.schema.names)
+    except pa.ArrowInvalid as exc:
+        raise _explain_csv(exc) from exc
 
 
 def _read_csv(path: Path, fields: list[str]) -> pd.DataFrame:
@@ -107,7 +142,10 @@ def _read_csv(path: Path, fields: list[str]) -> pd.DataFrame:
         null_values=[""],
         strings_can_be_null=True,
     )
-    table = pa_csv.read_csv(path, parse_options=pa_csv.ParseOptions(**_CSV_PARSE), convert_options=options)
+    try:
+        table = pa_csv.read_csv(_csv_source(path), _csv_read_options(), _CSV_PARSE, options)
+    except pa.ArrowInvalid as exc:
+        raise _explain_csv(exc) from exc
     _check_csv_quoting(path, table.num_rows)
     return table.to_pandas()
 
@@ -121,10 +159,18 @@ def _check_csv_quoting(path: Path, rows: int) -> None:
             return
     with path.open(encoding="utf-8-sig", newline="") as text:
         reader = csv.reader(text, strict=True)
+        usual_limit = csv.field_size_limit(MAX_CELL)
         try:
             found = sum(1 for record in reader if record) - 1
         except csv.Error as exc:
+            if "field limit" in str(exc):
+                raise MappingError(
+                    f"a cell at or before line {reader.line_num} is longer than {MAX_CELL:,} characters, or its quote "
+                    "is never closed"
+                ) from exc
             raise MappingError(f"broken quoting at or before line {reader.line_num}: {exc}") from exc
+        finally:
+            csv.field_size_limit(usual_limit)
     if found != rows:
         raise MappingError(f"broken quoting: the file reads as {rows} or as {found} rows depending on its quotes")
 
@@ -167,6 +213,9 @@ def _plan(profile: MappingProfile, ontology: Ontology, fields: list[Any]) -> _Pl
             if idle:
                 errors.append(f"pattern {pattern.template!r}: no source field for {', '.join(map(repr, idle))}")
         gone = [f for f in pattern.ignore if f not in have]
+        read = [f for f in pattern.ignore if f in wanted or any(f == m for _, m, _ in matched)]
+        if read:
+            errors.append(f"pattern {pattern.template!r}: ignore: read by a rule: {', '.join(map(repr, read))}")
         if gone:
             errors.append(f"pattern {pattern.template!r}: ignore: not in the source: {', '.join(map(repr, gone))}")
 
@@ -231,9 +280,12 @@ class _Column:
     counts: ConceptReport
     problems: list[Problem]
     seen: set[tuple[str, Any]]  # (setting, listed value) that did occur in the source
+    notes: tuple[str, ...]
 
 
-def _run(df: pd.DataFrame, plan: _Plan, profile: MappingProfile, ontology: Ontology) -> ImportResult:
+def _run(
+    df: pd.DataFrame, plan: _Plan, profile: MappingProfile, ontology: Ontology, notes: tuple[str, ...] = ()
+) -> ImportResult:
     columns: dict[str, Any] = {}
     concepts: list[ConceptReport] = []
     problems: list[Problem] = []
@@ -245,6 +297,7 @@ def _run(df: pd.DataFrame, plan: _Plan, profile: MappingProfile, ontology: Ontol
             columns[f"{concept.key}__estimated"] = column.estimated
         concepts.append(column.counts)
         problems += column.problems
+        notes += column.notes
         # A pattern's tokens are shared by all its fields, so they count as seen if any one field holds them.
         where = rule.pattern or concept.key
         listed = [("missing_tokens", t) for t in rule.missing_tokens] + [
@@ -272,6 +325,7 @@ def _run(df: pd.DataFrame, plan: _Plan, profile: MappingProfile, ontology: Ontol
             for (where, setting, item), hit in seen.items()
             if not hit
         ),
+        notes=notes,
         absent_pairs=plan.absent_pairs,
         unmapped_fields=plan.unmapped_fields,
         ignored_fields=plan.ignored_fields,
@@ -289,17 +343,10 @@ def _apply(concept: Concept, rule: FieldRule, df: pd.DataFrame) -> _Column:
 
     # On a plain row number, so a function that reorders rows is noticed even if the source index repeats.
     inputs = [normalise(df[f].reset_index(drop=True)) for f in rule.inputs]
-    flagged = pd.Series(False, index=rows)
-    for v in rule.estimate_when:
-        for s in inputs:
-            hits = _equal(s, v)
-            if hits.any():
-                flagged |= hits
-                seen.add(("estimate_when", v))
     for i, field in enumerate(rule.inputs):
         for token in rule.missing_tokens:
             if token[0] in (None, field):
-                hits = _equal(inputs[i], token[1])
+                hits = _find(concept, "missing_tokens", token[1], field, inputs[i])
                 if hits.any():
                     inputs[i] = _without(inputs[i], hits)
                     removed += int(hits.sum())
@@ -307,6 +354,15 @@ def _apply(concept: Concept, rule: FieldRule, df: pd.DataFrame) -> _Column:
         if concept.dtype in ("code", "text") and inputs[i].dtype == object:
             blank = pd.Series([isinstance(v, str) and not v.strip() for v in inputs[i]], index=rows, dtype=bool)
             inputs[i] = _without(inputs[i], blank)
+
+    # After the missing tokens are gone: a discarded value says nothing about the result.
+    listed = [pd.Series(False, index=rows) for _ in inputs]
+    for v in rule.estimate_when:
+        for i, field in enumerate(rule.inputs):
+            hits = _find(concept, "estimate_when", v, field, inputs[i])
+            if hits.any():
+                listed[i] |= hits
+                seen.add(("estimate_when", v))
 
     if rule.kind == "constant":
         gap = pd.Series(False, index=rows)
@@ -347,6 +403,22 @@ def _apply(concept: Concept, rule: FieldRule, df: pd.DataFrame) -> _Column:
             problems += _problems(concept, kind, source[kinds == kind], text, rule.unit)
         values = _without(values, kinds.notna())
 
+    flagged = pd.Series(False, index=rows)
+    if rule.estimate_when:
+        picks = picked_input(rule.function) if rule.function is not None else None
+        picked = picks(*inputs, **dict(rule.args)) if picks else None
+        for i, hits in enumerate(listed):
+            flagged |= hits if picked is None else hits & (picked == i)
+
+    notes = []
+    checked = [source]
+    if rule.function is not None and usable_part(rule.function):
+        checked = inputs
+        if concept.range:
+            notes.append(f"{concept.key}: the allowed range applies to the result, not to each part")
+    if concept.dtype == "number" and any(_has_decimal_text(s) for s in checked):
+        notes.append(f"{concept.key}: number text with decimals is rounded to the nearest float")
+
     present = ~missing(values)
     estimated = present & ((filled & rule.default_is_estimate) | (~filled & (flagged | rule.is_estimate)))
     counts = ConceptReport(
@@ -363,7 +435,25 @@ def _apply(concept: Concept, rule: FieldRule, df: pd.DataFrame) -> _Column:
         removed_by_missing_tokens=removed,
         partly_missing=partly,
     )
-    return _Column(_store(concept, values), estimated.to_numpy(dtype=bool), counts, problems, seen)
+    return _Column(_store(concept, values), estimated.to_numpy(dtype=bool), counts, problems, seen, tuple(notes))
+
+
+def _find(concept: Concept, setting: str, value: Any, field: str, s: pd.Series) -> pd.Series:
+    """The rows of one input that hold a value the profile lists. A number the source only holds as text is refused:
+    it would never match, and nothing else would say so.
+    """
+    hits = _equal(s, value)
+    text = None if hits.any() else text_holding(s, value)
+    if text is not None:
+        raise MappingError(
+            f"{concept.key}: {setting} lists the number {value!r}, but {field!r} holds the text {text!r}; "
+            "put it in quotes in the profile"
+        )
+    return hits
+
+
+def _has_decimal_text(s: pd.Series) -> bool:
+    return s.dtype == object and any(isinstance(v, str) and isinstance(read_number(v), float) for v in s)
 
 
 def _equal(s: pd.Series, value: Any) -> pd.Series:
@@ -413,10 +503,11 @@ def _call(
         raise MappingError(f"{where} gave a value where every input is missing; use default in the profile for that")
     lost = missing(out) & ~gap
     partly = 0
-    if needs_every_input(rule.function):
-        some = pd.concat([missing(s) for s in inputs], axis=1).any(axis=1)
-        partly, lost = int((lost & some).sum()), lost & ~some
-    rows: Iterable[Any] = zip(*(with_none(s[lost]) for s in inputs), strict=True)
+    rows: list[Any] = list(zip(*(with_none(s[lost]) for s in inputs), strict=True))
+    usable = usable_part(rule.function)
+    if usable is not None:
+        bad = [r for r in rows if None not in r or not all(v is None or usable(v) for v in r)]
+        partly, rows = len(rows) - len(bad), bad
     if len(inputs) == 1:
         rows = [r[0] for r in rows]
     text = f"in {', '.join(map(repr, rule.inputs))}: function {rule.function!r} gave no value"

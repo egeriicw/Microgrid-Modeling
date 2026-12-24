@@ -73,6 +73,7 @@ class ImportReport:
     concepts: tuple[ConceptReport, ...]
     problems: tuple[Problem, ...]  # every bad value: one per concept and distinct value; those rows are now missing
     never_seen: tuple[tuple[str, str, Any], ...]  # (concept or pattern, setting, listed value the source never holds)
+    notes: tuple[str, ...]  # what the import leaves as it is, where that applies to this table
     absent_pairs: tuple[tuple[str, str], ...]  # (concept, field) a family pattern covers but the source lacks
     unmapped_fields: tuple[str, ...]  # fit a family pattern but are not in its tables
     ignored_fields: tuple[str, ...]  # fit a family pattern and are left out by the profile
@@ -117,6 +118,7 @@ class ImportReport:
             "type_problems": self._grouped("wrong_type", "too_large"),
             "range_problems": self._grouped("out_of_range"),
             "never_seen": [{"where": w, "setting": s, "value": _plain(v)} for w, s, v in self.never_seen],
+            "notes": list(self.notes),
             "absent_pairs": [{"concept": c, "field": f} for c, f in self.absent_pairs],
             "unmapped_fields": list(self.unmapped_fields),
             "ignored_fields": list(self.ignored_fields),
@@ -159,6 +161,7 @@ class ImportReport:
             lines.append(line)
         lines += [f"  {c.concept}: no source unit stated, taken as {c.unit}" for c in self.concepts if c.unit_assumed]
         lines += [f"  {where}: {setting} {value!r} never occurred" for where, setting, value in self.never_seen]
+        lines += [f"  Note: {note}" for note in self.notes]
         lines.append(f"Values that could not be used, now missing: {'' if self.problems else 'none'}".rstrip())
         lines += describe(self.problems)
         for title, names in (

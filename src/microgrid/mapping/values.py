@@ -37,7 +37,9 @@ def normalise(s: pd.Series) -> pd.Series:
     if is_plain_number(s):
         return s
     if pd.api.types.is_float_dtype(s.dtype):
-        return pd.Series(s.to_numpy(dtype="float64", na_value=np.nan), index=s.index)
+        # At its own precision, because that decides which whole numbers it can hold exactly.
+        dtype = getattr(s.dtype, "numpy_dtype", np.dtype("float64"))
+        return pd.Series(s.to_numpy(dtype=dtype, na_value=np.nan), index=s.index)
     return s.astype(object)
 
 
@@ -100,8 +102,26 @@ def read_number(v: Any) -> Any:
     return int(exact) if exact == exact.to_integral_value() else float(v)
 
 
+def text_holding(s: pd.Series, number: Any) -> str | None:
+    """The first text in ``s`` that spells ``number``. A number listed in a profile never matches text, so this finds
+    the profiles that forgot the quotes.
+    """
+    if isinstance(number, str) or is_plain_number(s):
+        return None
+    return next((v for v in s if isinstance(v, str) and value_key(read_number(v)) == value_key(number)), None)
+
+
 def is_number(v: Any) -> bool:
     return isinstance(v, (numbers.Real, Decimal)) and not isinstance(v, bool)
+
+
+def is_usable_number(v: Any) -> bool:
+    """A finite number, or text that spells one, small enough for a float."""
+    n = read_number(v)
+    try:
+        return is_number(n) and math.isfinite(float(n))
+    except (OverflowError, ValueError):
+        return False
 
 
 def in_units(v: Any, factor: float) -> Any:
