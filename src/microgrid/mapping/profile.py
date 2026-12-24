@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
@@ -16,21 +17,27 @@ import yaml
 from microgrid.mapping.errors import MappingError
 from microgrid.mapping.functions import get_transform
 from microgrid.mapping.units import conversion_factor
+from microgrid.mapping.values import distinct, too_large, value_key
 from microgrid.ontology import Concept, Ontology, OntologyError, load_ontology
 
 _TOP_REQUIRED = ("profile", "profile_version", "source", "ontology_version", "unmapped_values", "fields")
 _TOP_OPTIONAL = ("family_patterns",)
 _PATTERN_REQUIRED = ("family", "from", "unit", "fuels", "end_uses", "unmapped_fields")
+_PATTERN_OPTIONAL = ("ignore", "absent_pairs", "missing_tokens")
 _DEFAULT_KEYS = ("default", "default_is_estimate")
 # the key that says what kind of rule it is -> (other required keys, optional keys)
 _RULE_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "from": ((), ("unit", "values", "missing_tokens", *_DEFAULT_KEYS)),
+    "from": ((), ("unit", "values", "missing_tokens", "estimate_when", *_DEFAULT_KEYS)),
     "constant": ((), ("is_estimate",)),
-    "function": (("inputs",), ("args", "is_estimate", "missing_tokens", *_DEFAULT_KEYS)),
+    "function": (
+        ("inputs",),
+        ("args", "unit", "values", "is_estimate", "missing_tokens", "estimate_when", *_DEFAULT_KEYS),
+    ),
 }
 _ON_UNMAPPED = ("fail", "report")
 
 Pairs = tuple[tuple[str, str], ...]
+Tokens = tuple[tuple[str | None, Any], ...]  # (source field, or None for all of them; value)
 
 
 @dataclass(frozen=True)
@@ -40,16 +47,18 @@ class FieldRule:
     concept: str
     kind: str  # "rename", "values", "constant", "function" or "pattern"
     inputs: tuple[str, ...] = ()  # source fields
-    unit: str | None = None  # source unit, where stated
+    unit: str | None = None  # source unit (for a function, the unit of its result), where stated
     factor: Fraction = Fraction(1)  # source unit to the concept's unit
-    values: tuple[tuple[Any, str], ...] = ()
+    values: tuple[tuple[Any, str], ...] = ()  # applied to the source field, or to the function's result
     constant: Any = None
     function: str | None = None
     args: tuple[tuple[str, Any], ...] = ()
     is_estimate: bool = False  # every value the rule itself gives is an estimate
     default: Any = None
     default_is_estimate: bool = False
-    missing_tokens: tuple[str, ...] = ()
+    missing_tokens: Tokens = ()
+    estimate_when: tuple[Any, ...] = ()  # a row is an estimate when any source field holds one of these
+    pattern: str | None = None  # the family pattern this rule came from
 
 
 @dataclass(frozen=True)
@@ -62,15 +71,17 @@ class FamilyPattern:
     factor: Fraction
     fuels: Pairs  # (token in the source, fuel in the ontology)
     end_uses: Pairs
-    unmapped_fields: str  # "fail" or "report"
+    unmapped_fields: str  # "fail" or "report": fields that fit the template but are not in the tables
     targets: tuple[tuple[str, tuple[str, str, str]], ...]  # source field -> (concept, fuel token, end-use token)
-    missing_tokens: tuple[str, ...] = ()
+    ignore: tuple[str, ...] = ()  # fields that fit the template and are left out on purpose
+    absent_pairs: str = "report"  # "fail" or "report": fields the tables cover but the source does not have
+    missing_tokens: Tokens = ()
 
     @property
-    def parts(self) -> tuple[str, str, str]:
-        """The literal text before, between and after the two placeholders."""
-        before, _, middle, _, after = _split(self.template)
-        return before, middle, after
+    def shape(self) -> re.Pattern[str]:
+        """Any field name that fits the template, whether or not its tokens are in the tables."""
+        parts = _split(self.template)
+        return re.compile("".join(".+" if p in ("{fuel}", "{end_use}") else re.escape(p) for p in parts), re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -88,16 +99,32 @@ class _StrictLoader(yaml.SafeLoader):
     """SafeLoader that refuses a key written twice in one mapping, and merge keys, which can hide one."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        seen = set()
+        seen: dict[Any, Any] = {}
         for key_node, _ in node.value:
             if key_node.tag == "tag:yaml.org,2002:merge":
                 raise MappingError(f"YAML merge keys (<<) are not supported{key_node.start_mark}")
             if isinstance(key_node, yaml.ScalarNode):
                 key = self.construct_object(key_node)
+                if key in seen and type(key) is not type(seen[key]):
+                    raise MappingError(
+                        f"keys {seen[key]!r} and {key!r} count as the same key, so one table cannot hold both"
+                        f"{key_node.start_mark}"
+                    )
                 if key in seen:
                     raise MappingError(f"key {key!r} is written twice{key_node.start_mark}")
-                seen.add(key)
+                seen[key] = key
         return super().construct_mapping(node, deep)
+
+    def construct_number(self, node: yaml.ScalarNode) -> Any:
+        """YAML reads 15_25 as 1525 and 1:30 as 90. Neither is ever meant here."""
+        if "_" in node.value or ":" in node.value:
+            raise MappingError(f"{node.value} would be read as a number; put it in quotes{node.start_mark}")
+        is_int = node.tag == "tag:yaml.org,2002:int"
+        return self.construct_yaml_int(node) if is_int else self.construct_yaml_float(node)
+
+
+for _tag in ("int", "float"):
+    _StrictLoader.add_constructor(f"tag:yaml.org,2002:{_tag}", _StrictLoader.construct_number)
 
 
 def _mapping(raw: Any, where: str, required: tuple[str, ...], optional: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -125,6 +152,26 @@ def _texts(raw: Any, where: str) -> tuple[str, ...]:
     if repeated:
         raise MappingError(f"{where}: listed twice: {repeated}")
     return tuple(raw)
+
+
+def _source_values(raw: Any, where: str) -> tuple[Any, ...]:
+    """A list of values as they stand in the source: text or numbers. Text and a number never match each other."""
+    if not isinstance(raw, list) or not raw or not all(_is_scalar(v) and not isinstance(v, bool) for v in raw):
+        raise MappingError(f"{where}: must be a non-empty list of text or numbers, got {raw!r}")
+    repeated = [shown for _, shown, n in distinct(raw) if n > 1]
+    if repeated:
+        raise MappingError(f"{where}: listed twice: {repeated}")
+    return tuple(raw)
+
+
+def _missing_tokens(raw: Any, inputs: tuple[str, ...], where: str) -> Tokens:
+    """A list that applies to every input, or a mapping from input to its own list."""
+    if not isinstance(raw, dict):
+        return tuple((None, v) for v in _source_values(raw, where))
+    if not raw:
+        raise MappingError(f"{where}: must not be empty")
+    _mapping(raw, where, (), inputs)
+    return tuple((field, v) for field, tokens in raw.items() for v in _source_values(tokens, f"{where}: {field}"))
 
 
 def _choice(raw: Any, where: str, allowed: tuple[str, ...]) -> str:
@@ -155,21 +202,28 @@ def _source(raw: Any) -> tuple[tuple[str, Any], ...]:
 def _args(raw: Any, where: str) -> tuple[tuple[str, Any], ...]:
     def ok(v: Any) -> bool:
         return _is_scalar(v) or (
-            isinstance(v, dict) and all(isinstance(k, str) and _is_scalar(x) for k, x in v.items())
+            isinstance(v, dict)
+            and all(isinstance(k, str) and _is_scalar(x) for k, x in v.items())
+            or isinstance(v, list)
+            and all(isinstance(x, list) and all(map(_is_scalar, x)) for x in v)
         )
 
     if not isinstance(raw, dict) or not all(isinstance(k, str) and ok(v) for k, v in raw.items()):
-        raise MappingError(f"{where}: must map names to plain values or to one table of them, got {raw!r}")
+        raise MappingError(
+            f"{where}: must map names to plain values, to one table of them or to a list of lists, got {raw!r}"
+        )
     return tuple(raw.items())
 
 
 def _own_value(concept: Concept, raw: Any, where: str) -> Any:
     """A constant or default: written in the profile, so already in the concept's unit and values."""
-    if raw is None:
-        raise MappingError(f"{where}: must have a value")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raise MappingError(f"{where}: must have a value, got {raw!r}")
     problems = concept.validate(pd.Series([raw], dtype=object))
     if problems:
         raise MappingError(f"{where}: {raw!r} does not fit the concept ({problems[0].message})")
+    if concept.dtype in ("number", "integer") and too_large(raw, concept.dtype):
+        raise MappingError(f"{where}: {raw!r} is too large to store")
     return raw
 
 
@@ -201,8 +255,6 @@ def _parse_rule(key: Any, raw: Any, ontology: Ontology) -> FieldRule:
     doc = _mapping(raw, where, (start, *required), optional)
 
     out: dict[str, Any] = {"concept": key, "kind": start}
-    if "missing_tokens" in doc:
-        out["missing_tokens"] = _texts(doc["missing_tokens"], f"{where}: missing_tokens")
     if "is_estimate" in doc:
         out["is_estimate"] = _flag(doc["is_estimate"], f"{where}: is_estimate")
     if ("default" in doc) != ("default_is_estimate" in doc):
@@ -213,21 +265,37 @@ def _parse_rule(key: Any, raw: Any, ontology: Ontology) -> FieldRule:
 
     if start == "constant":
         out["constant"] = _own_value(concept, doc["constant"], f"{where}: constant")
-    elif start == "from":
+        return FieldRule(**out)
+    if start == "from":
         out["kind"] = "values" if "values" in doc else "rename"
         out["inputs"] = (_text(doc["from"], f"{where}: from"),)
-        if "values" in doc:
-            out["values"] = _values(doc["values"], concept, where)
-            both = [s for s, _ in out["values"] if s in out.get("missing_tokens", ())]
-            if both:
-                raise MappingError(f"{where}: {both} is in both values and missing_tokens")
-        if "unit" in doc:
-            out["unit"], out["factor"] = _unit(doc["unit"], concept.unit, where)
     else:
         out["function"] = _text(doc["function"], f"{where}: function")
         out["inputs"] = _texts(doc["inputs"], f"{where}: inputs")
         out["args"] = _args(doc.get("args", {}), f"{where}: args")
         _check_function(out["function"], len(out["inputs"]), dict(out["args"]), where)
+    if "values" in doc:
+        out["values"] = _values(doc["values"], concept, where)
+    if "unit" in doc:
+        out["unit"], out["factor"] = _unit(doc["unit"], concept.unit, where)
+    if "missing_tokens" in doc:
+        out["missing_tokens"] = _missing_tokens(doc["missing_tokens"], out["inputs"], f"{where}: missing_tokens")
+    gone = {value_key(v) for _, v in out.get("missing_tokens", ())}
+    if start == "from":
+        both = [k for k, _ in out.get("values", ()) if value_key(k) in gone]
+        if both:
+            raise MappingError(f"{where}: {both} is in both values and missing_tokens")
+    if "estimate_when" in doc:
+        if out.get("is_estimate"):
+            raise MappingError(f"{where}: estimate_when has no effect when is_estimate is true; give one of them")
+        out["estimate_when"] = _source_values(doc["estimate_when"], f"{where}: estimate_when")
+        both = [
+            v
+            for v in out["estimate_when"]
+            if value_key(v) in {value_key(t) for f, t in out.get("missing_tokens", ()) if f is None}
+        ]
+        if both:
+            raise MappingError(f"{where}: {both} is in both estimate_when and missing_tokens")
     return FieldRule(**out)
 
 
@@ -263,7 +331,7 @@ def _tokens(raw: Any, allowed: tuple[tuple[str, str], ...], where: str) -> Pairs
 
 def _parse_pattern(raw: Any, i: int, ontology: Ontology) -> FamilyPattern:
     where = f"family_patterns[{i}]"
-    doc = _mapping(raw, where, _PATTERN_REQUIRED, ("missing_tokens",))
+    doc = _mapping(raw, where, _PATTERN_REQUIRED, _PATTERN_OPTIONAL)
     family = next((f for f in ontology.families if f.key == doc["family"]), None)
     if family is None:
         known = [f.key for f in ontology.families]
@@ -289,7 +357,8 @@ def _parse_pattern(raw: Any, i: int, ontology: Ontology) -> FamilyPattern:
         if field in targets:
             raise MappingError(f"{where}: source field {field!r} can be read as more than one fuel and end use")
         targets[field] = (concept, fuel_token, use_token)
-    return FamilyPattern(
+    ignore = _texts(doc["ignore"], f"{where}: ignore") if "ignore" in doc else ()
+    pattern = FamilyPattern(
         family=family.key,
         template=template,
         unit=unit,
@@ -298,8 +367,18 @@ def _parse_pattern(raw: Any, i: int, ontology: Ontology) -> FamilyPattern:
         end_uses=end_uses,
         unmapped_fields=_choice(doc["unmapped_fields"], f"{where}: unmapped_fields", _ON_UNMAPPED),
         targets=tuple(targets.items()),
-        missing_tokens=_texts(doc["missing_tokens"], f"{where}: missing_tokens") if "missing_tokens" in doc else (),
+        ignore=ignore,
+        absent_pairs=_choice(doc.get("absent_pairs", "report"), f"{where}: absent_pairs", _ON_UNMAPPED),
+        missing_tokens=tuple((None, v) for v in _source_values(doc["missing_tokens"], f"{where}: missing_tokens"))
+        if "missing_tokens" in doc
+        else (),
     )
+    for field in ignore:
+        if field in targets:
+            raise MappingError(f"{where}: ignore: {field!r} is mapped by this pattern's own tables")
+        if not pattern.shape.fullmatch(field):
+            raise MappingError(f"{where}: ignore: {field!r} does not fit {template!r}, so there is nothing to ignore")
+    return pattern
 
 
 def _fill(template: str, fuel: str, end_use: str) -> str:
@@ -351,12 +430,16 @@ def parse_profile(doc: Any, ontology: Ontology) -> MappingProfile:
 
 def load_profile(path: Path | str, ontology: Ontology | None = None) -> MappingProfile:
     """Load and strictly check a mapping profile against ``ontology`` (the shipped one when None)."""
+    ontology = load_ontology() if ontology is None else ontology
     try:
-        doc = yaml.load(Path(path).read_text(encoding="utf-8"), Loader=_StrictLoader)
-        return parse_profile(doc, load_ontology() if ontology is None else ontology)
-    except MappingError as exc:
-        raise MappingError(f"mapping profile {path}: {exc}") from exc
+        text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise MappingError(f"cannot read mapping profile {path}: {exc}") from exc
+    try:
+        return parse_profile(yaml.load(text, Loader=_StrictLoader), ontology)
+    except MappingError as exc:
+        raise MappingError(f"mapping profile {path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise MappingError(f"mapping profile {path} is not valid YAML: {exc}") from exc
+    except Exception as exc:  # PyYAML lets many errors through: impossible dates, bad tags, huge numbers, deep nesting
+        raise MappingError(f"mapping profile {path} holds a value that cannot be read: {exc}") from exc
