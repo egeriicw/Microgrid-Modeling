@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 from microgrid.geo.classify import AttributeMapping, classify_use, normalize_label
 from microgrid.geo.geometry import ring_area_m2, ring_centroid
@@ -46,20 +48,37 @@ def read_structures(path: Path | str, mapping: AttributeMapping | None = None) -
     Non-polygon features are skipped. A MultiPolygon yields one Structure per part
     (id suffixed `#n`). Footprint area is computed from geometry, never read from attributes.
     """
-    mapping = mapping or AttributeMapping()
     data = json.loads(Path(path).read_text())
+    return structures_from_features(data.get("features", []), mapping)
+
+
+def structures_from_features(
+    features: Iterable[dict[str, Any]],
+    mapping: AttributeMapping | None = None,
+    *,
+    on_skip: Callable[[str, str], None] | None = None,
+) -> list[Structure]:
+    """GeoJSON-style features (WGS84 lon/lat) -> Structures. Shared by every vector reader.
+
+    Same rules as `read_structures`. `on_skip(structure_id, reason)` is called for every polygon part that is
+    dropped (today only zero-area parts), so a reader can report what it left out.
+    """
+    mapping = mapping or AttributeMapping()
     out: list[Structure] = []
-    for i, feat in enumerate(data.get("features", [])):
+    for i, feat in enumerate(features):
         props = feat.get("properties") or {}
         rings = _outer_rings(feat.get("geometry") or {})
         base_id = str(props.get(mapping.id, feat.get("id", i))) if mapping.id else str(i)
         for j, ring in enumerate(rings):
+            sid = base_id if len(rings) == 1 else f"{base_id}#{j}"
             area = ring_area_m2(ring)
             if area <= 0:
+                if on_skip is not None:
+                    on_skip(sid, "zero-area polygon")
                 continue
             out.append(
                 Structure(
-                    id=base_id if len(rings) == 1 else f"{base_id}#{j}",
+                    id=sid,
                     use=classify_use(_prop(props, mapping.use)),
                     footprint_m2=area,
                     centroid=ring_centroid(ring),

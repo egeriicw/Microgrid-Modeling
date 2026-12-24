@@ -8,6 +8,7 @@ take a Neighborhood; none of them own geography.
 from microgrid.geo.classify import AttributeMapping, classify_use
 from microgrid.geo.geojson import read_structures
 from microgrid.geo.neighborhood import build_neighborhood
+from microgrid.geo.shapefile_reader import read_shapefile_structures
 from microgrid.geo.types import LonLat, Neighborhood, Ring, Structure, UseClass
 
 __all__ = [
@@ -19,5 +20,6 @@ __all__ = [
     "UseClass",
     "build_neighborhood",
     "classify_use",
+    "read_shapefile_structures",
     "read_structures",
 ]
