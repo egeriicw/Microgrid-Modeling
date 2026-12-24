@@ -269,6 +269,22 @@ concepts:
       comstock: [in.nhgis_tract_gisjoin]
     basis: {comstock: building}
 
+  - key: location_place
+    label: City or town
+    dtype: text
+    unit: null
+    description: >-
+      The census place (a city, town or named community) the building is in, written as the name, a comma, a space and
+      the two-letter state: "Cleveland, OH". Not every building has one. NREL names only larger places (in DC, MD, PA,
+      VA and OH, none with fewer than 62 rows, about 15,700 dwelling units) and groups all other homes as "In another
+      census Place" (a place it does not name) or "Not in a census Place". Both are imported as missing, never as a
+      place, so missing does not mean the building is outside every town. A place can cross county lines, and two places
+      in one state can share a name: "Woodlawn, MD" has rows in two counties that do not touch. ComStock has no such
+      field, only county and tract, so selecting commercial buildings by city needs a list of tracts from outside.
+    links:
+      resstock: [in.city]
+    basis: {resstock: building}
+
   - key: weight
     label: Weight
     dtype: number
