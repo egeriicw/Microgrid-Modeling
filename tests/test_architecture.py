@@ -7,6 +7,7 @@
     geo -> core                           (geography is the shared reference layer)
     datasets  (dataset identity, catalog, manifest; stdlib + pandas + PyYAML only, imports no other microgrid package)
     ontology  (building concepts and their strict loader; stdlib + pandas + PyYAML only, imports no other microgrid package)
+    mapping -> ontology  (mapping profiles, transform functions and import; stdlib + pandas + numpy + PyYAML + pyarrow)
 
 `geo` and `community_load` are parallel siblings: load profiling reads geography,
 never the reverse. The SNLG engine (`synthetic`) knows nothing about geography.
@@ -22,7 +23,7 @@ import pytest
 
 SRC = Path(__file__).parent.parent / "src" / "microgrid"
 
-_ALL = ["core", "geo", "community_load", "der", "dispatch", "economics", "study", "datasets", "ontology"]
+_ALL = ["core", "geo", "community_load", "der", "dispatch", "economics", "study", "datasets", "ontology", "mapping"]
 
 
 def _ban(*allowed: str) -> list[str]:
@@ -35,6 +36,7 @@ FORBIDDEN = {
     "microgrid.geo": _ban("core", "geo"),
     "microgrid.datasets": _ban("datasets"),
     "microgrid.ontology": _ban("ontology"),
+    "microgrid.mapping": _ban("mapping", "ontology"),
     "microgrid.community_load": _ban("core", "geo", "community_load", "datasets"),
     "microgrid.community_load.synthetic": _ban("community_load")
     + [
