@@ -5,7 +5,7 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
-## 0b. Reconciliation of three branches (2026-12-24, in progress)
+## 0c. Reconciliation of three branches (2026-12-24, in progress)
 The owner said "Resume and resolve against other projects", then "keep going until morning. Approve what you think I
 want" (decision log, 2026-12-24). `claude/nice-cori-evszjp` is now the trunk: it fast-forwarded to the stage 1 branch
 and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) by port, not merge.
@@ -16,17 +16,26 @@ and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) 
     (non-15-minute files refused, distinct donors, text `'None'` unit counts, anchor weighting, scenario files to
     OTHER's tip with `dc_mixed_adaptive.yaml` edited to load).
   - Economics and battery dispatch port, worktree `agent-a54c943dbac3746fc`: started.
-  - S1-5 stock table, worktree `agent-a63754841240e5b46`: built; statistical review running. Lead still owes the
-    choice of default uncertainty method and thin-data rule.
-  - S1-4 mapping-profile review, worktree `agent-a7c9557943455eaa6`: running.
+  - (Discarded) The lead also started its own S1-5 stock table and S1-4 review here. The stage 1 session had
+    already done both with owner decisions, so those were stopped and are not to be merged.
 - **Next:** port OTHER's end-use perturbation wiring and run-seed change (commit 65c93e8; the seed change alters every
-  result: analyse first); refuse `multifamily` in raw API configs until reviewed; then S1-6 outside checks and S1-7
-  reports. OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
+  result: analyse first); refuse `multifamily` in raw API configs until reviewed. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
+  in again before finishing (last merged at its commit of 2026-12-24 13:02). OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
 - **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with
   the runbook), plus five real DC 15-minute building files in `qa-timeseries/`. They are end-stamped.
 - **Lesson:** five Opus agents at once exhausted the five-hour usage allowance on 2026-12-24 and stopped all of them.
   Keep to three or four, and write this section before launching a wave.
 - Web and API stay paused (three stories saved in `docs/handoff/wip/`).
+## 0b. State at 2026-12-24 (end of the first build wave)
+
+Branch `claude/intelligent-curie-nk1lb4`, 2,676 tests passing, ruff and mypy clean.
+
+- Built, reviewed and merged: ontology (with `location_place`), import engine (two reviews), downloader with a completeness record, shipped ResStock and ComStock profiles, stock table and summaries (`python -m microgrid.stock`, two reviews; the fix pass itself has not had a further review), outside checks (`docs/validation/s1-6-outside-checks.md`, `scripts/outside_checks.py`).
+- Data root for cloud sessions: `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under `outside/`, including `cleveland_tracts.csv`). It is not in the repository and is lost when the session's machine is reclaimed; rebuild with `docs/runbooks/download-nrel-data.md` and `scripts/outside_checks.py`'s source list.
+- Test places: DC, Maryland, Philadelphia, Richmond, Alexandria, Cleveland.
+- Waiting on the owner: replacement range method for ComStock totals; warnings for Richmond commercial counts and Pennsylvania hospitals; whether city home counts come from the census; the close/fair/loose match thresholds (stage 2).
+- Not started: stock reports (S1-7), the time-stamp fix (approved), hourly profiles, stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
+- Known gaps: `docs/reference/` documents were written from the code and their commands have not been run by the writer; the downloader's completeness record has only been tested against a fake store; ComStock tract codes mix 2010 and 2020 census years.
 
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.

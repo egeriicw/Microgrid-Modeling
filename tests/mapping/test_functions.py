@@ -31,6 +31,27 @@ def test_code_from_template_treats_other_characters_literally():
     assert _list(f(_s("a.(1", "ab(1"), template="a.(#")) == ["1", None]
 
 
+def test_swap_parts():
+    f = functions.get_transform("swap_parts")
+    got = f(_s("OH, Cleveland", "PA, Wilkes-Barre", "VA, Falls Church", None), separator=", ")
+    assert _list(got) == ["Cleveland, OH", "Wilkes-Barre, PA", "Falls Church, VA", None]
+    assert _list(f(_s("a.b", "axb"), separator=".")) == ["b.a", None]
+    assert _list(f(_s(), separator=", ")) == []
+
+
+@pytest.mark.parametrize(
+    "bad", ["Cleveland", "", "OH,Cleveland", "OH, ", ", Cleveland", "OH, A, B", "OH,  A", " OH, A", 7]
+)
+def test_swap_parts_gives_no_value_unless_there_are_exactly_two_clean_parts(bad):
+    assert _list(functions.get_transform("swap_parts")(_s(bad), separator=", ")) == [None]
+
+
+@pytest.mark.parametrize("bad", ["", None, 1])
+def test_swap_parts_needs_a_separator(bad):
+    with pytest.raises(MappingError, match="separator"):
+        functions.get_transform("swap_parts")(_s("a, b"), separator=bad)
+
+
 def test_first_non_missing():
     f = functions.get_transform("first_non_missing")
     assert _list(f(_s(None, 1, None), _s(2, 3, None), _s(9, 9, None))) == [2, 1, None]

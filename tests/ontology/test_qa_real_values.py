@@ -122,7 +122,7 @@ FIELDS = {
     "resstock": """
         bldg_id in.geometry_building_type_recs in.sqft..ft2 in.geometry_building_number_units_mf
         in.geometry_building_number_units_sfa in.geometry_stories in.vintage in.heating_fuel in.hvac_heating_efficiency
-        in.hvac_cooling_efficiency in.hvac_shared_efficiencies in.water_heater_fuel in.tenure in.state in.county_and_puma
+        in.hvac_cooling_efficiency in.hvac_shared_efficiencies in.water_heater_fuel in.tenure in.state in.county_and_puma in.city
         weight
     """,
     "comstock": """

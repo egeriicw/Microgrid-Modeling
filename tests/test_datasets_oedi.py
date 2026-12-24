@@ -614,3 +614,112 @@ def test_unknown_manifest_fields_survive_a_download(tmp_path: Path, store: FakeS
     after = json.loads(path.read_text())
     assert after["owner_note"] == {"keep": [1, 2]}
     assert [i["note"] for i in after["files"]] == ["mine"] * 6
+
+
+# --- which files a state consists of, and whether all arrived (S1-5 fix pass) ---
+
+
+def recorded(root: Path, product: str = "comstock") -> oedi.StatePlan | None:
+    return oedi.recorded_plan(sel(product), root)
+
+
+def test_a_finished_download_is_recorded_as_complete(tmp_path: Path, store: FakeStore) -> None:
+    fetch(tmp_path, store)
+    names = [com_key(c) for c in COUNTIES] + [COM + d for d in DICTS]
+    assert recorded(tmp_path) == oedi.StatePlan(tuple(sorted("oedi/2025/" + n[len(BASE) :] for n in names)), True)
+
+
+@pytest.mark.parametrize("failing", range(len(COUNTIES)))
+def test_a_cut_off_download_is_recorded_as_incomplete_until_it_is_finished(
+    tmp_path: Path, store: FakeStore, failing: int
+) -> None:
+    fetch(tmp_path, store, "resstock")  # the manifest exists already
+    store.fail[com_key(COUNTIES[failing])] = 503
+    with pytest.raises(oedi.OediError):
+        fetch(tmp_path, store)
+    plan = recorded(tmp_path)
+    assert plan is not None and not plan.complete and len(plan.files) == 6
+    other = recorded(tmp_path, "resstock")
+    assert other is not None and other.complete
+    store.fail.clear()
+    fetch(tmp_path, store)
+    assert (plan := recorded(tmp_path)) is not None and plan.complete
+
+
+def test_no_manifest_ever_lists_part_of_a_state_without_saying_so(
+    tmp_path: Path, store: FakeStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whenever the run is killed: every manifest it writes is either marked incomplete or holds all the files."""
+    seen = []
+
+    def spy(manifest: Manifest, path: Path, **k: Path) -> Path:
+        done = write_manifest(manifest, path, **k)
+        plan = recorded(tmp_path)
+        assert plan is not None
+        seen.append((len(manifest.files), plan.complete))
+        return done
+
+    monkeypatch.setattr(oedi, "write_manifest", spy)
+    fetch(tmp_path, store)
+    assert seen == [*((n, False) for n in range(1, 7)), (6, True)]
+
+
+def test_a_complete_state_is_incomplete_while_a_file_is_replaced(tmp_path: Path, store: FakeStore) -> None:
+    fetch(tmp_path, store)
+    store.objects[com_key(COUNTIES[1])] = b"new upstream content"
+    store.fail[com_key(COUNTIES[1])] = 503
+    with pytest.raises(oedi.OediError):
+        fetch(tmp_path, store)
+    plan = recorded(tmp_path)
+    assert plan is not None and not plan.complete
+
+
+def test_data_from_before_the_record_gets_it_from_a_run_that_fetches_nothing(tmp_path: Path, store: FakeStore) -> None:
+    fetch(tmp_path, store)
+    path = tmp_path / MANIFEST_NAME
+    write_manifest(Manifest(read_manifest(path).files), path)
+    assert recorded(tmp_path) is None
+    assert fetch(tmp_path, store).downloaded == 0
+    plan = recorded(tmp_path)
+    assert plan is not None and plan.complete
+
+
+def test_offline_verify_misses_what_the_record_names(
+    tmp_path: Path, store: FakeStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store.fail[com_key(COUNTIES[2])] = 500
+    with pytest.raises(oedi.OediError):
+        fetch(tmp_path, store)
+    assert run(store, *COM_ARGS, "--data-root", str(tmp_path), "--verify", "--offline") == 1
+    assert f"{COUNTIES[2]}_upgrade0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "bad", [[], "x", {"complete": "yes", "files": ["a"]}, {"complete": True}, {"complete": True, "files": [1]}]
+)
+def test_an_unreadable_record_is_refused(tmp_path: Path, store: FakeStore, bad: object) -> None:
+    fetch(tmp_path, store)
+    path = tmp_path / MANIFEST_NAME
+    doc = json.loads(path.read_text())
+    doc["oedi_states"] = {oedi.state_folder(sel()): bad}
+    path.write_text(json.dumps(doc))
+    with pytest.raises(oedi.OediError, match="unreadable"):
+        recorded(tmp_path)
+    doc["oedi_states"] = [bad]
+    path.write_text(json.dumps(doc))
+    with pytest.raises(oedi.OediError, match="unreadable"):
+        recorded(tmp_path)
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_files_of_the_operating_system_are_not_looked_at(filled: Path, store: FakeStore, listed: bool) -> None:
+    folder = (filled / "oedi/2025" / com_key(COUNTIES[0])[len(BASE) :]).parent
+    for name in (".DS_Store", "._x.parquet", "Thumbs.db"):
+        (folder / name).write_bytes(b"x")
+    if listed:  # by ``manifest build``; macOS then rewrites the file
+        path = filled / MANIFEST_NAME
+        write_manifest(build_manifest(filled, previous=read_manifest(path)), path)
+        (folder / ".DS_Store").write_bytes(b"changed")
+    assert run(store, *COM_ARGS, "--data-root", str(filled), "--verify") == 0
+    (folder / "own.parquet").write_bytes(b"x")
+    assert run(store, *COM_ARGS, "--data-root", str(filled), "--verify") == 1

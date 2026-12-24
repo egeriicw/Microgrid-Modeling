@@ -49,6 +49,12 @@ RES_ROW = {
     "in.tenure": "Owner",
     "in.state": "MD",
     "in.county_and_puma": "G2400310, G24001004",
+    "in.city": "MD, Bethesda",
+    # Not read by the profile; scripts/check_nrel_profiles.py compares with them.
+    "in.hvac_heating_type_and_fuel": "Natural Gas Fuel Furnace",
+    "in.hvac_cooling_type": "Central AC",
+    "in.hvac_has_shared_system": "None",
+    "in.vacancy_status": "Occupied",
 }
 COM_ROW = {
     "bldg_id": 12,
@@ -64,6 +70,8 @@ COM_ROW = {
     "in.service_water_heating_fuel": "Electricity",
     "in.state": "MD",
     "in.as_simulated_state_name": "Ohio",
+    "in.hvac_cool_type": "DX",  # not read by the profile, and nor is the next; the check script compares with them
+    "in.hvac_combined_type": "Central Single-zone RTU_Furnace_DX",
     "in.nhgis_county_gisjoin": "G2400310",
     "in.nhgis_puma_gisjoin": "G24001004",
     "in.nhgis_tract_gisjoin": "G2400310700101",
@@ -304,6 +312,7 @@ def test_resstock_plain_concepts():
         "location_state": "MD",
         "location_county": "24031",
         "location_puma": "2401004",
+        "location_place": "Bethesda, MD",
     }
     assert {k: out[k] for k in expected} == expected
 
@@ -353,6 +362,20 @@ def test_a_county_and_puma_in_another_form_stops_the_import():
         run(RESSTOCK, {"in.county_and_puma": "G2400310 G24001004"})
 
 
+def test_a_home_outside_the_named_places_has_no_place():
+    cities = ("OH, Cleveland", "In another census Place", "Not in a census Place")
+    result = import_table(table(RESSTOCK, *({"in.city": c} for c in cities)), load_shipped_profile(RESSTOCK), ONT)
+    place = result.table["location_place"]
+    assert place[0] == "Cleveland, OH" and place.isna().tolist() == [False, True, True]
+    counts = next(c for c in result.report.concepts if c.concept == "location_place")
+    assert (counts.missing, counts.removed_by_missing_tokens, counts.filled_by_default) == (2, 2, 0)
+
+
+def test_a_new_way_to_say_no_place_stops_the_import():
+    with pytest.raises(MappingError, match="Somewhere else"):
+        run(RESSTOCK, {"in.city": "Somewhere else"})
+
+
 # --- ComStock ----------------------------------------------------------------------------------------------------------
 
 
@@ -377,7 +400,7 @@ def test_comstock_plain_concepts():
         "location_tract": "24031700101",
     }
     assert {k: out[k] for k in expected} == expected
-    assert "dwelling_units" not in out and "tenure" not in out
+    assert not {"dwelling_units", "tenure", "location_place"} & set(out.index)
 
 
 def test_story_bands_are_estimates():

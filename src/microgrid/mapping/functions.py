@@ -99,6 +99,23 @@ def code_from_template(source: pd.Series, *, template: str) -> pd.Series:
     return _each(source, pick)
 
 
+@transform("swap_parts")
+def swap_parts(source: pd.Series, *, separator: str) -> pd.Series:
+    """Text in two parts, with the parts changed over: with ``separator: ", "``, ``OH, Cleveland`` becomes
+    ``Cleveland, OH``. Text without exactly two parts, or with a part that is empty or has spaces around it, gives no
+    value.
+    """
+    if not isinstance(separator, str) or not separator:
+        raise MappingError(f"separator must be non-empty text, got {separator!r}")
+
+    def swap(v: Any) -> str | None:
+        parts = v.split(separator) if isinstance(v, str) else []
+        clean = len(parts) == 2 and all(p and p == p.strip() for p in parts)
+        return separator.join(reversed(parts)) if clean else None
+
+    return _each(source, swap)
+
+
 def _pick(inputs: tuple[pd.Series, ...], skip: list[list[Any]]) -> pd.Series:
     skips = [{value_key(v) for v in s} for s in skip]
 

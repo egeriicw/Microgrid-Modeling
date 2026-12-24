@@ -1,0 +1,162 @@
+"""Print a summary, and write it to a file together with where it came from."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pandas as pd
+
+from microgrid.stock.errors import StockError
+from microgrid.stock.summary import SAMPLING_ONLY, TOO_FEW, TOTAL, Summary
+from microgrid.stock.table import Provenance
+
+FORMATS = (".csv", ".json")
+
+
+def format_summary(summary: Summary, provenance: Provenance) -> str:
+    """Text for a person: one block per figure."""
+    p, m, t = provenance, summary.method, summary.table
+    whole = sum(f.rows for f in p.files)
+    used = f"{m['rows']:,} of {whole:,} rows" if m["rows"] != whole and p.files else f"{m['rows']:,} rows"
+    lines = [
+        f"{p.product} {p.release}, weather {p.weather}, state {p.state}: "
+        f"{used} from {len(p.files)} file(s), {m['models']:,} models",
+        *(f"Filter: {f}" for f in _filters(summary, p)),
+        f"Weights count {summary.basis}. Imported through {p.profile} version {p.profile_version}, "
+        f"ontology version {p.ontology_version}. Range seed {m['seed']}.",
+    ]
+    groups = t[list(summary.by)].agg(" / ".join, axis=1) if summary.by else pd.Series(TOTAL, index=t.index)
+    everything = " / ".join([TOTAL] * max(1, len(summary.by)))
+    for _, block in t.groupby([t["measure"].fillna(""), "figure"], sort=False):
+        first = block.iloc[0]
+        names = list(groups[block.index])
+        ranges = [
+            _range(row, m["min_models"], name == everything)
+            for name, (_, row) in zip(names, block.iterrows(), strict=True)
+        ]
+        carrying = [
+            f"{n:,.0f}" + " (carried by few models)" * few
+            for n, few in zip(block["effective_models"], block["carried_by_few_models"].astype(bool), strict=True)
+        ]
+        shown = pd.DataFrame(
+            {
+                first["unit"]: [_number(v) for v in block["value"]],
+                "range (sampling only)": ranges,
+                "models": [f"{n:,}" for n in block["models"]],
+                "models carrying the figure": carrying,
+                "rows with filled-in values": [f"{n:,}" for n in block["estimated_rows"]],
+            },
+            index=names,
+        )
+        title = first["figure"].replace("_", " ")
+        lines += ["", title if first["figure"] in ("count", "share_of_count") else f"{first['measure']}: {title}"]
+        lines.append(shown.to_string())
+    return "\n".join([*lines, "", *_notes(summary, provenance)])
+
+
+def _filters(summary: Summary, provenance: Provenance) -> tuple[str, ...]:
+    return provenance.filters if summary.filters is None else summary.filters
+
+
+def _notes(summary: Summary, provenance: Provenance) -> list[str]:
+    notes = [*summary.notes, *provenance.notes()]
+    whole = sum(f.rows for f in provenance.files)
+    if provenance.files and summary.method["rows"] != whole and not _filters(summary, provenance):
+        notes.insert(
+            0,
+            f"{summary.method['rows']:,} rows were summarised but the files have {whole:,}, and the reason was not "
+            "recorded. These are not figures for the whole state.",
+        )
+    return notes
+
+
+def _number(v: float) -> str:
+    if pd.isna(v):
+        return "undefined"
+    return f"{v:,.0f}" if abs(v) >= 1000 else f"{v:,.4g}"
+
+
+def _range(row: pd.Series, min_models: int, whole: bool) -> str:
+    if row["figure"] == "share_of_count" and whole:
+        return ""  # always 1
+    if row["range"] == TOO_FEW:
+        return f"no range: fewer than {min_models} models"
+    if row["range"] != SAMPLING_ONLY:
+        return str(row["range"])
+    if row["figure"] == "count" and row["low"] == row["high"]:
+        return "fixed by NREL's weights (no sampling range)"
+    text = f"{_number(row['low'])} to {_number(row['high'])}"
+    value = row["value"]
+    if row["figure"] == "share_of_count" or not value:
+        return text
+    # Against the size of the figure, so that the low end of a negative one is still marked as lower.
+    return text + " ({:+.1%}/{:+.1%})".format(*((row[end] - value) / abs(value) for end in ("low", "high")))
+
+
+def check_destination(path: Path, *, overwrite: bool = False) -> None:
+    """Refuse a name that cannot be written, or that would replace something."""
+    if path.suffix.lower() not in FORMATS:
+        raise StockError(f"cannot write {path}: the name must end in one of {list(FORMATS)}")
+    if not path.parent.is_dir():
+        raise StockError(f"cannot write {path}: its folder does not exist")
+    if _in_git(path):
+        raise StockError(f"cannot write {path}: it is a file that git keeps, or git cannot say; choose another name")
+    if os.path.lexists(path) and not overwrite:
+        raise StockError(f"cannot write {path}: it exists already (--force replaces it)")
+
+
+def _in_git(path: Path) -> bool:
+    """Whether git tracks this file. Yes also where the folder is in a git work tree and git gives no answer."""
+    folder = path.parent.resolve()
+    if not any((p / ".git").exists() for p in (folder, *folder.parents)):
+        return False
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # which could name another repository
+    command = ["git", "-C", str(folder), "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path.name]
+    try:
+        return subprocess.run(command, capture_output=True, check=False, env=env).returncode != 1  # 1: not tracked
+    except OSError:
+        return True
+
+
+def write_summary(summary: Summary, provenance: Provenance, path: Path | str, *, overwrite: bool = False) -> None:
+    """Write every figure at full precision. A JSON file holds the provenance beside the figures; a CSV file holds it in
+    lines before the header that start with ``#`` (``pandas.read_csv(path, comment="#")`` skips them).
+
+    An existing file is replaced only with ``overwrite``, and one that git tracks never.
+    """
+    path = Path(path)
+    check_destination(path, overwrite=overwrite)
+    about = {
+        "provenance": provenance.to_dict(),
+        "filters": list(_filters(summary, provenance)),
+        "basis": summary.basis,
+        "by": list(summary.by),
+        "measures": list(summary.measures),
+        "method": summary.method,
+        "notes": _notes(summary, provenance),
+    }
+    if path.suffix.lower() == ".json":
+        rows = summary.table.astype(object)
+        figures = rows.where(rows.notna(), None).to_dict(orient="records")
+        text = json.dumps(about | {"figures": figures}, indent=1, allow_nan=False) + "\n"
+    else:
+        head = [f"# {key}: {json.dumps(value)}" for key, value in about.items()]
+        text = "\n".join(head) + "\n" + summary.table.to_csv(index=False, lineterminator="\n")
+    _write(path, text)
+
+
+def _write(path: Path, text: str) -> None:
+    """Through a temporary file, so that a failed run leaves no half-written result under the final name."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise

@@ -1,0 +1,35 @@
+"""The building stock of a state: one table in ontology terms, and weighted summaries of it with their uncertainty
+(docs/stage-1-design.md section 6).
+
+Imports only microgrid.ontology, microgrid.mapping and microgrid.datasets from the rest of the package.
+"""
+
+from microgrid.stock.errors import StockError
+from microgrid.stock.output import format_summary, write_summary
+from microgrid.stock.summary import (
+    DEFAULT_MIN_MODELS,
+    DEFAULT_RESAMPLES,
+    DEFAULT_SEED,
+    MISSING,
+    TOTAL,
+    Summary,
+    summarize,
+)
+from microgrid.stock.table import Provenance, SourceFile, StockTable, build_stock_table
+
+__all__ = [
+    "DEFAULT_MIN_MODELS",
+    "DEFAULT_RESAMPLES",
+    "DEFAULT_SEED",
+    "MISSING",
+    "TOTAL",
+    "Provenance",
+    "SourceFile",
+    "StockError",
+    "StockTable",
+    "Summary",
+    "build_stock_table",
+    "format_summary",
+    "summarize",
+    "write_summary",
+]

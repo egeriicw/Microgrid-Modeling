@@ -57,6 +57,7 @@ concept). The links describe the sources. The translation itself is done by the 
 | `location_county` | County (five-digit census code) | code | none | | building / building | |
 | `location_puma` | Census microdata area (seven digits) | code | none | | building / building | |
 | `location_tract` | Census tract (eleven digits) | code | none | | none / building | |
+| `location_place` | City or town, written `Cleveland, OH` | text | none | | building / none | |
 | `weight` | Weight: how many real ones a row stands for | number | none | 0 or more | dwelling_unit / building | |
 
 A **census microdata area** (PUMA, Public Use Microdata Area) is a census geography. A **census tract** is a smaller
@@ -125,6 +126,9 @@ only). The two products share a key only where they measure the same thing.
 | **`vacant` tenure.** | ResStock's "Not Available" is exactly the vacant units. `unknown` is for sources that do not say. |
 | **Census tracts may mix years.** | ComStock's tract codes appear to mix 2010 and 2020 tracts (unverified). Check for codes that do not match before joining them to a tract table. |
 | **Location is where the building is.** | The ComStock profile uses `in.state` and the `in.nhgis_*` fields, never `in.as_simulated_*` (where the model was first run). |
+| **Many homes have no `location_place`.** | NREL names only larger places. Homes in any other place ("In another census Place") or outside every place ("Not in a census Place") are missing here: 62% to 80% of dwelling units in MD, PA, VA and OH. Missing does not mean rural. |
+| **`location_place` is ResStock only.** | ComStock has county and tract but no city, and a city can be part of a county (Cleveland is about a third of Cuyahoga County's dwelling units). Selecting commercial buildings by city needs a list of the city's tracts from outside. |
+| **A place name can cover two places.** | "Woodlawn, MD" has rows in Baltimore County and Prince George's County. Check the county as well. |
 | **Vintage bands are coarse.** | The two products split years before 1960 and after 1999 differently, so those are merged. |
 
 ## How to add a concept
