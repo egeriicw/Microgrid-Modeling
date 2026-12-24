@@ -5,6 +5,17 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
+## 0b. State at 2026-12-24 (end of the first build wave)
+
+Branch `claude/intelligent-curie-nk1lb4`, 2,676 tests passing, ruff and mypy clean.
+
+- Built, reviewed and merged: ontology (with `location_place`), import engine (two reviews), downloader with a completeness record, shipped ResStock and ComStock profiles, stock table and summaries (`python -m microgrid.stock`, two reviews; the fix pass itself has not had a further review), outside checks (`docs/validation/s1-6-outside-checks.md`, `scripts/outside_checks.py`).
+- Data root for cloud sessions: `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under `outside/`, including `cleveland_tracts.csv`). It is not in the repository and is lost when the session's machine is reclaimed; rebuild with `docs/runbooks/download-nrel-data.md` and `scripts/outside_checks.py`'s source list.
+- Test places: DC, Maryland, Philadelphia, Richmond, Alexandria, Cleveland.
+- Waiting on the owner: replacement range method for ComStock totals; warnings for Richmond commercial counts and Pennsylvania hospitals; whether city home counts come from the census; the close/fair/loose match thresholds (stage 2).
+- Not started: stock reports (S1-7), the time-stamp fix (approved), hourly profiles, stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
+- Known gaps: `docs/reference/` documents were written from the code and their commands have not been run by the writer; the downloader's completeness record has only been tested against a fake store; ComStock tract codes mix 2010 and 2020 census years.
+
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.
 Read `docs/stage-1-design.md` (DRAFT, awaiting approval) before anything below. The launch plan is on hold. Working
