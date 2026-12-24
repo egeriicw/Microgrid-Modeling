@@ -210,7 +210,9 @@ def run_scenario(
         config_snapshot=snapshot,
         pool_summary=pool_summary,
         # Temperature is read after the ensemble, from the files only; it never feeds back into the load numbers.
-        results=build_results(ens, build_temperature(cfg, ens.runs, dirs), cfg.composition),
+        results=build_results(
+            ens, build_temperature(cfg, ens.runs, dirs), cfg.composition, multifamily_mode=cfg.multifamily.mode
+        ),
         datasets={
             product: {"dataset_id": ds_id, "load_basis": getattr(cfg.data, f"{product}_load_basis")}
             for product in ("resstock", "comstock")

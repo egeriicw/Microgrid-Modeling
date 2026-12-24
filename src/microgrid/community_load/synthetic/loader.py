@@ -22,6 +22,21 @@ next insert (older entries are evicted to fit). The bound is per process: each w
 One building costs about 0.4 MB (35,040 x 8-byte time stamps + 35,040 x 4-byte float32 values), so the default
 holds about 1,250 buildings. Pandas' own small per-index lookup tables are not counted.
 
+Interval stamps
+---------------
+Every file read on the engine path must be ONE full calendar year, evenly spaced (a step of at most an hour that
+divides the hour), stamped either at interval START (first ``Y-01-01 00:00``, last ``Y-12-31 23:45`` for 15-minute
+data) or at interval END (first ``Y-01-01 00:15``, last ``Y+1-01-01 00:00``, as the real ResStock/ComStock files are
+believed to be). ``align_interval_stamps`` decides which, per file, and relabels an end-stamped file by interval
+start (every stamp moves back one step); a start-stamped file is untouched. A file that fits neither (partial
+year, wrong length, gaps, irregular or unsupported step, stamps not on the interval grid) fails loudly; nothing is
+coerced. So every profile the engine builds is labelled by interval start, a full year is 8,760 hours (8,784 in a
+leap year), and files of both conventions can be mixed in one run. Owner-approved fix of launch plan defect D1.
+Only a file whose step is exactly 15 minutes gives a 15-minute series (``PerturbedProfile.kwh_15min``); a file on
+any other accepted step (hourly, 30 or 5 minutes) gives the hourly series only and ``kwh_15min = None``, so it can
+never feed the 15-minute peak or the 15-minute results (which multiply a 15-minute kWh by 4).
+The wide path (``load_building_profile``) returns the file's stamps as they are.
+
 Only read-only numpy arrays are cached, never pandas objects; every profile returned owns fresh value arrays and
 a fresh index (its own copy of the time stamps), so no caller can change what the next read returns.
 ``check_cache_setting()`` validates the variable up front (for a worker's start-up). The cache key is the file
@@ -105,6 +120,7 @@ class _Needed:
     name: Hashable
     values: np.ndarray
     nbytes: int
+    interval_stamp: str = "start"  # what the FILE did ("start" or "end"); ``stamps`` are always interval starts
 
     def index(self) -> pd.DatetimeIndex:
         idx = pd.DatetimeIndex(self.stamps, name=self.name, copy=True)
@@ -157,19 +173,75 @@ def cache_stats() -> CacheStats:
         return CacheStats(len(_cache), _cache_bytes, cache_max_bytes(), _hits, _misses, _evictions)
 
 
+_HOUR = pd.Timedelta(hours=1)
+
+
+def align_interval_stamps(index: pd.DatetimeIndex, where: str) -> tuple[pd.DatetimeIndex, str]:
+    """``(index labelled by interval start, "start" | "end")`` for one file's stamps; ValueError if neither fits.
+
+    The rule (see the module docstring): one full calendar year, evenly spaced, either starting at ``Y-01-01 00:00``
+    and ending one step before ``Y+1-01-01 00:00`` (start-stamped, returned unchanged), or starting one step after
+    ``Y-01-01 00:00`` and ending at ``Y+1-01-01 00:00`` (end-stamped, every stamp moved back one step). Time-zone-
+    aware stamps are judged on their own wall clock; naive stamps are taken as they are (no zone is assumed).
+    """
+    n = len(index)
+    if n < 2:
+        raise ValueError(f"{where}: needs at least two time stamps to tell how its intervals are stamped, got {n}")
+    if not (index.is_monotonic_increasing and index.is_unique):
+        raise ValueError(f"{where}: time stamps must be strictly increasing (no repeats, no reordering)")
+    instants = (index if index.tz is None else index.tz_convert("UTC").tz_localize(None)).to_numpy()
+    diffs = np.diff(instants)  # timedelta64 in the index's own unit
+    if (diffs != diffs[0]).any():
+        bad = int(np.argmax(diffs != diffs[0]))
+        raise ValueError(
+            f"{where}: time stamps are not evenly spaced (step {pd.Timedelta(diffs[0])} at the start, "
+            f"{pd.Timedelta(diffs[bad])} after {index[bad]}); the engine does not fill or drop intervals"
+        )
+    step = pd.Timedelta(diffs[0])
+    if step > _HOUR or _HOUR % step != pd.Timedelta(0):
+        raise ValueError(
+            f"{where}: a step of {step} is not supported; it must divide one hour (15 minutes, 1 hour, ...)"
+        )
+
+    def year_bounds(year: int) -> tuple[pd.Timestamp, pd.Timestamp]:
+        return pd.Timestamp(f"{year}-01-01", tz=index.tz), pd.Timestamp(f"{year + 1}-01-01", tz=index.tz)
+
+    first, last = index[0], index[-1]
+    t0, t1 = year_bounds(first.year)
+    if first == t0 and last == t1 - step and n == (t1 - t0) // step:
+        return index, "start"
+    t0, t1 = year_bounds((first - step).year)
+    if first == t0 + step and last == t1 and n == (t1 - t0) // step:
+        return (index - step).rename(index.name), "end"
+    raise ValueError(
+        f"{where}: time stamps fit neither a full calendar year stamped at interval start (first Y-01-01 00:00, "
+        f"last one step before the next 1 January) nor one stamped at interval end (first one step after Y-01-01 "
+        f"00:00, last the next 1 January 00:00): found {n} rows from {first} to {last}, step {step}. The engine does "
+        "not guess or trim; supply one full calendar year"
+    )
+
+
 def _read_needed(path: str, column: str) -> _Needed:
     df = _read_parquet(path, [TIMESTAMP_COL, column])
     # pd.Index of the converted column keeps its name ("timestamp"), as the old whole-table loader's index did.
-    index = pd.Index(pd.to_datetime(df[TIMESTAMP_COL]))
-    if not isinstance(index, pd.DatetimeIndex):
+    raw_index = pd.Index(pd.to_datetime(df[TIMESTAMP_COL]))
+    if not isinstance(raw_index, pd.DatetimeIndex):
         raise TypeError(f"{path}: column {TIMESTAMP_COL!r} did not convert to date-times")
+    index, kind = align_interval_stamps(raw_index, path)
     tz = index.tz
     naive = index if tz is None else index.tz_convert("UTC").tz_localize(None)
     stamps = np.array(naive.to_numpy(), copy=True)
     stamps.flags.writeable = False
     values = df[column].to_numpy(copy=True)
     values.flags.writeable = False
-    return _Needed(stamps=stamps, tz=tz, name=index.name, values=values, nbytes=int(values.nbytes + stamps.nbytes))
+    return _Needed(
+        stamps=stamps,
+        tz=tz,
+        name=index.name,
+        values=values,
+        nbytes=int(values.nbytes + stamps.nbytes),
+        interval_stamp=kind,
+    )
 
 
 def _load_needed_columns(path: str, column: str) -> _Needed:
@@ -291,8 +363,10 @@ def apply_mf_unit_multiplier(
 
 
 def resample_to_hourly(df: pd.DataFrame, elec_col: str) -> pd.Series:
-    """Resample 15-min timeseries to hourly by summing within each hour (labelled by clock hour)."""
-    s = df[elec_col].set_axis(pd.Index(pd.to_datetime(df[TIMESTAMP_COL])))
+    """Resample a full-year sub-hourly frame to hourly sums, after ``align_interval_stamps`` (same rule as the
+    engine path: an end-stamped frame is relabelled by interval start; one that fits neither convention raises)."""
+    index, _ = align_interval_stamps(pd.DatetimeIndex(pd.to_datetime(df[TIMESTAMP_COL])), "frame")
+    s = df[elec_col].set_axis(index)
     return _hourly_sum(s)
 
 
@@ -307,13 +381,14 @@ def _get_unit_multiplier(
     if selection.source != "resstock":
         return 1.0
 
+    from microgrid.community_load.synthetic.multifamily import parse_unit_count
+
     match = resstock_chars.loc[
         resstock_chars["bldg_id"] == selection.bldg_id,
         "in.geometry_building_number_units_mf",
     ].values
-    if len(match) > 0 and not pd.isna(match[0]):
-        return float(match[0])
-    return 1.0
+    units = parse_unit_count(match[0], selection.bldg_id) if len(match) > 0 else None
+    return 1.0 if units is None else units
 
 
 def load_and_scale_profile(
@@ -330,16 +405,24 @@ def load_and_scale_profile(
     actual perturbations when enabled. The returned series own their values.
     """
     elec_col = _get_electricity_col(selection.source)
-    path = _resolve_parquet_path(selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state)
-    needed = _load_needed_columns(str(path), elec_col)
+    if selection.donor_ids:
+        hourly, quarter_hourly, stamps_found = _sum_donors(selection, data_dirs, cfg, elec_col)
+    else:
+        path = _resolve_parquet_path(selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state)
+        needed = _load_needed_columns(str(path), elec_col)
 
-    index = needed.index()  # a fresh index object with its own copy of the stamps, owned by this profile
-    raw = pd.Series(needed.values, index=index, name=elec_col, copy=False)  # read-only values, never returned
-    scaled = _scale_series(raw, selection.unit_multiplier, building_type)
+        index = needed.index()  # a fresh index object with its own copy of the stamps, owned by this profile
+        raw = pd.Series(needed.values, index=index, name=elec_col, copy=False)  # read-only values, never returned
+        scaled = _scale_series(raw, selection.unit_multiplier, building_type)
 
-    hourly = _hourly_sum(scaled)  # new values and a new index built by resample
+        hourly = _hourly_sum(scaled)  # new values and a new index built by resample
+        quarter_hourly = (
+            pd.Series(scaled.to_numpy(dtype="float64", copy=True), index=index, name=elec_col)
+            if _is_15_minute(needed)
+            else None
+        )
+        stamps_found = {f"{selection.source}/{selection.bldg_id}": needed.interval_stamp}
     annual_kwh = float(hourly.sum())
-    quarter_hourly = pd.Series(scaled.to_numpy(dtype="float64", copy=True), index=index, name=elec_col)
 
     return PerturbedProfile(
         bldg_id=selection.bldg_id,
@@ -350,4 +433,44 @@ def load_and_scale_profile(
         perturbed_annual_kwh=annual_kwh,
         perturbation_log={},
         kwh_15min=quarter_hourly,
+        interval_stamps=stamps_found,
     )
+
+
+def _sum_donors(
+    selection: BuildingSelection, data_dirs: dict[str, Path], cfg: ScenarioConfig, elec_col: str
+) -> tuple[pd.Series, pd.Series | None, dict[str, str]]:
+    """Sampled multifamily building: the sum of its donor units' 15-minute kWh (no unit multiplier), then hourly.
+
+    Every donor goes through the bounded cache; the sum is a new float64 array, so no cached array is touched.
+    Donors must share exactly the same (aligned) time stamps; otherwise ValueError (no silent union).
+    """
+    first: _Needed | None = None
+    total: np.ndarray | None = None
+    found: dict[str, str] = {}
+    for donor in selection.donor_ids:
+        path = _resolve_parquet_path(donor, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state)
+        unit = _load_needed_columns(str(path), elec_col)
+        found[f"{selection.source}/{donor}"] = unit.interval_stamp
+        if first is None or total is None:
+            first, total = unit, unit.values.astype("float64", copy=True)
+            continue
+        if unit.tz != first.tz or not np.array_equal(unit.stamps, first.stamps):
+            raise ValueError(
+                f"Cannot add donor unit {donor} to building {selection.source}/{selection.bldg_id}: time indexes "
+                f"differ from donor unit {selection.donor_ids[0]} ({unit.stamps[0]}..{unit.stamps[-1]}, "
+                f"n={len(unit.stamps)} vs {first.stamps[0]}..{first.stamps[-1]}, n={len(first.stamps)})"
+            )
+        total += unit.values
+    assert first is not None and total is not None
+    summed = pd.Series(total, index=first.index(), name=elec_col)
+    hourly = _hourly_sum(summed)
+    return hourly, (summed if _is_15_minute(first) else None), found
+
+
+_QUARTER = np.timedelta64(15, "m")
+
+
+def _is_15_minute(entry: _Needed) -> bool:
+    """True when the file's step is exactly 15 minutes (the only step that gives a 15-minute series)."""
+    return len(entry.stamps) > 1 and entry.stamps[1] - entry.stamps[0] == _QUARTER

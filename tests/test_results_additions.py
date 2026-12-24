@@ -163,7 +163,7 @@ def test_multifamily_building_is_one_building(mixed_run, synthetic_dataset):
 def test_existing_keys_are_unchanged_in_order(mixed_run):
     _, _, result = mixed_run
     d = result.to_dict()
-    assert d["schema_version"] == SCHEMA_VERSION == "1.3"
+    assert d["schema_version"] == SCHEMA_VERSION == "1.4"
     for row in d["metrics"]:
         assert list(row) == OLD_ROW_KEYS + NEW_ROW_KEYS
     res = d["results"]
@@ -181,7 +181,7 @@ def test_existing_keys_are_unchanged_in_order(mixed_run):
         "energy_check",
         "temperature",
     ]
-    assert list(res)[12:] == ["representative_cases", "composition_summary", "definitions"]
+    assert list(res)[12:] == ["representative_cases", "composition_summary", "definitions", "multifamily"]  # 1.4
     assert list(res["scalars"]) == [
         "peak_kw",
         "annual_energy_kwh",
@@ -192,6 +192,7 @@ def test_existing_keys_are_unchanged_in_order(mixed_run):
     ]
     assert list(res["time"]) == ["hourly", "15min", "time_zone", "time_zone_note", "interval_stamp_assumed",
                                  "interval_stamp_note", "interval_stamp_verified", "interval_stamp_verified_note",
+                                 "interval_stamp_detected", "interval_stamp_alignment",  # schema 1.4
                                  "year"]  # fmt: skip
 
 
@@ -267,11 +268,13 @@ def test_time_conventions(mixed_run):
     _, _, result = mixed_run
     t = result.to_dict()["results"]["time"]
     assert t["time_zone"] is None and t["time_zone_note"] == "not stated"
-    assert "interval_stamp" not in t  # a claim about the data the engine has not checked (D1)
+    assert "interval_stamp" not in t  # only the explicit keys below
     assert t["interval_stamp_assumed"] == "start"
-    assert t["interval_stamp_verified"] is False
-    assert "does not check" in t["interval_stamp_verified_note"]
-    assert "end" in t["interval_stamp_note"] and "D1" in t["interval_stamp_note"]
+    # schema 1.4: the loader classifies every file (D1 fixed, owner-approved); the fixture is start-stamped
+    assert t["interval_stamp_verified"] is True
+    assert "checked every source file" in t["interval_stamp_verified_note"]
+    assert t["interval_stamp_detected"]["end"] == 0 and t["interval_stamp_detected"]["start"] > 0
+    assert "end" in t["interval_stamp_note"] and "START" in t["interval_stamp_note"]
     assert t["year"] == 2018
 
 

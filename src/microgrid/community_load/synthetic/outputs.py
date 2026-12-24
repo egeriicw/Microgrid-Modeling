@@ -23,38 +23,46 @@ def write_run_outputs(
     result: NeighborhoodResult,
     run_dir: Path,
     timestamp_str: str,
+    donor_columns: bool | None = None,
 ) -> None:
-    """Write per-run CSVs matching the existing output structure exactly."""
+    """Write per-run CSVs matching the existing output structure exactly.
+
+    ``donor_columns`` adds ``n_donor_units``, ``donor_ids`` (``;``-separated) and ``donor_match_level`` to the
+    building selections (multifamily sampled mode); None means "when any selection of this run has donors".
+    Copy-mode runs keep the original five columns.
+    """
     run_label = f"Run-{result.run_index + 1}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # Residential profile
-    res = result.residential_profile.copy()
-    res.rename(f"Resstock_Run {result.run_index + 1}", inplace=True)
+    res = result.residential_profile.rename(f"Resstock_Run {result.run_index + 1}")
     res.to_csv(run_dir / f"{timestamp_str}_{run_label}_residential_merged_community_load_profile.csv")
 
     # Commercial profile
-    com = result.commercial_profile.copy()
-    com.rename(f"Comstock_Run {result.run_index + 1}", inplace=True)
+    com = result.commercial_profile.rename(f"Comstock_Run {result.run_index + 1}")
     com.to_csv(run_dir / f"{timestamp_str}_{run_label}_comstock_merged_community_load_profile.csv")
 
     # Total profile
-    total = result.total_profile.copy()
-    total.rename(f"Total_Run {result.run_index + 1}", inplace=True)
+    total = result.total_profile.rename(f"Total_Run {result.run_index + 1}")
     total.to_csv(run_dir / f"{timestamp_str}_{run_label}_total_merged_community_load_profile.csv")
 
     # Building selections
+    if donor_columns is None:
+        donor_columns = any(sel.donor_ids for sel in result.selections)
     rows = []
     for sel in result.selections:
-        rows.append(
-            {
-                "run": run_label,
-                "category": sel.category,
-                "source": sel.source,
-                "bldg_id": sel.bldg_id,
-                "unit_count_multiplier": sel.unit_multiplier,
-            }
-        )
+        row: dict[str, object] = {
+            "run": run_label,
+            "category": sel.category,
+            "source": sel.source,
+            "bldg_id": sel.bldg_id,
+            "unit_count_multiplier": sel.unit_multiplier,
+        }
+        if donor_columns:
+            row["n_donor_units"] = len(sel.donor_ids)
+            row["donor_ids"] = ";".join(str(i) for i in sel.donor_ids)
+            row["donor_match_level"] = sel.match_level if sel.donor_ids else ""
+        rows.append(row)
     pd.DataFrame(rows).to_csv(
         run_dir / f"{timestamp_str}_{run_label}_building_selections.csv",
         index=False,
@@ -203,6 +211,7 @@ def write_overview_txt(
         f"TOTAL_BUILDINGS: {cfg.composition.total_buildings}",
         f"Composition method: {cfg.composition.method}",
         f"Perturbations enabled: {cfg.perturbation.enabled}",
+        *([f"Multifamily mode: {cfg.multifamily.mode}"] if cfg.multifamily.mode != "copy" else []),
         f"RANDOM_SEED (composition): {cfg.rng.composition_seed}",
         f"RANDOM_SEED (archetype): {cfg.rng.archetype_seed}",
         f"RANDOM_SEED (perturbation): {cfg.rng.perturbation_seed}",
@@ -239,7 +248,7 @@ def save_all_outputs(
     if cfg.output.per_run_csvs:
         for result in ensemble.runs:
             run_dir = out_dir / f"Run-{result.run_index + 1}"
-            write_run_outputs(result, run_dir, timestamp_str)
+            write_run_outputs(result, run_dir, timestamp_str, donor_columns=cfg.multifamily.mode == "sampled")
 
     write_compiled_runs(ensemble, out_dir, timestamp_str)
     write_load_profile_total(ensemble, out_dir, timestamp_str)

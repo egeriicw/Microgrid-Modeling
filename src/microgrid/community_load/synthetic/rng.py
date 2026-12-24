@@ -4,6 +4,9 @@ Three independent numpy Generator streams, one per stochastic layer:
   Layer 1 (composition)  - category mix, building counts
   Layer 2 (archetype)    - building instance selection
   Layer 3 (perturbation) - schedule shifts, end-use variability
+  Donor layer            - multifamily.mode 'sampled': the distinct units of each multifamily building. Seeded
+                           from the archetype seed but its own stream, so switching the multifamily mode never
+                           moves the other three streams (and so never changes which buildings are drawn).
 
 Every stream is a pure function of (seed, layer, run index) built with
 ``numpy.random.SeedSequence``. Deriving a run's streams therefore:
@@ -27,16 +30,18 @@ from microgrid.community_load.synthetic.config import RNGConfig
 
 # Fixed layer identifiers: part of the stream definition; never renumber (changes all results).
 _LAYER_COMPOSITION, _LAYER_ARCHETYPE, _LAYER_PERTURBATION = 0, 1, 2
+_LAYER_DONOR = 3
 
 
 @dataclass
 class RNGBundle:
-    """Three independent numpy random Generators plus the seeds they came from."""
+    """Independent numpy random Generators (three layers plus the multifamily donor stream) and their seeds."""
 
     composition: np.random.Generator
     archetype: np.random.Generator
     perturbation: np.random.Generator
     seeds: tuple[int, int, int] | None = None
+    donor: np.random.Generator | None = None  # multifamily donor draws; None only for a bundle built by hand
 
 
 def _stream(seed: int, layer: int, run_index: int | None = None) -> np.random.Generator:
@@ -51,6 +56,7 @@ def make_rng_bundle(composition_seed: int, archetype_seed: int, perturbation_see
         archetype=_stream(archetype_seed, _LAYER_ARCHETYPE),
         perturbation=_stream(perturbation_seed, _LAYER_PERTURBATION),
         seeds=(composition_seed, archetype_seed, perturbation_seed),
+        donor=_stream(archetype_seed, _LAYER_DONOR),
     )
 
 
@@ -64,6 +70,7 @@ def derive_run_rng(root: RNGBundle, run_index: int) -> RNGBundle:
         archetype=_stream(arch, _LAYER_ARCHETYPE, run_index),
         perturbation=_stream(pert, _LAYER_PERTURBATION, run_index),
         seeds=root.seeds,
+        donor=_stream(arch, _LAYER_DONOR, run_index),
     )
 
 

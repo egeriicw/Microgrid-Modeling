@@ -1,0 +1,18 @@
+# Baseline neighborhood, but each multifamily building is the sum of distinct ResStock
+# apartments instead of one apartment copied N times.
+extends: dc_multifamily_baseline.yaml
+
+scenario:
+  name: DC Multifamily, Distinct Units
+  description: >
+    Baseline composition with multifamily.mode = sampled: every building draws N different
+    apartments sharing its height class, heating type and vintage.
+
+multifamily:
+  mode: sampled
+  anchor_weighting: building   # pick real buildings equally, not apartments (large buildings are over-drawn otherwise)
+  min_pool: 30
+  match_on: [geometry_building_type_height, hvac_heating_type_and_fuel, vintage]  # strictest first
+  # PLACEHOLDER unit mix (share of units by bedroom count). Replace with local data
+  # (e.g. Census ACS bedrooms-by-structure tables) before relying on results.
+  unit_mix: {1: 0.30, 2: 0.50, 3: 0.20}

@@ -19,7 +19,7 @@ data:
   background_dir: ../data/background
 
 composition:
-  total_buildings: 10
+  total_buildings: 50
   method: dirichlet          # or uniform_renorm
   dirichlet_concentration: 5.0
   categories:
@@ -127,3 +127,8 @@ output:
   representative_cases: true
   validation_report: true
   preserve_legacy_format: true
+
+# How multifamily building load is built. 'copy' multiplies one sampled apartment by the
+# building's unit count (the original method). Overlays can switch to 'sampled'.
+multifamily:
+  mode: copy

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import difflib
 import math
+import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Literal
@@ -181,6 +182,43 @@ class DataConfig:
     temperature_time_column: str | None = None  # timestamp column in the weather file (weather_file only)
 
 
+#: Default donor-matching columns for ``multifamily.mode: sampled``, strictest first (building-wide traits).
+MF_DEFAULT_MATCH: tuple[str, ...] = (
+    "in.geometry_building_type_height",
+    "in.hvac_heating_type_and_fuel",
+    "in.vintage",
+)
+MF_DEFAULT_MIN_POOL = 30
+MULTIFAMILY_MODES = ("copy", "sampled")
+ANCHOR_WEIGHTINGS = ("dwelling", "building")
+
+
+@dataclass
+class MultifamilyConfig:
+    """How a multifamily building's load is built from ResStock dwelling-unit models (docs/multifamily-unit-model.md).
+
+    copy     one sampled unit's profile times the building's unit count (every unit peaks together; the default and
+             the only method before this option existed)
+    sampled  the sum of N distinct ResStock units matched to the building (unit-to-unit diversity)
+
+    ``match_on`` lists columns a donor unit must share with the anchor, strictest first; if fewer than ``min_pool``
+    units match, the last column is dropped, and so on (the first column is never dropped). ``unit_mix`` maps
+    bedroom count -> fraction of the building's units. ``match_on``, ``min_pool`` and ``unit_mix`` are used only by
+    ``sampled``; a copy-mode config that sets them is refused (they would be ignored).
+
+    ``anchor_weighting`` (both modes) is how the anchor row of every ResStock category is drawn: ``dwelling`` (the
+    default and the original uniform draw over rows, which are apartments, so large buildings are picked in
+    proportion to their unit count) or ``building`` (each row weighted by ``weight / units``, so every real
+    building is equally likely). Ported from the methodology-plan branch (48a70b5).
+    """
+
+    mode: Literal["copy", "sampled"] = "copy"
+    match_on: list[str] = field(default_factory=lambda: list(MF_DEFAULT_MATCH))
+    min_pool: int = MF_DEFAULT_MIN_POOL
+    unit_mix: dict[int, float] = field(default_factory=dict)
+    anchor_weighting: Literal["dwelling", "building"] = "dwelling"
+
+
 # ---------------------------------------------------------------------------
 # Top-level config
 # ---------------------------------------------------------------------------
@@ -200,6 +238,7 @@ class ScenarioConfig:
     convergence: ConvergenceConfig = field(default_factory=ConvergenceConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
+    multifamily: MultifamilyConfig = field(default_factory=MultifamilyConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +386,22 @@ def _parse_validation(d: dict) -> ValidationConfig:
     )
 
 
+def _mf_column(name: str) -> str:
+    """A ResStock characteristics column; the ``in.`` prefix may be left out in YAML."""
+    return name if name.startswith("in.") else f"in.{name}"
+
+
+def _parse_multifamily(d: dict) -> MultifamilyConfig:
+    """Parse ``multifamily`` (already type-checked by ``_check_multifamily_raw``)."""
+    return MultifamilyConfig(
+        mode=d.get("mode", "copy"),
+        match_on=[_mf_column(c) for c in d.get("match_on", MF_DEFAULT_MATCH)],
+        min_pool=d.get("min_pool", MF_DEFAULT_MIN_POOL),
+        unit_mix={int(k): float(v) for k, v in (d.get("unit_mix") or {}).items()},
+        anchor_weighting=d.get("anchor_weighting", "dwelling"),
+    )
+
+
 def _parse_output(d: dict) -> OutputConfig:
     return OutputConfig(
         base_dir=str(d.get("base_dir", "../data/output/scenario_runs")),
@@ -385,6 +440,7 @@ _TOP_KEYS = {
     "convergence",
     "validation",
     "output",
+    "multifamily",
 }
 _SECTION_KEYS = {
     "scenario": {"name", "description"},
@@ -406,6 +462,7 @@ _SECTION_KEYS = {
     "validation": {"benchmarks", "min_cv_peak"},
     "output": {f.name for f in fields(OutputConfig)},
     "archetype_filters": {"resstock", "comstock", "min_pool_size"},
+    "multifamily": {f.name for f in fields(MultifamilyConfig)},
 }
 _CATEGORY_KEYS = {"min_fraction", "max_fraction", "fixed_count", "source"}
 _RES_FILTER_KEYS = {f.name for f in fields(ResidentialFilterConfig)}
@@ -478,6 +535,7 @@ def _check_raw_config(raw: dict) -> list[str]:
                     _check_keys(f"feasibility.soft.bounds.{metric}", body, _MIN_MAX, errors)
 
     _check_ensemble_convergence_raw(raw, errors)
+    _check_multifamily_raw(raw, errors)
 
     pert = raw.get("perturbation")
     if isinstance(pert, dict) and isinstance(pert.get("end_use_factors"), dict):
@@ -537,6 +595,48 @@ def _check_ensemble_convergence_raw(raw: dict, errors: list[str]) -> None:
                 errors.append(f"convergence.{key}: only used by rule 'prd_default'; remove it or change the rule")
 
 
+_MF_SAMPLED_ONLY = ("match_on", "min_pool", "unit_mix")
+_WHOLE = re.compile(r"[0-9]+")
+
+
+def _check_multifamily_raw(raw: dict, errors: list[str]) -> None:
+    """Type-check ``multifamily`` and refuse sampled-only keys in copy mode (they would be silently ignored)."""
+    mf = raw.get("multifamily")
+    if not isinstance(mf, dict):
+        return
+    mode = mf.get("mode", "copy")
+    if "anchor_weighting" in mf and mf["anchor_weighting"] not in ANCHOR_WEIGHTINGS:
+        errors.append(
+            f"multifamily.anchor_weighting: must be one of {', '.join(ANCHOR_WEIGHTINGS)}, "
+            f"got {mf['anchor_weighting']!r}"
+        )
+    if mode not in MULTIFAMILY_MODES:
+        errors.append(f"multifamily.mode: must be one of {', '.join(MULTIFAMILY_MODES)}, got {mode!r}")
+    elif mode == "copy":
+        for key in _MF_SAMPLED_ONLY:
+            if key in mf:
+                errors.append(f"multifamily.{key}: only used by mode 'sampled'; remove it or set mode: sampled")
+    if "match_on" in mf:
+        m = mf["match_on"]
+        if not isinstance(m, list) or not m or any(not isinstance(c, str) or not c.strip() for c in m):
+            errors.append(f"multifamily.match_on: expected a non-empty list of column names, got {m!r}")
+        elif len({_mf_column(c) for c in m}) != len(m):
+            errors.append(f"multifamily.match_on: lists a column twice: {m!r}")
+    if "min_pool" in mf and not _is_number(mf["min_pool"], integer=True):
+        errors.append(f"multifamily.min_pool: expected a whole number, got {mf['min_pool']!r}")
+    if "unit_mix" in mf:
+        mix = mf["unit_mix"]
+        if not isinstance(mix, dict) or not mix:
+            errors.append(f"multifamily.unit_mix: expected a mapping of bedroom count to fraction, got {mix!r}")
+            return
+        for k, v in mix.items():
+            # A whole number, or its digits as text (JSON object keys are always text, e.g. a replayed snapshot).
+            if not (_is_number(k, integer=True) or (isinstance(k, str) and _WHOLE.fullmatch(k))):
+                errors.append(f"multifamily.unit_mix: bedroom count {k!r} is not a whole number")
+            if not _is_number(v, integer=False):
+                errors.append(f"multifamily.unit_mix.{k}: fraction must be a finite number, got {v!r}")
+
+
 def _text(value: object) -> str:
     """A YAML text field may be a string or a list of strings (joined with spaces)."""
     if isinstance(value, list):
@@ -544,10 +644,71 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
+MAX_EXTENDS_DEPTH = 20
+
+
+def _read_layered(path: Path, stack: tuple[Path, ...] = (), referrer: Path | None = None) -> dict:
+    """Read a YAML scenario file, resolving ``extends:`` (a file name or a list of them, relative to this file).
+
+    Parents merge first, in the order listed; this file's keys then deep-merge on top (``_deep_merge``: mappings
+    merge key by key; scalars and lists replace the parent's value wholesale). A key cannot be removed by an
+    overlay. A file that extends itself, directly or through others, is refused; a file reached twice by different
+    routes (a diamond) is fine. Every file is read with duplicate-key checking; the MERGED mapping is then checked
+    strictly by ``config_from_dict`` (unknown keys, counts, ...), so a mistake in any layer still fails loudly.
+    """
+    path = path.resolve()
+    if path in stack:
+        chain = " -> ".join(p.name for p in (*stack, path))
+        raise ValueError(f"Circular 'extends' in scenario config: {chain}")
+    if len(stack) > MAX_EXTENDS_DEPTH:
+        chain = " -> ".join(p.name for p in stack[:3])
+        raise ValueError(
+            f"'extends' chain from {stack[0]} is deeper than {MAX_EXTENDS_DEPTH} files ({chain} -> ...); "
+            "flatten the layers"
+        )
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        if referrer is None:
+            raise
+        raise FileNotFoundError(f"scenario config {path} not found (named in 'extends' of {referrer})") from None
+    try:
+        raw = load_yaml_strict(text)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
+    raw = {} if raw is None else raw
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path}: top level: expected a mapping, got {type(raw).__name__}")
+    if "extends" not in raw:
+        if stack:  # a parent: report its own key and type errors under its own name
+            _check_layer(path, raw)
+        return raw
+    parents = raw.pop("extends")
+    if isinstance(parents, str):
+        parents = [parents]
+    if not isinstance(parents, list) or not parents or any(not isinstance(p, str) or not p.strip() for p in parents):
+        raise ValueError(f"{path}: 'extends' must be a file name or a non-empty list of file names, got {parents!r}")
+    _check_layer(path, raw)
+    merged: dict = {}
+    for parent in parents:
+        merged = _deep_merge(merged, _read_layered(path.parent / parent, (*stack, path), referrer=path))
+    return _deep_merge(merged, raw)
+
+
+def _check_layer(path: Path, raw: dict) -> None:
+    """Key and type errors of one layer, named by that layer's file (cross-section rules are checked on the merge).
+
+    Rules that depend on other keys (convergence rule-specific keys, multifamily copy-only defaults) are skipped
+    here because an overlay may legitimately complete them; they are checked on the merged mapping."""
+    problems = [p for p in _check_raw_config(raw) if "only used by" not in p]
+    if problems:
+        raise ValueError(f"{path}: invalid configuration:\n" + "\n".join(f"  - {p}" for p in problems))
+
+
 def load_config(path: Path | str) -> ScenarioConfig:
-    """Load a YAML scenario config file and return a typed ScenarioConfig."""
+    """Load a YAML scenario config file (following any ``extends:`` chain) and return a typed ScenarioConfig."""
     path = Path(path)
-    raw = load_yaml_strict(path.read_text()) or {}
+    raw = _read_layered(path)
     return config_from_dict(raw, source=str(path), default_name=path.stem)
 
 
@@ -586,6 +747,8 @@ def config_from_dict(raw: object, *, source: str = "<dict>", default_name: str =
         cfg.validation = _parse_validation(raw["validation"])
     if "output" in raw:
         cfg.output = _parse_output(raw["output"])
+    if "multifamily" in raw:
+        cfg.multifamily = _parse_multifamily(raw["multifamily"])
 
     try:
         validate_config(cfg)
@@ -699,7 +862,23 @@ def config_to_dict(cfg: ScenarioConfig) -> dict[str, Any]:
         "convergence": _convergence_to_dict(cfg.convergence),
         "validation": asdict(cfg.validation),
         "output": asdict(cfg.output),
+        # Written only when it differs from the defaults (copy mode, dwelling weighting), the method every earlier
+        # snapshot used, so those snapshots stay exactly as they were. validate_config guarantees copy mode
+        # carries only default sampled-only settings.
+        **({"multifamily": _multifamily_to_dict(cfg.multifamily)} if cfg.multifamily != MultifamilyConfig() else {}),
     }
+
+
+def _multifamily_to_dict(mf: MultifamilyConfig) -> dict[str, Any]:
+    out: dict[str, Any] = {"mode": mf.mode}
+    if mf.mode != "copy":
+        out["match_on"] = list(mf.match_on)
+        out["min_pool"] = mf.min_pool
+        if mf.unit_mix:  # an empty mix is written by leaving the key out (the parser refuses an empty mapping)
+            out["unit_mix"] = dict(mf.unit_mix)
+    if mf.anchor_weighting != "dwelling":
+        out["anchor_weighting"] = mf.anchor_weighting
+    return out
 
 
 def split_dataset_id(text: str) -> list[str] | None:
@@ -769,6 +948,36 @@ def check_runnable(cfg: ScenarioConfig, *, source: str = "<ScenarioConfig>") -> 
         )
 
 
+def _multifamily_errors(mf: MultifamilyConfig) -> list[str]:
+    errors: list[str] = []
+    if mf.mode not in MULTIFAMILY_MODES:
+        errors.append(f"multifamily.mode must be 'copy' or 'sampled', got {mf.mode!r}")
+    if mf.anchor_weighting not in ANCHOR_WEIGHTINGS:
+        errors.append(f"multifamily.anchor_weighting must be 'dwelling' or 'building', got {mf.anchor_weighting!r}")
+    if not isinstance(mf.match_on, list) or not mf.match_on or any(not isinstance(c, str) for c in mf.match_on):
+        errors.append(f"multifamily.match_on must list at least one column, got {mf.match_on!r}")
+    elif len(set(mf.match_on)) != len(mf.match_on):
+        errors.append(f"multifamily.match_on lists a column twice: {mf.match_on!r}")
+    if isinstance(mf.min_pool, bool) or not isinstance(mf.min_pool, int) or mf.min_pool < 1:
+        errors.append(f"multifamily.min_pool must be a whole number of at least 1, got {mf.min_pool!r}")
+    if mf.unit_mix:
+        if any(isinstance(k, bool) or not isinstance(k, int) or k < 0 for k in mf.unit_mix):
+            errors.append(
+                f"multifamily.unit_mix bedroom counts must be whole numbers of 0 or more, got {list(mf.unit_mix)}"
+            )
+        values = list(mf.unit_mix.values())
+        if any(not (isinstance(v, (int, float)) and math.isfinite(v) and v > 0) for v in values):
+            errors.append("multifamily.unit_mix fractions must be positive")
+        elif abs(sum(values) - 1.0) > 1e-6:
+            errors.append(f"multifamily.unit_mix fractions sum to {sum(values):.4f}, not 1.0")
+    if mf.mode == "copy":
+        defaults = MultifamilyConfig()
+        for key in _MF_SAMPLED_ONLY:
+            if getattr(mf, key) != getattr(defaults, key):
+                errors.append(f"multifamily.{key} is only used by mode 'sampled'; it would be ignored in mode 'copy'")
+    return errors
+
+
 def validate_config(cfg: ScenarioConfig) -> None:
     """Raise ValueError if any config invariants are violated."""
     errors: list[str] = []
@@ -828,6 +1037,7 @@ def validate_config(cfg: ScenarioConfig) -> None:
         if getattr(cfg.data, fld) not in (None, "gross", "net"):
             errors.append(f"data.{fld} must be 'gross' or 'net', got {getattr(cfg.data, fld)!r}")
     errors.extend(_temperature_errors(cfg.data))
+    errors.extend(_multifamily_errors(cfg.multifamily))
     for name, c in cfg.composition.categories.items():
         where = f"composition.categories.{name}"
         if c.source not in ("resstock", "comstock"):

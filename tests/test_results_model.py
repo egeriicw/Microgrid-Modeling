@@ -234,6 +234,7 @@ def test_result_is_strictly_json_serializable_with_stable_top_level_keys():
         "representative_cases",  # schema 1.3 (L2-1)
         "composition_summary",  # schema 1.3 (L2-1)
         "definitions",  # schema 1.3 (L2-1)
+        "multifamily",  # schema 1.4
     }
     assert d["percentiles"] == [10, 50, 90]
 
