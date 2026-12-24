@@ -13,7 +13,10 @@ Branch `claude/intelligent-curie-nk1lb4`, 2,676 tests passing, ruff and mypy cle
 - Data root for cloud sessions: `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under `outside/`, including `cleveland_tracts.csv`). It is not in the repository and is lost when the session's machine is reclaimed; rebuild with `docs/runbooks/download-nrel-data.md` and `scripts/outside_checks.py`'s source list.
 - Test places: DC, Maryland, Philadelphia, Richmond, Alexandria, Cleveland.
 - Waiting on the owner: replacement range method for ComStock totals; warnings for Richmond commercial counts and Pennsylvania hospitals; whether city home counts come from the census; the close/fair/loose match thresholds (stage 2).
-- Not started: stock reports (S1-7), the time-stamp fix (approved), hourly profiles, stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
+- Since then (same day): reference data (`src/microgrid/reference/`), ComStock ranges within NREL's allocation with an independent review and its fixes, stock reports (`python -m microgrid.reports stock`, runbook `docs/runbooks/make-a-stock-report.md`; report code not yet independently reviewed). 2,974 tests.
+- Other session: `claude/nice-cori-evszjp` holds this branch plus the time-stamp fix (D1), shapefile footprints, an ACS import, tariffs, cash flows and dispatch. Merge it before touching `community_load/synthetic`, `geo`, `economics` or `dispatch`. Its ACS import and `reference.housing_units` overlap and need reconciling.
+- Next here: review of the reports package; utility-sales ratios as data in `reference`; online completeness check of downloads; then stage 2 design (score, thresholds, work packages).
+- Not started: hourly profiles, stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
 - Known gaps: `docs/reference/` documents were written from the code and their commands have not been run by the writer; the downloader's completeness record has only been tested against a fake store; ComStock tract codes mix 2010 and 2020 census years.
 
 ## 0a. Direction change (2026-12-23)
