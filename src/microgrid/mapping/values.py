@@ -74,8 +74,8 @@ def value_key(v: Any) -> Hashable:
 
 def distinct(values: Iterable[Any]) -> list[tuple[Any, str, int]]:
     """(value, how to show it, count), most frequent first. Compares type and printed form, so any value will do."""
-    first: dict[Hashable, tuple[Any, str]] = {}
-    counts: Counter[Hashable] = Counter()
+    first: dict[tuple[type, str], tuple[Any, str]] = {}
+    counts: Counter[tuple[type, str]] = Counter()
     for v in values:
         try:
             shown = repr(v)

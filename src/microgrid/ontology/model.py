@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import numbers
 from collections import Counter
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from functools import cached_property
@@ -175,8 +175,8 @@ def _count(values: list[Any]) -> list[tuple[Any, str, int]]:
     Compares type and printed form, which keeps 1 and True apart and copes with unhashable values. Values of one type
     that cannot be printed are counted together, and a text stand-in replaces the value so a report can be printed.
     """
-    first: dict[Hashable, Any] = {}
-    counts: Counter[Hashable] = Counter()
+    first: dict[tuple[type, str], tuple[Any, str]] = {}
+    counts: Counter[tuple[type, str]] = Counter()
     for v in values:
         try:
             shown = repr(v)
