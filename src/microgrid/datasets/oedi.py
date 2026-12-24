@@ -9,8 +9,11 @@ folder names as in the store, and recorded in the data root's ``manifest.json``.
   * Resume is per file: a file whose size and checksum already match is skipped, anything else is fetched again to a
     temporary name and only then renamed into place. A run that fails keeps the files already finished.
   * Checksum: the store publishes an MD5 (its ETag) for files uploaded in one piece. For files uploaded in parts it
-    publishes none, so a download is checked by size only and a later skip relies on the manifest's SHA-256.
-  * Only the entries of downloaded files are written to the manifest; all other entries are kept as they are.
+    publishes none, so a download is checked by size only. Later runs then rely on the manifest's SHA-256 and on the
+    ETag recorded there, which changes when the store's file does.
+  * Only the entries of downloaded files are written to the manifest; all other entries, and fields this tool does not
+    know, are kept as they are. Runs may overlap: each uses its own temporary files, and updates of the manifest are
+    serialised by a lock file (``.manifest.json.lock``, left in place). ``manifest build`` does not take that lock.
 
 What differs between products and releases is in ``LAYOUTS`` only. A release that is not in that table is refused.
 """
@@ -18,23 +21,29 @@ What differs between products and releases is in ``LAYOUTS`` only. A release tha
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import http.client
 import os
 import re
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from microgrid.datasets.catalog import CatalogError, resolve_data_root
 from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.manifest import (
+    LOCK_NAME,
     MANIFEST_NAME,
     FileEntry,
     Manifest,
@@ -52,8 +61,13 @@ BASE_PREFIX = "nrel-pds-building-stock/end-use-load-profiles-for-us-building-sto
 LOCAL_FOLDER = "oedi"  # under the data root; below it, folder names are those of the store
 DICTIONARY_FILES = ("data_dictionary.tsv", "enumeration_dictionary.tsv", "upgrades_lookup.json")
 TIMEOUT_S = 60
+MAX_PAGES = 1000  # of a listing, 1,000 keys each; the largest state needs under 20
+LOCK_WAIT_S = 30.0  # the lock is held only while the small manifest file is rewritten
+STALE_PART_S = 3600  # a live download writes at least every TIMEOUT_S seconds
 _CHUNK = 1 << 20
 _NS = "{*}"  # any XML namespace
+_PART = re.compile(r"\.(?P<name>.+?)(?P<run>\.[0-9a-f]{32})?\.part")  # no run id: written by the first version
+_STORE_FIELD = "store"  # our field in a manifest entry: the store's ETag and the content it was recorded for
 
 Opener = Callable[[str], IO[bytes]]
 Log = Callable[[str], None]
@@ -144,6 +158,15 @@ class DownloadResult:
     bytes_downloaded: int
 
 
+@dataclass
+class StoreVerifyReport(VerifyReport):
+    differs: list[str] = field(default_factory=list)  # intact by the manifest or not, but not what the store publishes
+
+    @property
+    def ok(self) -> bool:
+        return super().ok and not self.differs
+
+
 def select(product: str, release: str, weather: str, state: str, detail: str = "full") -> Selection:
     """Validate a request against ``LAYOUTS``. Whether the state exists is only known after listing the store."""
     layout = LAYOUTS.get((product, release, weather))
@@ -157,18 +180,35 @@ def select(product: str, release: str, weather: str, state: str, detail: str = "
     return Selection(product, release, weather, state.upper(), detail, layout)
 
 
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> urllib.request.Request | None:
+        if not newurl.lower().startswith("https:"):
+            raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} is not https", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _urlopen(url: str) -> IO[bytes]:
-    return urllib.request.urlopen(url, timeout=TIMEOUT_S)
+    """The default opener. ``main`` also installs ``_HttpsOnlyRedirects``, so there no plain-http hop is ever made;
+    other callers get at least a refusal of an answer that came from plain http."""
+    resp = urllib.request.urlopen(url, timeout=TIMEOUT_S)
+    final = getattr(resp, "url", url)
+    if not final.lower().startswith("https:"):
+        resp.close()
+        raise OediError(f"{url} was redirected to {final}, which is not https; refusing")
+    return resp
 
 
 def list_objects(
     prefix: str, *, delimiter: str = "", opener: Opener = _urlopen
 ) -> tuple[list[RemoteObject], list[str]]:
     """All objects under ``prefix`` and, with a delimiter, its immediate sub-folders. Follows every page."""
-    objects: list[RemoteObject] = []
-    folders: list[str] = []
+    objects: dict[str, RemoteObject] = {}
+    folders: dict[str, None] = {}
     token = ""
-    while True:
+    seen: set[str] = set()
+    for _ in range(MAX_PAGES):
         query = {"list-type": "2", "prefix": prefix}
         if delimiter:
             query["delimiter"] = delimiter
@@ -176,25 +216,33 @@ def list_objects(
             query["continuation-token"] = token
         try:
             with opener(f"{STORE_URL}?{urllib.parse.urlencode(query)}") as resp:
-                doc = ET.fromstring(resp.read())
+                body = resp.read()
         except (OSError, http.client.HTTPException) as exc:
             raise OediError(f"cannot list {prefix}: {exc}") from exc
-        except ET.ParseError as exc:
+        try:
+            doc = ET.fromstring(body)
+        except (ET.ParseError, LookupError, ValueError) as exc:  # the last two: an encoding the parser cannot use
             raise OediError(f"listing of {prefix} is not valid XML: {exc}") from exc
         truncated = doc.findtext(_NS + "IsTruncated")
         if not doc.tag.endswith("ListBucketResult") or truncated not in ("true", "false"):
             raise OediError(f"unexpected answer to the listing of {prefix}: <{doc.tag}>")
         for item in doc.iterfind(_NS + "Contents"):
             key, size = item.findtext(_NS + "Key"), item.findtext(_NS + "Size") or ""
-            if not key or not size.isdigit():
-                raise OediError(f"listing of {prefix} has an entry without a key or size")
-            objects.append(RemoteObject(key, int(size), (item.findtext(_NS + "ETag") or "").strip('"')))
-        folders += [p.text or "" for p in doc.iterfind(f"{_NS}CommonPrefixes/{_NS}Prefix")]
+            if not key or not re.fullmatch(r"[0-9]{1,15}", size):
+                raise OediError(f"listing of {prefix} has an entry without a usable key or size: {key!r}")
+            obj = RemoteObject(key, int(size), (item.findtext(_NS + "ETag") or "").strip('"'))
+            if objects.setdefault(key, obj) != obj:
+                raise OediError(f"listing of {prefix} has {key!r} twice, with different sizes or checksums")
+        folders.update((p.text or "", None) for p in doc.iterfind(f"{_NS}CommonPrefixes/{_NS}Prefix"))
         if truncated == "false":
-            return objects, folders
+            return list(objects.values()), list(folders)
         token = doc.findtext(_NS + "NextContinuationToken") or ""
         if not token:
             raise OediError(f"listing of {prefix} is cut off without a continuation token")
+        if token in seen:
+            raise OediError(f"listing of {prefix} repeats a continuation token; stopping")
+        seen.add(token)
+    raise OediError(f"listing of {prefix} has more than {MAX_PAGES} pages; stopping")
 
 
 def plan(sel: Selection, *, opener: Opener = _urlopen) -> list[RemoteObject]:
@@ -226,7 +274,11 @@ def plan(sel: Selection, *, opener: Opener = _urlopen) -> list[RemoteObject]:
     missing = [n for n in DICTIONARY_FILES if sel.release_prefix + n not in at_root]
     if missing:
         raise OediError(f"{sel.release_prefix} has no {', '.join(missing)}")
-    return tables + [at_root[sel.release_prefix + n] for n in DICTIONARY_FILES]
+    objects = tables + [at_root[sel.release_prefix + n] for n in DICTIONARY_FILES]
+    empty = [o.key for o in objects if o.size == 0]
+    if empty:
+        raise OediError(f"the store lists empty (zero-byte) files: {', '.join(empty)}")
+    return objects
 
 
 def _relative_path(key: str) -> str:
@@ -254,45 +306,76 @@ def _md5_file(path: Path) -> str:
         return hashlib.file_digest(fh, lambda: hashlib.md5(usedforsecurity=False)).hexdigest()
 
 
+def _entry(obj: RemoteObject, sha256: str, dest: Path) -> FileEntry:
+    store = {"etag": obj.etag, "sha256": sha256}
+    return FileEntry(obj.size, sha256, dest.stat().st_mtime_ns, {_STORE_FIELD: store})
+
+
+def _matches_store(path: Path, obj: RemoteObject, recorded: FileEntry | None) -> bool:
+    """Whether the file is what the store publishes now, by size and MD5.
+
+    Without a published MD5, the manifest must have the same ETag recorded for exactly this content.
+    """
+    if path.stat().st_size != obj.size:
+        return False
+    if obj.md5 is not None:
+        return _md5_file(path) == obj.md5
+    return recorded is not None and recorded.extra.get(_STORE_FIELD) == {
+        "etag": obj.etag,
+        "sha256": sha256_file(path),
+    }
+
+
 def _existing_entry(dest: Path, obj: RemoteObject, recorded: FileEntry | None) -> FileEntry | None:
     """The manifest entry for ``dest`` if it already holds exactly ``obj``, else None."""
-    if dest.is_symlink() or not dest.is_file() or dest.stat().st_size != obj.size:
+    if dest.is_symlink() or not dest.is_file() or not _matches_store(dest, obj, recorded):
         return None
-    if obj.md5 is not None and _md5_file(dest) != obj.md5:
-        return None
-    sha = sha256_file(dest)
-    if obj.md5 is None and (recorded is None or recorded.sha256 != sha):
-        return None
-    return FileEntry(obj.size, sha, dest.stat().st_mtime_ns)
+    return _entry(obj, sha256_file(dest), dest)
+
+
+def _remove_stale_parts(dests: list[Path]) -> None:
+    """Remove temporary files that a killed run left for ``dests``. Those of a run still going are left alone."""
+    names = {d.name for d in dests}
+    for folder in {d.parent for d in dests}:
+        for path in folder.iterdir() if folder.is_dir() else ():
+            match = _PART.fullmatch(path.name)
+            if not match or match["name"] not in names:
+                continue
+            try:
+                if match["run"] is None or time.time() - path.lstat().st_mtime > STALE_PART_S:
+                    path.unlink()
+            except FileNotFoundError:
+                pass  # its own run has just finished with it
 
 
 def _download_one(obj: RemoteObject, dest: Path, opener: Opener) -> FileEntry:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.part")  # fixed name: a killed run's leftover is replaced by the next run
-    tmp.unlink(missing_ok=True)
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
     md5, sha, size = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
     try:
         with open(tmp, "xb") as out:
             try:
                 with opener(STORE_URL + urllib.parse.quote(obj.key)) as resp:
-                    while block := resp.read(_CHUNK):
+                    # One byte more than is left is enough to notice a body that is too long.
+                    while block := resp.read(min(_CHUNK, obj.size - size + 1)):
+                        size += len(block)
+                        if size > obj.size:
+                            raise OediError(f"download of {obj.key} is too long: more than {obj.size:,} bytes")
                         out.write(block)
                         md5.update(block)
                         sha.update(block)
-                        size += len(block)
             except (OSError, http.client.HTTPException) as exc:
                 raise OediError(f"download of {obj.key} failed after {size:,} bytes: {exc}") from exc
             out.flush()
             os.fsync(out.fileno())
-        if size != obj.size:
-            what = "truncated" if size < obj.size else "too long"
-            raise OediError(f"download of {obj.key} is {what}: got {size:,} of {obj.size:,} bytes")
+        if size < obj.size:
+            raise OediError(f"download of {obj.key} is truncated: got {size:,} of {obj.size:,} bytes")
         if obj.md5 is not None and md5.hexdigest() != obj.md5:
             raise OediError(f"download of {obj.key} does not match the store's checksum (MD5 {obj.md5})")
         os.replace(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
-    return FileEntry(size, sha.hexdigest(), dest.stat().st_mtime_ns)
+    return _entry(obj, sha.hexdigest(), dest)
 
 
 def _read_or_empty(root: Path) -> Manifest:
@@ -300,10 +383,35 @@ def _read_or_empty(root: Path) -> Manifest:
     return read_manifest(path) if path.exists() else Manifest()
 
 
+@contextmanager
+def _manifest_lock(root: Path) -> Iterator[None]:
+    path = root / LOCK_NAME  # never removed: removing a lock file lets two runs lock two different files
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise OediError(
+                        f"another run has held the manifest lock {path} for over {LOCK_WAIT_S:g} s; try again later"
+                    ) from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)  # releases the lock
+
+
 def _record(root: Path, rel: str, entry: FileEntry) -> None:
-    current = _read_or_empty(root)
-    if current.files.get(rel) != entry:
-        write_manifest(replace(current, files={**current.files, rel: entry}), root / MANIFEST_NAME, root=root)
+    with _manifest_lock(root):
+        current = _read_or_empty(root)
+        old = current.files.get(rel)
+        if old:
+            entry = replace(entry, extra={**old.extra, **entry.extra})
+        if old != entry:
+            write_manifest(replace(current, files={**current.files, rel: entry}), root / MANIFEST_NAME, root=root)
 
 
 def _totals(objects: list[RemoteObject]) -> str:
@@ -323,6 +431,7 @@ def download(sel: Selection, root: Path, *, opener: Opener = _urlopen, log: Log 
     objects = plan(sel, opener=opener)
     dests = [local_path(root, o) for o in objects]  # every key is checked before anything is written
     recorded = _read_or_empty(root).files
+    _remove_stale_parts(dests)
     log(f"{sel}: {_totals(objects)}")
 
     todo: list[tuple[RemoteObject, Path]] = []
@@ -348,11 +457,11 @@ def download(sel: Selection, root: Path, *, opener: Opener = _urlopen, log: Log 
     return DownloadResult(len(todo), skipped, done)
 
 
-def verify(sel: Selection, root: Path, *, objects: list[RemoteObject] | None = None) -> VerifyReport:
-    """Re-hash the selection's files against the manifest. Changes nothing.
+def verify(sel: Selection, root: Path, *, objects: list[RemoteObject] | None = None) -> StoreVerifyReport:
+    """Re-hash the selection's files against the manifest. Changes nothing; other data in the root is not looked at.
 
-    With ``objects`` (from ``plan``) files that were never downloaded are reported missing too; without it only files
-    already in the manifest can be checked.
+    With ``objects`` (from ``plan``) the files are also compared with what the store publishes, and files that were
+    never downloaded are reported missing. Without it, a table that is not in the manifest cannot be noticed.
     """
     root = _need_root(root)
     recorded = _read_or_empty(root).files
@@ -361,19 +470,32 @@ def verify(sel: Selection, root: Path, *, objects: list[RemoteObject] | None = N
     mine = {r: e for r, e in recorded.items() if r.startswith(state_folder) or r in dictionaries}
     if not any(r.startswith(state_folder) for r in mine):
         raise OediError(f"the manifest at {root} lists no files for {sel}; download first")
-    report = verify_manifest(root, Manifest(mine))
-    report.extra = [r for r in report.extra if r.startswith(state_folder)]  # other data in the root is not ours
-    expected = {_relative_path(o.key) for o in objects or []}
-    report.missing = sorted({*report.missing, *(expected - set(mine))})
-    return report
+    base = verify_manifest(root, Manifest(mine), extras_under=state_folder)
+    published = {_relative_path(o.key): o for o in objects or []}
+    unlisted = (dictionaries | set(published)) - set(mine)
+    on_disk = {r for r in unlisted if (root / r).is_file()}
+    extra = {r for r in base.extra if not _PART.fullmatch(Path(r).name)}
+    present = set(published) & set(mine) - set(base.missing)
+    return StoreVerifyReport(
+        missing=sorted({*base.missing, *(unlisted - on_disk)}),
+        modified=base.modified,
+        extra=sorted(extra | on_disk),
+        skipped_dirs=base.skipped_dirs,
+        differs=sorted(r for r in present if not _matches_store(root / r, published[r], mine[r])),
+    )
 
 
-def _print_verify(report: VerifyReport, offline: bool) -> int:
-    for label, names in (("missing", report.missing), ("modified", report.modified), ("not in manifest", report.extra)):
+def _print_verify(report: StoreVerifyReport, offline: bool) -> int:
+    for label, names in (
+        ("missing", report.missing),
+        ("modified", report.modified),
+        ("not in manifest", report.extra),
+        ("differs from the store", report.differs),
+    ):
         for name in names:
             print(f"{label}: {name}")
     if offline:
-        print("offline: completeness against the store was not checked")
+        print("offline: completeness and content were not checked against the store")
     print("OK" if report.ok else "MISMATCH")
     return 0 if report.ok else 1
 
@@ -396,9 +518,13 @@ def main(argv: list[str] | None = None, *, opener: Opener = _urlopen) -> int:
     args = ap.parse_args(argv)
     if args.offline and not args.verify:
         ap.error("--offline only applies to --verify")
+    if opener is _urlopen:  # process-wide, so only when this is the program that is running
+        urllib.request.install_opener(urllib.request.build_opener(_HttpsOnlyRedirects))
     try:
         sel = select(args.product, args.release, args.weather, args.state, args.detail)
         if args.list:
+            if args.data_root is not None:
+                _need_root(resolve_data_root(args.data_root))
             objects = plan(sel, opener=opener)
             for obj in objects:
                 print(f"{obj.size:>14,}  {_relative_path(obj.key)}")
@@ -411,6 +537,9 @@ def main(argv: list[str] | None = None, *, opener: Opener = _urlopen) -> int:
         result = download(sel, root, opener=opener)
         print(f"done: {result.downloaded} downloaded ({_human(result.bytes_downloaded)}), {result.skipped} skipped")
         return 0
+    except KeyboardInterrupt:
+        print("interrupted: finished files are kept; run the same command again to continue", file=sys.stderr)
+        return 130
     except CatalogError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

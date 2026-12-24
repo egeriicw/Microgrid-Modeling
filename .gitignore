@@ -8,6 +8,9 @@
 *.tsv
 *.txt
 
+# Downloaded data (top-level folder only: tests/fixtures/data/ is part of the repo)
+/data/
+
 
 
 # Byte-compiled / optimized / DLL files
