@@ -3,32 +3,42 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from microgrid.ontology.model import DTYPES, Concept, ConceptFamily, Links, Ontology, OntologyError
+from microgrid.ontology.model import BASES, DTYPES, RELATIONS, Concept, ConceptFamily, Links, Ontology, OntologyError
 
 ONTOLOGY_VERSION = 1
 SHIPPED = Path(__file__).with_name("ontology.yaml")
 
 _TOP_KEYS = ("version", "concepts", "families")
 _CONCEPT_REQUIRED = ("key", "label", "dtype", "unit")
-_CONCEPT_OPTIONAL = ("allowed_values", "description", "links")
+_CONCEPT_OPTIONAL = ("allowed_values", "definitions", "description", "links", "basis")
 _FAMILY_REQUIRED = ("key", "label", "dtype", "unit", "source_units", "fuels", "end_uses", "members")
-_FAMILY_OPTIONAL = ("description",)
+_FAMILY_OPTIONAL = ("description", "basis")
 _PRODUCTS = ("resstock", "comstock")
 _LINK_KEYS = (*_PRODUCTS, "bedes")
+# Characters with no width that Unicode does not class as control or format: joiner, fillers, variation selectors.
+_INVISIBLE_MARKS = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0") | {chr(c) for c in range(0xFE00, 0xFE10)}
 _KEY_SHAPE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """SafeLoader that refuses a key written twice in one mapping (plain YAML keeps the last one silently)."""
+    """SafeLoader that refuses a key written twice in one mapping (plain YAML keeps the last one silently).
+
+    Merge keys (``<<``) are refused too: they bring in keys that are not visible where they apply.
+    """
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen: set[str] = set()
         for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise OntologyError(f"merge keys (<<) are not allowed{key_node.start_mark}")
             if isinstance(key_node, yaml.ScalarNode):
                 if key_node.value in seen:
                     raise OntologyError(f"key {key_node.value!r} is written twice{key_node.start_mark}")
@@ -72,6 +82,23 @@ def _no_duplicates(items: tuple[str, ...], where: str) -> None:
         raise OntologyError(f"{where}: duplicate {repeated}")
 
 
+def _look(text: str) -> str:
+    """``text`` reduced to what a reader sees: no case, no spacing, no invisible characters, one form per letter."""
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+    return "".join(c for c in folded if not (c.isspace() or unicodedata.category(c)[0] == "C" or c in _INVISIBLE_MARKS))
+
+
+def _no_lookalikes(items: Iterable[str], where: str) -> None:
+    seen: dict[str, str] = {}
+    for item in items:
+        look = _look(item)
+        if not look:
+            raise OntologyError(f"{where}: {item!a} has nothing visible in it")
+        if look in seen:
+            raise OntologyError(f"{where}: {seen[look]!a} and {item!a} look the same")
+        seen[look] = item
+
+
 def _key(raw: Any, where: str) -> str:
     if not isinstance(raw, str) or not _KEY_SHAPE.fullmatch(raw):
         raise OntologyError(f"{where}: key must be lower_case_with_underscores, got {raw!r}")
@@ -98,8 +125,50 @@ def _description(raw: dict[str, Any], where: str) -> str:
 
 
 def _links(raw: Any, where: str) -> Links:
+    """Each product is a list holding its one field, or ``{relation, fields}`` when one plain field is not enough."""
     doc = _mapping(raw, f"{where}: links", (), _LINK_KEYS)
-    return Links(**{k: _texts(v, f"{where}: links.{k}") for k, v in doc.items()})
+    parts: dict[str, Any] = {}
+    for product, value in doc.items():
+        at = f"{where}: links.{product}"
+        if product == "bedes" or not isinstance(value, dict):
+            parts[product] = _texts(value, at)
+            if product != "bedes" and len(parts[product]) > 1:
+                raise OntologyError(f"{at}: several fields need a relation, one of {RELATIONS}")
+            continue
+        spec = _mapping(value, at, ("relation", "fields"))
+        relation, fields = spec["relation"], _texts(spec["fields"], f"{at}.fields")
+        if relation not in RELATIONS:
+            raise OntologyError(f"{at}: relation must be one of {RELATIONS}, got {relation!r}")
+        if (len(fields) == 1) != (relation == "split") or not fields:
+            need = "exactly one field" if relation == "split" else "at least two fields"
+            raise OntologyError(f"{at}: relation {relation!r} needs {need}, got {list(fields)}")
+        parts[product] = fields
+        parts[f"{product}_relation"] = relation
+    return Links(**parts)
+
+
+def _basis(raw: Any, where: str, linked: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    """What one row describes, per product: required for exactly the products that are linked."""
+    doc = _mapping(raw, f"{where}: basis", (), _PRODUCTS)
+    for product, value in doc.items():
+        if value not in BASES:
+            raise OntologyError(f"{where}: basis.{product} must be one of {BASES}, got {value!r}")
+    linked = set(linked)
+    missing, extra = sorted(linked - set(doc)), sorted(set(doc) - linked)
+    if missing:
+        raise OntologyError(f"{where}: basis is missing for linked product(s) {missing}; give one of {BASES}")
+    if extra:
+        raise OntologyError(f"{where}: basis names product(s) with no link {extra}")
+    return tuple(doc.items())
+
+
+def _linked(links: Links) -> list[str]:
+    return [p for p in _PRODUCTS if getattr(links, p)]
+
+
+def _definitions(raw: Any, where: str, values: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    doc = _mapping(raw, f"{where}: definitions", (), values)
+    return tuple((v, _text(meaning, f"{where}: definitions.{v}")) for v, meaning in doc.items())
 
 
 def _parse_concept(raw: Any, i: int) -> Concept:
@@ -110,16 +179,24 @@ def _parse_concept(raw: Any, i: int) -> Concept:
     values = _texts(doc["allowed_values"], f"{where}: allowed_values") if "allowed_values" in doc else ()
     if dtype == "category" and not values:
         raise OntologyError(f"{where}: a category needs a non-empty allowed_values list")
-    if dtype != "category" and "allowed_values" in doc:
-        raise OntologyError(f"{where}: allowed_values is only for categories, not {dtype}")
+    _no_lookalikes(values, f"{where}: allowed_values")
+    only_category = [k for k in ("allowed_values", "definitions") if k in doc]
+    if dtype != "category" and only_category:
+        raise OntologyError(f"{where}: {only_category} is only for categories, not {dtype}")
+    unit = _unit(doc["unit"], where)
+    if dtype == "category" and unit is not None:
+        raise OntologyError(f"{where}: a category cannot have a unit, got {unit!r}")
+    links = _links(doc.get("links", {}), where)
     return Concept(
         key=key,
         label=_text(doc["label"], f"{where}: label"),
         dtype=dtype,
-        unit=_unit(doc["unit"], where),
+        unit=unit,
         allowed_values=values,
         description=_description(doc, where),
-        links=_links(doc.get("links", {}), where),
+        links=links,
+        definitions=_definitions(doc.get("definitions", {}), where, values),
+        basis=_basis(doc.get("basis", {}), where, _linked(links)),
     )
 
 
@@ -129,6 +206,8 @@ def _parse_terms(raw: Any, where: str) -> tuple[tuple[str, str], ...]:
         doc = _mapping(item, f"{where}[{i}]", ("key", "label"))
         terms.append((_key(doc["key"], f"{where}[{i}]"), _text(doc["label"], f"{where}[{i}]: label")))
     _no_duplicates(tuple(k for k, _ in terms), where)
+    if not terms:
+        raise OntologyError(f"{where}: must not be empty")
     return tuple(terms)
 
 
@@ -147,7 +226,7 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
     used: dict[str, set[str]] = {"fuel": set(), "end_use": set()}
     for n, item in enumerate(_list(doc["members"], f"{where}: members")):
         at = f"{where}: members[{n}]"
-        m = _mapping(item, at, ("fuel", "end_use"), ("links",))
+        m = _mapping(item, at, ("fuel", "end_use"), ("links", "description"))
         labels = []
         for part, terms in (("fuel", dict(fuels)), ("end_use", dict(end_uses))):
             name = _text(m[part], f"{at}: {part}")
@@ -156,12 +235,34 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
             used[part].add(name)
             labels.append(terms[name])
         member_key = f"{key}.{m['fuel']}.{m['end_use']}"
-        links = _links(m.get("links", {}), member_key)
-        members.append(Concept(member_key, f"{label}: {', '.join(labels)}", dtype, unit, links=links))
+        members.append(
+            Concept(
+                key=member_key,
+                label=f"{label}: {', '.join(labels)}",
+                dtype=dtype,
+                unit=unit,
+                description=_description(m, at),
+                links=_links(m.get("links", {}), member_key),
+            )
+        )
+    if not members:
+        raise OntologyError(f"{where}: members must not be empty")
     _no_duplicates(tuple(c.key for c in members), f"{where}: members")
     unused = [k for k, _ in fuels if k not in used["fuel"]] + [k for k, _ in end_uses if k not in used["end_use"]]
     if unused:
         raise OntologyError(f"{where}: listed but used by no member: {unused}")
+    for product in _PRODUCTS:
+        owner: dict[str, str] = {}
+        for c in members:
+            for f in getattr(c.links, product):
+                if f in owner:
+                    raise OntologyError(f"{where}: {product} field {f} is counted by both {owner[f]} and {c.key}")
+                owner[f] = c.key
+    linked = [p for p in _PRODUCTS if any(getattr(c.links, p) for c in members)]
+    no_unit = [p for p in linked if p not in source_units]
+    if no_unit:
+        raise OntologyError(f"{where}: source_units is missing for linked product(s) {no_unit}")
+    basis = _basis(doc.get("basis", {}), where, linked)
 
     return ConceptFamily(
         key=key,
@@ -171,15 +272,16 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
         source_units=tuple((p, _text(u, f"{where}: source_units.{p}")) for p, u in source_units.items()),
         fuels=fuels,
         end_uses=end_uses,
-        members=tuple(members),
+        members=tuple(replace(c, basis=tuple((p, b) for p, b in basis if p in _linked(c.links))) for c in members),
         description=_description(doc, where),
+        basis=basis,
     )
 
 
 def parse_ontology(doc: Any) -> Ontology:
     raw = _mapping(doc, "ontology", _TOP_KEYS)
     version = raw["version"]
-    if isinstance(version, bool) or version != ONTOLOGY_VERSION:
+    if type(version) is not int or version != ONTOLOGY_VERSION:  # not True, not 1.0
         raise OntologyError(f"ontology version must be {ONTOLOGY_VERSION}, got {version!r}")
     concepts = tuple(_parse_concept(c, i) for i, c in enumerate(_list(raw["concepts"], "ontology: concepts")))
     if not concepts:
@@ -193,11 +295,14 @@ def load_ontology(path: Path | str | None = None) -> Ontology:
     """Load and strictly validate an ontology YAML file; the shipped one when ``path`` is None."""
     source = SHIPPED if path is None else Path(path)
     try:
-        doc = yaml.load(source.read_text(encoding="utf-8"), Loader=_StrictLoader)
-    except OntologyError as exc:
-        raise OntologyError(f"ontology {source}: {exc}") from exc
+        text = source.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise OntologyError(f"cannot read ontology {source}: {exc}") from exc
+    try:
+        return parse_ontology(yaml.load(text, Loader=_StrictLoader))
+    except OntologyError as exc:
+        raise OntologyError(f"ontology {source}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise OntologyError(f"ontology {source} is not valid YAML: {exc}") from exc
-    return parse_ontology(doc)
+    except Exception as exc:  # PyYAML lets many errors through: impossible dates, bad tags, huge numbers, deep nesting
+        raise OntologyError(f"ontology {source} holds a value that cannot be read: {exc}") from exc

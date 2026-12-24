@@ -2,10 +2,27 @@
 #
 # Loaded strictly by loader.py. `links` names the fields that carry each concept in NREL's data dictionaries
 # (ResStock 2025 Release 1 and ComStock 2025 Release 3, both AMY2018). How source values become allowed values is
-# decided in the mapping profiles, not here. `bedes` stays empty until a term has been checked against BEDES.
+# decided in the mapping profiles, not here. A product with one plain field is a list; otherwise `relation` says how the
+# fields combine: sum (add them), first_present (take the first that says something about the concept; "None" or a value
+# about something else counts as absent, except in the last field) or split (the field also holds another concept).
+# `basis` says what one row's value describes in each product: one dwelling_unit or the whole building. `bedes` stays empty until a term has been checked against BEDES.
 version: 1
 
 concepts:
+  - key: model_id
+    label: Model identifier
+    dtype: text
+    unit: null
+    description: >-
+      Identifies the simulated model, not the row and not a real building. ComStock repeats one model across many rows,
+      one per census tract, so its rows are not independent samples: count distinct models for sample size. Use it
+      together with the product, because the two products number their models separately. The source files store it as a
+      whole number.
+    links:
+      resstock: [bldg_id]
+      comstock: [bldg_id]
+    basis: {resstock: dwelling_unit, comstock: building}
+
   - key: sector
     label: Sector
     dtype: category
@@ -36,6 +53,7 @@ concepts:
     links:
       resstock: [in.geometry_building_type_recs]
       comstock: [in.comstock_building_type]
+    basis: {resstock: building, comstock: building}
 
   - key: floor_area
     label: Floor area
@@ -47,14 +65,20 @@ concepts:
     links:
       resstock: [in.sqft..ft2]
       comstock: [in.sqft..ft2]
+    basis: {resstock: dwelling_unit, comstock: building}
 
   - key: dwelling_units
     label: Dwelling units in the building
     dtype: integer
     unit: dwelling units
-    description: ResStock fills one field for multifamily and the other for single-family attached buildings.
+    description: >-
+      ResStock fills one field for multifamily buildings and the other for single-family attached ones, never both. It
+      writes "None" in both for a detached or mobile home, which is one dwelling unit.
     links:
-      resstock: [in.geometry_building_number_units_mf, in.geometry_building_number_units_sfa]
+      resstock:
+        relation: first_present
+        fields: [in.geometry_building_number_units_mf, in.geometry_building_number_units_sfa]
+    basis: {resstock: building}
 
   - key: stories
     label: Stories above ground
@@ -62,10 +86,14 @@ concepts:
     unit: stories
     description: >-
       In ComStock, in.number_of_stories is only in the full metadata file; in.number_stories is in both files, is
-      text, and has a top value of over_25.
+      text, and has two bands, 15_25 and over_25. In the full file those bands are stored as 20 and 30. These are
+      placeholders for the band, not real heights.
     links:
       resstock: [in.geometry_stories]
-      comstock: [in.number_of_stories, in.number_stories]
+      comstock:
+        relation: first_present
+        fields: [in.number_of_stories, in.number_stories]
+    basis: {resstock: building, comstock: building}
 
   - key: year_built
     label: Year built
@@ -74,6 +102,7 @@ concepts:
     description: The year, where a source knows it. ResStock gives only a band; see vintage.
     links:
       comstock: [in.year_built]
+    basis: {comstock: building}
 
   - key: vintage
     label: Construction period
@@ -86,6 +115,7 @@ concepts:
     links:
       resstock: [in.vintage]
       comstock: [in.vintage]
+    basis: {resstock: building, comstock: building}
 
   - key: heating_fuel
     label: Main heating fuel
@@ -95,27 +125,53 @@ concepts:
     links:
       resstock: [in.heating_fuel]
       comstock: [in.heating_fuel]
+    basis: {resstock: dwelling_unit, comstock: building}
 
   - key: heating_system
     label: Main heating system
     dtype: category
     unit: null
     allowed_values: [heat_pump, furnace, boiler, electric_resistance, district_heating, other, none]
+    definitions:
+      heat_pump: Moves heat from air, water or the ground, with or without backup heat.
+      furnace: Burns fuel to heat air. Includes fuel-fired wall and floor furnaces.
+      boiler: Burns fuel to heat water or steam for heating. Includes one boiler shared by several dwelling units.
+      electric_resistance: >-
+        Turns electricity straight into heat. Includes baseboards, an electric furnace, an electric wall furnace, an
+        electric boiler and an electric coil in a packaged unit.
+      district_heating: Heat bought from a plant that serves many buildings.
+    description: >-
+      Sorted by how the heat is made, not by what the equipment is called: an electric furnace or electric boiler is
+      electric_resistance in both products. ResStock's "Shared Heating" does not say how the heat is made;
+      in.hvac_shared_efficiencies does.
     links:
-      resstock: [in.hvac_heating_efficiency]
+      resstock:
+        relation: first_present
+        fields: [in.hvac_shared_efficiencies, in.hvac_heating_efficiency]
       comstock: [in.hvac_heat_type]
+    basis: {resstock: dwelling_unit, comstock: building}
 
   - key: cooling_system
     label: Main cooling system
     dtype: category
     unit: null
     allowed_values: [central_ac, room_ac, heat_pump, chiller, district_cooling, other, none]
+    definitions:
+      central_ac: Direct-expansion air conditioner serving the whole home or a building zone through ducts or a rooftop unit.
+      room_ac: Direct-expansion air conditioner in the room it cools, such as a window unit or a packaged terminal unit.
+      heat_pump: A heat pump that also cools.
+      chiller: Makes chilled water in the building. Includes one chiller shared by several dwelling units.
+      district_cooling: Chilled water bought from a plant that serves many buildings.
     description: >-
+      Sorted by how the cooling is made. ResStock's "Shared Cooling" is a chiller, as in.hvac_shared_efficiencies shows.
       ComStock's in.hvac_cool_type is not linked because its DX value covers both central and room equipment;
       in.hvac_system_type tells them apart.
     links:
-      resstock: [in.hvac_cooling_efficiency]
+      resstock:
+        relation: first_present
+        fields: [in.hvac_shared_efficiencies, in.hvac_cooling_efficiency]
       comstock: [in.hvac_system_type]
+    basis: {resstock: dwelling_unit, comstock: building}
 
   - key: water_heating_fuel
     label: Water heating fuel
@@ -125,15 +181,19 @@ concepts:
     links:
       resstock: [in.water_heater_fuel]
       comstock: [in.service_water_heating_fuel]
+    basis: {resstock: dwelling_unit, comstock: building}
 
   - key: tenure
     label: Tenure
     dtype: category
     unit: null
-    allowed_values: [owner, renter, unknown]
-    description: Residential only. Whether the household owns or rents its dwelling unit.
+    allowed_values: [owner, renter, vacant, unknown]
+    description: >-
+      Residential only. Whether the household owns or rents its dwelling unit. ResStock's "Not Available" is exactly the
+      vacant units, so it means vacant; unknown is for sources that do not say.
     links:
       resstock: [in.tenure]
+    basis: {resstock: dwelling_unit}
 
   - key: location_state
     label: State
@@ -143,6 +203,7 @@ concepts:
     links:
       resstock: [in.state]
       comstock: [in.state]
+    basis: {resstock: building, comstock: building}
 
   - key: location_county
     label: County
@@ -152,8 +213,9 @@ concepts:
       Five-digit census code (state, then county). NREL writes counties as GISJOIN identifiers; ResStock's is the first
       half of in.county_and_puma.
     links:
-      resstock: [in.county_and_puma]
+      resstock: {relation: split, fields: [in.county_and_puma]}
       comstock: [in.nhgis_county_gisjoin]
+    basis: {resstock: building, comstock: building}
 
   - key: location_puma
     label: Census microdata area
@@ -163,16 +225,21 @@ concepts:
       Seven-digit code (state, then Public Use Microdata Area). ResStock uses the 2010 areas; ResStock's identifier is
       the second half of in.county_and_puma.
     links:
-      resstock: [in.county_and_puma]
+      resstock: {relation: split, fields: [in.county_and_puma]}
       comstock: [in.nhgis_puma_gisjoin]
+    basis: {resstock: building, comstock: building}
 
   - key: location_tract
     label: Census tract
     dtype: code
     unit: null
-    description: Eleven-digit census code (state, county, tract). ResStock has no tract.
+    description: >-
+      Eleven-digit census code (state, county, tract). ResStock has no tract. ComStock's codes appear to mix tracts from
+      different census years (2010 and 2020), because some codes sit beside their own split parts (unverified). Do not
+      join them to a single year's tract table without checking for codes that do not match.
     links:
       comstock: [in.nhgis_tract_gisjoin]
+    basis: {comstock: building}
 
   - key: weight
     label: Weight
@@ -184,6 +251,7 @@ concepts:
     links:
       resstock: [weight]
       comstock: [weight]
+    basis: {resstock: dwelling_unit, comstock: building}
 
 families:
   # One concept per fuel and end use, keyed annual_energy.<fuel>.<end_use>. End uses keep the detail each product
@@ -194,8 +262,10 @@ families:
     unit: kWh
     description: >-
       Site energy in one year for one row, before weighting. Both products already publish every fuel in kWh. Solar
-      generation (pv) is negative.
+      generation (pv) is negative. Space heating includes heat pump backup in both products. ResStock publishes no energy
+      for wood or for its "Other Fuel", so all_fuels leaves them out and homes heated that way are understated.
     source_units: {resstock: kwh, comstock: kwh}
+    basis: {resstock: dwelling_unit, comstock: building}
     fuels:
       - {key: electricity, label: Electricity}
       - {key: natural_gas, label: Natural gas}
@@ -213,7 +283,6 @@ families:
       - {key: generators, label: Generators}
       - {key: heating, label: Space heating}
       - {key: heating_fans_pumps, label: Heating fans and pumps}
-      - {key: heating_hp_backup, label: Heat pump backup heating}
       - {key: heating_hp_backup_fans_pumps, label: Heat pump backup fans and pumps}
       - {key: cooling, label: Space cooling}
       - {key: cooling_fans_pumps, label: Cooling fans and pumps}
@@ -269,17 +338,18 @@ families:
           comstock: [out.electricity.pv.energy_consumption..kwh]
       - fuel: electricity
         end_use: heating
+        description: >-
+          Includes heat pump backup heat, but not fans and pumps. ComStock reports backup inside heating; ResStock reports
+          it in its own field, which is added here.
         links:
-          resstock: [out.electricity.heating.energy_consumption..kwh]
+          resstock:
+            relation: sum
+            fields: [out.electricity.heating.energy_consumption..kwh, out.electricity.heating_hp_bkup.energy_consumption..kwh]
           comstock: [out.electricity.heating.energy_consumption..kwh]
       - fuel: electricity
         end_use: heating_fans_pumps
         links:
           resstock: [out.electricity.heating_fans_pumps.energy_consumption..kwh]
-      - fuel: electricity
-        end_use: heating_hp_backup
-        links:
-          resstock: [out.electricity.heating_hp_bkup.energy_consumption..kwh]
       - fuel: electricity
         end_use: heating_hp_backup_fans_pumps
         links:
@@ -412,7 +482,9 @@ families:
       - fuel: natural_gas
         end_use: heating
         links:
-          resstock: [out.natural_gas.heating.energy_consumption..kwh]
+          resstock:
+            relation: sum
+            fields: [out.natural_gas.heating.energy_consumption..kwh, out.natural_gas.heating_hp_bkup.energy_consumption..kwh]
           comstock: [out.natural_gas.heating.energy_consumption..kwh]
       - fuel: natural_gas
         end_use: water_heating
@@ -463,7 +535,9 @@ families:
       - fuel: fuel_oil
         end_use: heating
         links:
-          resstock: [out.fuel_oil.heating.energy_consumption..kwh]
+          resstock:
+            relation: sum
+            fields: [out.fuel_oil.heating.energy_consumption..kwh, out.fuel_oil.heating_hp_bkup.energy_consumption..kwh]
           comstock: [out.fuel_oil.heating.energy_consumption..kwh]
       - fuel: fuel_oil
         end_use: water_heating
@@ -482,7 +556,9 @@ families:
       - fuel: propane
         end_use: heating
         links:
-          resstock: [out.propane.heating.energy_consumption..kwh]
+          resstock:
+            relation: sum
+            fields: [out.propane.heating.energy_consumption..kwh, out.propane.heating_hp_bkup.energy_consumption..kwh]
           comstock: [out.propane.heating.energy_consumption..kwh]
       - fuel: propane
         end_use: water_heating
@@ -523,6 +599,9 @@ families:
           comstock: [out.other_fuel.total.energy_consumption..kwh]
       - fuel: all_fuels
         end_use: total
+        description: >-
+          Not all energy for ResStock homes that heat with wood or "Other Fuel": ResStock publishes no energy for those
+          fuels, so the total for those homes is understated.
         links:
           resstock: [out.site_energy.total.energy_consumption..kwh]
           comstock: [out.site_energy.total.energy_consumption..kwh]
