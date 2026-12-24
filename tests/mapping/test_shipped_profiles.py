@@ -49,6 +49,11 @@ RES_ROW = {
     "in.tenure": "Owner",
     "in.state": "MD",
     "in.county_and_puma": "G2400310, G24001004",
+    # Not read by the profile; scripts/check_nrel_profiles.py compares with them.
+    "in.hvac_heating_type_and_fuel": "Natural Gas Fuel Furnace",
+    "in.hvac_cooling_type": "Central AC",
+    "in.hvac_has_shared_system": "None",
+    "in.vacancy_status": "Occupied",
 }
 COM_ROW = {
     "bldg_id": 12,
@@ -64,6 +69,8 @@ COM_ROW = {
     "in.service_water_heating_fuel": "Electricity",
     "in.state": "MD",
     "in.as_simulated_state_name": "Ohio",
+    "in.hvac_cool_type": "DX",  # not read by the profile, and nor is the next; the check script compares with them
+    "in.hvac_combined_type": "Central Single-zone RTU_Furnace_DX",
     "in.nhgis_county_gisjoin": "G2400310",
     "in.nhgis_puma_gisjoin": "G24001004",
     "in.nhgis_tract_gisjoin": "G2400310700101",
