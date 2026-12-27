@@ -1,0 +1,250 @@
+"""From one 15-minute file to hourly energy (S1-8)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microgrid.profiles import ProfileError, hour_starts
+from microgrid.profiles.reduce import HourlyReducer, read_units
+from tests.profiles import helpers as h
+
+H = "hourly_energy."
+PRODUCTS = ("resstock", "comstock")
+
+
+def reducer(product: str, units: dict[str, str] | None = None) -> HourlyReducer:
+    units = h.dictionary(product) if units is None else units
+    return HourlyReducer(product, h.RELEASE[product], "amy2018", "DC", units)
+
+
+def run(tmp_path, df: pd.DataFrame, product: str = "resstock", model: str = "7", **kw) -> pd.DataFrame:
+    path = h.write(tmp_path / "7-0.parquet", df)
+    return reducer(product, **kw)(path, model).to_pandas(ignore_metadata=True)
+
+
+def by_hour(df: pd.DataFrame, *columns: str) -> np.ndarray:
+    return df[list(columns)].to_numpy(float).sum(axis=1).reshape(8760, 4).sum(axis=1)
+
+
+def test_columns_kept_per_product(tmp_path) -> None:
+    electricity = ["total", "heating", "cooling", "water_heating", "other_uses", "net", "pv"]
+    gas = ["total", "heating", "water_heating", "other_uses"]
+    both = [f"{H}electricity.{u}" for u in electricity] + [f"{H}natural_gas.{u}" for u in gas]
+    both += [H + "fuel_oil.total", H + "propane.total"]
+    district = [H + "district_heating.total", H + "district_cooling.total"]
+    keys = ["model_id", "hour_beginning"]
+    assert list(run(tmp_path, h.frame("resstock"))) == keys + both
+    assert list(run(tmp_path, h.frame("comstock"), "comstock")) == keys + both + district
+
+
+def test_hour_0_is_the_four_stamps_from_0015_to_0100(tmp_path) -> None:
+    df = h.frame("resstock")
+    c = h.column("resstock", "natural_gas", "total")
+    uses = [h.column("resstock", "natural_gas", u) for u in h.RES_USES["natural_gas"]]
+    df[[c, *uses]] = np.float32(0)
+    heating = h.column("resstock", "natural_gas", "heating")
+    df.loc[[0, 3], [c, heating]] = np.float32(1)  # stamped 00:15 and 01:00
+    df.loc[4, [c, heating]] = np.float32(10)  # stamped 01:15
+    df.loc[h.STEPS - 1, [c, heating]] = np.float32(100)  # stamped 00:00 on 1 January 2019
+    out = run(tmp_path, df).set_index("hour_beginning")[H + "natural_gas.total"]
+    assert out["2018-01-01 00:00"] == 2 and out["2018-01-01 01:00"] == 10 and out["2018-12-31 23:00"] == 100
+    assert out.sum() == 112
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_every_hour_of_the_year_once_and_the_model_id_as_text(tmp_path, product) -> None:
+    out = run(tmp_path, h.frame(product), product)
+    assert out["hour_beginning"].tolist() == list(pd.date_range("2018-01-01", periods=8760, freq="h"))
+    assert set(out["model_id"]) == {"7"}
+    assert all(out[c].dtype == np.float32 for c in out.columns[2:])
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_totals_and_end_uses_are_the_sums_of_the_source(tmp_path, product) -> None:
+    df = h.frame(product)
+    out = run(tmp_path, df, product)
+    for fuel in h.USES[product]:
+        np.testing.assert_allclose(out[f"{H}{fuel}.total"], by_hour(df, h.column(product, fuel, "total")), rtol=1e-6)
+    water = "hot_water" if product == "resstock" else "water_systems"
+    np.testing.assert_allclose(
+        out[H + "electricity.water_heating"], by_hour(df, h.column(product, "electricity", water)), rtol=1e-6
+    )
+    np.testing.assert_allclose(
+        out[H + "electricity.cooling"], by_hour(df, h.column(product, "electricity", "cooling")), rtol=1e-6
+    )
+
+
+def test_heating_includes_heat_pump_backup_but_no_fans(tmp_path) -> None:
+    df = h.frame("resstock")
+    out = run(tmp_path, df)
+    for fuel in ("electricity", "natural_gas"):
+        parts = [h.column("resstock", fuel, u) for u in ("heating", "heating_hp_bkup")]
+        np.testing.assert_allclose(out[f"{H}{fuel}.heating"], by_hour(df, *parts), rtol=1e-6)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_the_named_end_uses_and_the_rest_add_up_to_the_total(tmp_path, product) -> None:
+    out = run(tmp_path, h.frame(product), product).astype({"model_id": object})
+    for fuel, uses in (
+        ("electricity", ["heating", "cooling", "water_heating"]),
+        ("natural_gas", ["heating", "water_heating"]),
+    ):
+        parts = out[[f"{H}{fuel}.{u}" for u in [*uses, "other_uses"]]].to_numpy(float).sum(axis=1)
+        np.testing.assert_allclose(parts, out[f"{H}{fuel}.total"], atol=2e-4)
+        assert (out[f"{H}{fuel}.other_uses"] >= 0).all()
+
+
+def test_solar_is_kept_apart_from_consumption(tmp_path) -> None:
+    out = run(tmp_path, h.frame("resstock"))
+    assert (out[H + "electricity.pv"] <= 0).all() and out[H + "electricity.pv"].sum() < 0
+    np.testing.assert_allclose(
+        out[H + "electricity.net"], out[H + "electricity.total"] + out[H + "electricity.pv"], atol=2e-4
+    )
+
+
+def test_rounding_never_leaves_a_negative_rest(tmp_path) -> None:
+    df = h.frame("resstock")
+    uses = [h.column("resstock", "natural_gas", u) for u in h.RES_USES["natural_gas"]]
+    df[uses] = np.float32(0)
+    df[h.column("resstock", "natural_gas", "heating")] = np.float32(0.00002)
+    df[h.column("resstock", "natural_gas", "total")] = np.float32(0.00001)  # one rounding step below its only part
+    out = run(tmp_path, df)
+    assert (out[H + "natural_gas.other_uses"] == 0).all()
+
+
+# --- units ---
+
+
+@pytest.mark.parametrize(("unit", "factor"), [("kwh", 1.0), ("kWh", 1.0), ("kbtu", 0.2930710702)])
+def test_comstock_units_come_from_the_dictionary(tmp_path, unit, factor) -> None:
+    df = h.frame("comstock")
+    out = run(tmp_path, df, "comstock", units=h.dictionary("comstock", unit))
+    expected = by_hour(df, h.column("comstock", "electricity", "total")) * factor
+    np.testing.assert_allclose(out[H + "electricity.total"], expected, rtol=1e-6)
+
+
+def test_resstock_units_come_from_the_column_name(tmp_path) -> None:
+    df = h.frame("resstock").rename(columns=lambda c: c.replace("consumption..kwh", "consumption..kbtu"))
+    out = run(tmp_path, df, units={})
+    expected = df["out.electricity.total.energy_consumption..kbtu"].to_numpy(float).reshape(8760, 4).sum(axis=1)
+    np.testing.assert_allclose(out[H + "electricity.total"], expected * 0.2930710702, rtol=1e-6)
+
+
+def test_the_dictionary_is_read_with_its_very_long_cells(tmp_path) -> None:
+    path = tmp_path / "data_dictionary.tsv"
+    head = "field_name\tfield_location\tunits\tfield_description\n"
+    path.write_text(head + f'a\tx\tkWh\t"open {"y" * 200_000}\nb\tx\tn/a\tz\nc\tx\tkBtu\tz\na\ty\tkwh\tz\n')
+    assert read_units(path) == {"a": "kWh", "c": "kBtu"}
+    path.write_text(head + "a\tx\tkWh\t\na\ty\tkBtu\t\n")
+    with pytest.raises(ProfileError, match="two units"):
+        read_units(path)
+    path.write_text("name\n1\n")
+    with pytest.raises(ProfileError, match="cannot read"):
+        read_units(path)
+
+
+def test_a_column_without_a_stated_unit_is_refused(tmp_path) -> None:
+    with pytest.raises(ProfileError, match="unit"):
+        run(tmp_path, h.frame("comstock"), "comstock", units={})
+
+
+def test_an_unknown_unit_is_refused(tmp_path) -> None:
+    with pytest.raises(ProfileError, match="furlong"):
+        run(tmp_path, h.frame("comstock"), "comstock", units=h.dictionary("comstock", "furlong"))
+
+
+def test_a_name_and_a_dictionary_that_disagree_are_refused(tmp_path) -> None:
+    with pytest.raises(ProfileError, match="kbtu"):
+        run(tmp_path, h.frame("resstock"), units=h.dictionary("resstock", "kbtu"))
+
+
+# --- files that are not what they should be ---
+
+
+def _set(row: int, use: str, value: float, fuel: str = "electricity"):
+    c = h.column("resstock", fuel, use)
+    return lambda df: df.assign(**{c: df[c].where(df.index != row, np.float32(value))})
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda df: df.assign(**{"timestamp": h.stamps("2018-01-01T00:00")}), "start"),
+        (lambda df: df.assign(**{"timestamp": h.stamps("2017-01-01T00:15")}), "2018"),
+        (lambda df: df.drop(index=100), "35,039"),
+        (lambda df: df.assign(timestamp=df["timestamp"].where(df.index != 9, df["timestamp"][8])), "time"),
+        (lambda df: df.assign(**{"timestamp": df["timestamp"].dt.tz_localize("UTC")}), "time zone"),
+        (lambda df: df.assign(**{"bldg_id": np.uint32(8)}), "model"),
+        (lambda df: df.drop(columns="timestamp"), "timestamp"),
+        (lambda df: df.drop(columns=h.column("resstock", "electricity", "heating_hp_bkup")), "hp_bkup"),
+        (lambda df: df.drop(columns=h.column("resstock", "propane", "total")), "propane"),
+        (lambda df: df.assign(**{"out.hydrogen.total.energy_consumption..kwh": np.float32(1)}), "hydrogen"),
+        (lambda df: df.assign(**{"out.electricity.sauna.energy_consumption..kwh": np.float32(0)}), "sauna"),
+        (_set(5, "heating", np.nan), "missing"),
+        (_set(5, "total", np.inf), "missing"),
+        (_set(5, "cooling", -1.0), "negative"),
+        (_set(5, "pv", 1.0), "positive"),
+        (_set(5, "net", 9.0), "net"),
+        (_set(5, "total", 50.0), "add up"),
+        (_set(5, "total", 0.0, "propane"), "add up"),
+    ],
+)
+def test_an_odd_file_is_refused_with_the_reason(tmp_path, change, message) -> None:
+    with pytest.raises(ProfileError, match=message):
+        run(tmp_path, change(h.frame("resstock")))
+
+
+def _tiny_negative(use: str, value: float) -> pd.DataFrame:
+    """No cooling and no refrigerator all year, but for a hair below zero in the hour that begins at 05:00."""
+    df = h.frame("resstock")
+    total = h.column("resstock", "electricity", "total")
+    for u in ("cooling", "refrigerator"):
+        c = h.column("resstock", "electricity", u)
+        df[total] = (df[total].astype(float) - df[c]).round(5).astype(np.float32)
+        df[c] = np.float32(0)
+    c = h.column("resstock", "electricity", use)
+    df.loc[20:23, c] = np.float32(value)
+    df.loc[20:23, total] = (df.loc[20:23, total].astype(float) + value).round(5).astype(np.float32)
+    df[h.column("resstock", "electricity", "net")] = df[total] + df[h.column("resstock", "electricity", "pv")]
+    return df
+
+
+@pytest.mark.parametrize("use", ["cooling", "refrigerator"])
+def test_a_trace_of_negative_consumption_becomes_zero_and_is_noted(tmp_path, use) -> None:
+    df = _tiny_negative(use, -0.0015)
+    table = reducer("resstock")(h.write(tmp_path / "7-0.parquet", df), "7")
+    out = table.to_pandas(ignore_metadata=True)
+    assert (out[H + "electricity.cooling"] == 0).all() and (out[H + "electricity.other_uses"] >= 0).all()
+    np.testing.assert_allclose(
+        out[H + "electricity.total"], by_hour(df, h.column("resstock", "electricity", "total")), rtol=1e-6
+    )
+    note = table.schema.metadata[b"note"].decode()
+    assert use in note and "4 steps" in note and "0.006" in note
+
+
+def test_an_ordinary_file_has_no_note(tmp_path) -> None:
+    table = reducer("resstock")(h.write(tmp_path / "7-0.parquet", h.frame("resstock")), "7")
+    assert b"note" not in table.schema.metadata
+
+
+def test_negative_consumption_that_the_annual_figure_would_show_is_refused(tmp_path) -> None:
+    with pytest.raises(ProfileError, match="negative"):
+        run(tmp_path, _tiny_negative("cooling", -0.03))  # 0.12 kWh in the year
+
+
+def test_a_state_whose_clock_was_not_checked_is_refused() -> None:
+    with pytest.raises(ProfileError, match="time zone"):
+        HourlyReducer("resstock", "2025_release_1", "amy2018", "CO", {})
+
+
+def test_the_file_states_its_units_and_clock(tmp_path) -> None:
+    table = reducer("resstock")(h.write(tmp_path / "7-0.parquet", h.frame("resstock")), "7")
+    assert table.schema.field(H + "electricity.total").metadata == {b"unit": b"kWh"}
+    assert b"Eastern Standard Time" in table.schema.metadata[b"time_convention"]
+    assert b"beginning" in table.schema.metadata[b"time_convention"]
+
+
+def test_leap_years_have_8784_hours() -> None:
+    assert len(hour_starts(2018)) == 8760 and len(hour_starts(2012)) == 8784
