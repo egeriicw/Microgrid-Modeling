@@ -7,7 +7,7 @@ from microgrid.reference.coverage import CoverageBenchmark, commercial_coverage
 from microgrid.reference.data_warnings import DataWarning, Evidence, load_warnings, warnings_for
 from microgrid.reference.errors import MissingFileError, ReferenceDataError
 from microgrid.reference.housing import HousingUnits, SourceFile, housing_units
-from microgrid.reference.places import Place, load_places, tracts_for
+from microgrid.reference.places import Place, close_place_names, find_place_name, load_places, tracts_for
 from microgrid.reference.sales import Sale, UtilitySales, utility_sales
 from microgrid.reference.states import state_name
 from microgrid.reference.tracts import (
@@ -32,7 +32,9 @@ __all__ = [
     "TractLists",
     "TractMatch",
     "UtilitySales",
+    "close_place_names",
     "commercial_coverage",
+    "find_place_name",
     "geoid_to_gisjoin_tract",
     "gisjoin_tract_to_geoid",
     "housing_units",

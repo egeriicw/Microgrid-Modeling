@@ -136,6 +136,17 @@ Give `counties` or `census_place`, not both. A county's tracts are looked up, so
 Alexandria and DC are each a county of their own in census terms. Unknown keys, repeated names and codes in the wrong form
 are refused.
 
+**A city's name** is also how its homes are found, because ResStock gives a city by name: `Cleveland, OH`.
+`find_place_name(name, state, known)` finds the name among those NREL has. It forgives differences in form only:
+
+- capitals, accents, full stops, apostrophes, hyphens and extra spaces
+- the state left out, spelled out (`Cleveland, Ohio`) or put first (`OH, Cleveland`)
+- `City of`, `Town of` or `Village of` before the name, and `city`, `town`, `village` or `CDP` after it. The name is tried
+  with these words first, so `Grove City` stays Grove City
+
+Anything else, such as a misspelling, is no match (`None`). `close_place_names` then lists names that look alike, for a
+message. A name that fits two of NREL's is an error.
+
 **The tract list** is a CSV file with one row per tract code. Other columns are allowed and not used.
 
 | Column | Meaning |
@@ -188,7 +199,7 @@ To add a warning, add an entry to `src/microgrid/reference/warnings.yaml`:
 
 ```yaml
   - id: comstock-va-richmond-building-count
-    scope: {product: comstock, state: VA, county: "51760", measure: weight}
+    scope: {product: comstock, state: VA, county: "51760", measure: [weight, floor_area]}
     text: >-
       What is wrong, in words a non-expert can follow.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
@@ -201,11 +212,21 @@ To add a warning, add an entry to `src/microgrid/reference/warnings.yaml`:
 | `scope` | What the warning applies to. `product` (`resstock` or `comstock`) and `state` (two letters) are required |
 | `scope: county` | Optional. Five digits, in quotes |
 | `scope: building_use` | Optional. A value of `building_use` in the [ontology](./ontology.md), such as `health_care` |
-| `scope: measure` | Optional. The figure affected: `weight` (the count of buildings or homes), `floor_area`, `annual_energy`, or one energy figure such as `annual_energy.electricity.total` |
+| `scope: measure` | Optional. The figure affected: `weight` (the count of buildings or homes), `floor_area`, `annual_energy`, or one energy figure such as `annual_energy.electricity.total`. One of these, or a list of them |
 | `text` | The warning shown to the reader. Say only what the evidence supports |
 | `evidence` | The document in this repository, and the heading of the section that shows it |
 | `added` | The date |
 
 The tests in `tests/reference/test_data_warnings.py` list the shipped warnings and check that each evidence section exists,
-so update them too. `health_care` covers outpatient clinics as well as hospitals, so the Pennsylvania hospital warning also
+so update them too.
+
+**The scope decides which figures a report marks**, and nothing else does. A figure is marked if the warning is about
+any part of what it covers or is worked out from:
+
+- energy per ft2 is worked out from floor area too, and energy per home from the count of homes
+- a share is also worked out from the total of all groups
+- a total, or a group in a table by something else than building use, can include the building use the warning names
+
+A warning without `measure` marks every figure of the product. `warning.touches(building_use, measure)` answers this for
+one measure. `health_care` covers outpatient clinics as well as hospitals, so the Pennsylvania hospital warning also
 appears on figures for clinics.

@@ -64,10 +64,17 @@ The marks in the other tables:
 - **1,960 (1,910 to 2,020)**: the figure and its range. The range shows only how far the figure could move if NREL had
   simulated other buildings. It is not the accuracy of the figure.
 - **(no range)**, **(fixed)**, **[few models]**, **[too narrow]**: explained in section 2 and listed in section 6.
-- **Homes** are counted by the census. The energy totals are for NREL's own count, which can differ by a few percent.
+- **[warning 1]**: the figure has a known problem, or part of what it covers has. The warning of that number is in
+  section 2, and again at the top of the section on homes or commercial buildings. Which figures are marked follows from
+  the scope of the warning in `warnings.yaml` ([`reference-data.md`](../reference/reference-data.md), section "Warnings").
+- **Energy** is electricity and gas only, except in the tables "energy by fuel" in sections 3 and 4. They give the total
+  of every fuel NREL has, and NREL's own total of them all. NREL gives no energy for homes heated with wood.
+- **Homes** are counted by the census. The energy totals are for NREL's own count, which can differ by a few percent,
+  so do not divide them by the census count. The summary shows both counts, and NREL's electricity per home.
   With `--scale-homes-to-census`, the energy totals of homes and their ranges are multiplied by the census count divided
   by NREL's. Every table this changes is marked SCALED. In the JSON file, `summaries` still holds NREL's own figures.
-- **Commercial buildings** lead with floor area, because the building count is less reliable. Only some kinds of building
+- **Commercial buildings** lead with floor area, because the building count is less reliable. Where a warning is about
+  floor area, as in Richmond, the report says so. Only some kinds of building
   are in NREL's table.
 
 ## How a place is found in the tables
@@ -78,9 +85,18 @@ The marks in the other tables:
 | County or counties | County code | County code |
 | City or town with a tract list | The city's name | The tracts in the list, with the codes of both censuses |
 
-For a city, `name` in `places.yaml` must be written as `Cleveland, OH`. NREL names only larger places. If it does not name
-yours, the homes section covers the whole county, and the report says so with the word CAUTION in sections 1, 2, 3 and 5.
-The census count is then the county's too, so that like is compared with like.
+For a city, write `name` in `places.yaml` as NREL writes it: `Cleveland, OH`. What happens with another name:
+
+- **It differs only in form** (`City of Cleveland`, `cleveland, ohio`, no state): the city is found, and the report says
+  under which name. [`reference-data.md`](../reference/reference-data.md), section "Places", lists the differences that
+  are forgiven.
+- **It fits two names NREL has:** the report is refused, and the error lists them.
+- **NREL has no such name.** Either it does not name your city, because it names only larger places, or the name is
+  misspelt. The homes section then covers the whole county, and the census count is the county's too, so that like is
+  compared with like. The report says so, and lists the closest names NREL has in the state. If one of them is your
+  city, correct `places.yaml` and run the report again.
+
+In the first and last cases the word CAUTION is in sections 1, 2, 3 and 5.
 
 ## For programmers
 
@@ -93,8 +109,9 @@ report.data["sections"]          # the same, as titled sections of text, list an
 report.data["summaries"]         # every summary it is made from, unrounded
 report.data["utility_sales"]     # the state's totals, sales and shares; "unavailable" says why there are none
 report.data["withheld"]          # figures without a range, and marked figures
+report.data["warnings"]          # the data warnings; warning 1 is the first
 ```
 
 A figure in a table is a dictionary: `text` as shown, `value`, `low` and `high` unrounded, and `source`, which names the
-summary it comes from. The package `microgrid.reports` works out no figure of its own except the ratio of the two home
+summary it comes from. `data_warnings` holds the numbers of the warnings about it, if any. The package `microgrid.reports` works out no figure of its own except the ratio of the two home
 counts, the scaling by it, and the state's totals divided by utility sales.
