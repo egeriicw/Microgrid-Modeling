@@ -3,23 +3,26 @@
 version: 1
 warnings:
   - id: comstock-va-richmond-building-count
-    scope: {product: comstock, state: VA, county: "51760", measure: weight}
+    scope: {product: comstock, state: VA, county: "51760", measure: [weight, floor_area]}
     text: >-
       The number of commercial buildings NREL's ComStock gives for Richmond, Virginia is not believable. It has 14,148
       commercial buildings where the census counts 6,260 business sites. That is 2.3 buildings per site, against a
       middle value of 0.64, and the highest of the 148 counties compared. The error is in NREL's weights, not in this
-      project's import. It distorts the building count much more than the energy.
+      project's import. It distorts the building count much more than the energy. Richmond's commercial floor area per
+      resident is also the highest of the 148 (815 square feet, against a middle value of 185), so read floor area with
+      care too.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
     added: 2026-12-24
 
   - id: comstock-pa-hospital-floor-area
-    scope: {product: comstock, state: PA, building_use: health_care, measure: floor_area}
+    scope: {product: comstock, state: PA, building_use: health_care, measure: [floor_area, annual_energy]}
     text: >-
       The hospital floor area NREL's ComStock gives for Pennsylvania is not believable. It has 237 million square feet
       of hospitals, which is 86% of what the federal survey of commercial buildings (CBECS) gives to New Jersey, New
       York and Pennsylvania together, for 31% of the people. Hospitals are 17% of Pennsylvania's modelled commercial
       electricity, against 3-4% in the other places checked. This probably accounts for Pennsylvania's commercial
-      total being on the high side.
+      total being on the high side. In this report it affects the health care row and the commercial totals, and with
+      them shares of the total and the groups of other tables, which can include hospitals.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
     added: 2026-12-24
 

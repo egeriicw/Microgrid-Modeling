@@ -37,10 +37,16 @@ class DataWarning:
     state: str
     county: str | None
     building_use: str | None
-    measure: str | None
+    measures: tuple[str, ...] | None
     text: str
     evidence: Evidence
     added: datetime.date
+
+    def touches(self, building_use: str | None = None, measure: str | None = None) -> bool:
+        """Whether a figure on this use and measure is affected. None means the figure is not limited in that way."""
+        return (None in (self.building_use, building_use) or self.building_use == building_use) and (
+            self.measures is None or measure is None or any(_overlap(m, measure) for m in self.measures)
+        )
 
 
 def load_warnings(path: Path | None = None) -> tuple[DataWarning, ...]:
@@ -73,8 +79,7 @@ def warnings_for(
         for w in (_shipped() if register is None else register)
         if (w.product, w.state) == (product, state)
         and (None in (w.county, county) or w.county == county)
-        and (None in (w.building_use, building_use) or w.building_use == building_use)
-        and (w.measure is None or measure is None or _overlap(w.measure, measure))
+        and w.touches(building_use, measure)
     ]
 
 
@@ -125,13 +130,24 @@ def _warning(raw: Any, where: str, ontology: Ontology, seen: set[str]) -> DataWa
     name = identifier(entry["id"], f"{where}: id", seen)
     optional = ("county", "building_use", "measure")
     scope = mapping(entry["scope"], f"{where}: scope", ("product", "state"), optional)
+    measures = _read_measures(scope.pop("measure"), f"{where}: scope: measure") if "measure" in scope else None
     scope = {k: text(v, f"{where}: scope: {k}") for k, v in scope.items()}
-    product, state = scope["product"], scope["state"]
-    county, use, measure = (scope.get(k) for k in optional)
-    _check_scope(product, state, county, use, measure, ontology, f"{where}: scope")
+    product, state, county, use = scope["product"], scope["state"], scope.get("county"), scope.get("building_use")
+    for measure in measures or (None,):
+        _check_scope(product, state, county, use, measure, ontology, f"{where}: scope")
     evidence, added = read_evidence(entry["evidence"], where), read_added(entry["added"], where)
     plain = text(entry["text"], f"{where}: text")
-    return DataWarning(name, product, state, county, use, measure, plain, evidence, added)
+    return DataWarning(name, product, state, county, use, measures, plain, evidence, added)
+
+
+def _read_measures(raw: Any, where: str) -> tuple[str, ...]:
+    """One measure, or a list of them."""
+    if raw == []:
+        raise ReferenceDataError(f"{where}: must name at least one measure, or be left out")
+    measures = tuple(text(m, where) for m in (raw if isinstance(raw, list) else [raw]))
+    if len(set(measures)) < len(measures):
+        raise ReferenceDataError(f"{where}: names a measure twice")
+    return measures
 
 
 def read_evidence(raw: Any, where: str) -> Evidence:

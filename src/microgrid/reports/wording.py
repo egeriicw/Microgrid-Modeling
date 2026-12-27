@@ -25,10 +25,60 @@ MARKS = (
     "[too narrow]: part of the figure rests on models that had no other, or only one or two others, to be exchanged "
     "with, so the true range is wider than the one shown.",
 )
+WARNED = (
+    "[warning 1]: the figure has a known problem, or part of what it covers has. The number is that of the warning "
+    "below."
+)
+WARNED_HEADLINE = (
+    "WARNING: some figures in this report have a known problem. They are marked, such as [warning 1]. See the warnings "
+    "in section 2 before you use them."
+)
+SUMMARY = (
+    "This report describes the buildings of {name} and the electricity and gas they use in a year: its homes, and the "
+    "kinds of commercial building that NREL models. The energy figures come from computer models of buildings, not "
+    "from meters. Read section 2 before using any of them."
+)
+ONE_FUEL = (
+    "The energy in this table is electricity only. The buildings also use gas and other fuels: see the tables of "
+    "energy by fuel in sections 3 and 4."
+)
+TWO_FUELS = (
+    "The energy in this table is electricity and gas only, which is not all the energy the buildings use. Other fuels "
+    "are in the table of energy by fuel in this section."
+)
+OTHER_FUELS = (
+    "Except in two tables, only electricity and gas are given. Fuel oil, propane, and heating or cooling bought from a "
+    "district plant are left out, so those figures are not all the energy the buildings use. The two tables, energy by "
+    "fuel in sections 3 and 4, give each fuel's total. Wood is missing from the whole report: NREL gives no energy for "
+    "homes heated with wood."
+)
+FUELS_HOMES = (
+    "NREL gives no energy for wood, for the fuels it calls other, or for heat that homes buy from a district plant. So "
+    "All fuels is too low where homes use them."
+)
+ALL_FUELS = "All fuels is NREL's own total of the fuels it gives, not a sum made for this report."
+HOMES_BEHIND_ENERGY = (
+    "Home electricity is for NREL's count of homes ({n}), not the census count. Do not divide one by the other; energy "
+    "per home is beside it, and in section 3."
+)
+COUNTS_TOO_NARROW = "The ranges on Buildings can be much too narrow, above all for retail and lodging. "
+COMPARE_BY_AREA = "Use floor area to compare sizes."
+COMPARE_BY_WARNED_AREA = (
+    "Floor area is the better way to compare sizes, but here there is a warning about it ({which})."
+)
+# Notes of ``stock`` about something this report does not show: a column of its own table, and the floor area of homes.
+NOT_ABOUT_THE_REPORT = {
+    "homes": ("Models carrying the figure:", "floor_area is a representative value"),
+    "commercial": ("Models carrying the figure:",),
+}
+# In the ontology's definition of a heat pump, but advice to a programmer.
+NOT_FOR_READERS = " Use annual_energy by fuel to tell them apart."
 WORDS = (
     "Model: one example building or home that NREL simulated.",
     "Weight: how many real homes or buildings a model stands for.",
     "kWh: kilowatt-hour, a unit of energy. One GWh (gigawatt-hour) is a million kWh. Gas is given in the same unit.",
+    "To compare gas with a bill: one therm is about 29.3 kWh.",
+    "Multifamily 2 to 4: a building of two to four homes. Multifamily 5 plus: five or more.",
     "ft2: square feet.",
     "amy2018: NREL's name for the actual weather of 2018.",
     "Census tract: a small area of a few thousand people.",
@@ -76,15 +126,21 @@ COMSTOCK_COVERAGE = (
     "shops, stand-alone laboratories or vacant buildings, so the real totals of a place include buildings that are "
     f"not here ({OUTSIDE_CHECKS}, section 8)."
 )
-FLOOR_AREA_LEADS = (
-    "Floor area is the more reliable measure of size. NREL set it first for each census tract, building type and size, "
-    "and then chose models to fill it. Read the building count with caution: the same floor area can be many small "
-    "buildings or a few large ones, and its range shows only that."
+AREA_LEADS = "Floor area is the more reliable measure of size. "
+WARNED_AREA_LEADS = (
+    "Floor area is usually a more reliable measure of size than the building count, but here there is a warning "
+    "about it ({which}, above), so read both with care. "
+)
+HOW_AREA_WAS_SET = (
+    "NREL set it first for each census tract, building type and size, and then chose models to fill it. Read the "
+    "building count with caution: the same floor area can be many small buildings or a few large ones, and its range "
+    "shows only that."
 )
 CENSUS_COUNT = (
     "The number of homes is the census's count (American Community Survey, {period}), a survey estimate that includes "
     "homes nobody lives in. NREL's own count is beside it. NREL shares out a national total by an older survey, so its "
-    "count can be several percent off for a place."
+    "count can be several percent off for a place. The census count depends on the survey years chosen: DC has 315,176 "
+    "homes in 2015-2019 and 344,306 in 2017-2021."
 )
 NOT_SCALED = (
     "The energy totals below are NREL's, for NREL's count of homes. They are not rescaled to the census count. Shares "

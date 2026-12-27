@@ -33,7 +33,7 @@ def _vintage(value: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m microgrid.reports", description="Reports on a place.")
     stock = ap.add_subparsers(dest="report", required=True).add_parser(
-        "stock", help="the homes and commercial buildings of a place, and the energy they use"
+        "stock", help="the homes and commercial buildings of a place, and the electricity and gas they use"
     )
     where = stock.add_mutually_exclusive_group(required=True)
     where.add_argument("--place", help="key of a place in outside/places.yaml under the data root")

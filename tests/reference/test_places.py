@@ -5,7 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from microgrid.reference import MissingFileError, Place, ReferenceDataError, load_places, tracts_for
+from microgrid.reference import (
+    MissingFileError,
+    Place,
+    ReferenceDataError,
+    close_place_names,
+    find_place_name,
+    load_places,
+    tracts_for,
+)
 from tests.reference.helpers import PAIRS, write_city, write_places, write_relationship
 
 DOC = Path(__file__).parents[2] / "docs/reference/reference-data.md"
@@ -125,3 +133,49 @@ def test_the_example_in_the_documentation_loads(tmp_path):
         ("39035",),
     }
     assert places["cleveland"].tract_file == "outside/cleveland_tracts.csv"
+
+
+# --- a city's name as NREL writes it ---------------------------------------------------------------------------------
+
+OHIO = ["Cleveland, OH", "Cleveland Heights, OH", "Grove City, OH", "Delaware, OH", "Newark, OH", "Parma, OH"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["Cleveland, OH", "cleveland, oh", "CLEVELAND,OH", " Cleveland  ,  OH ", "Cleveland", "Cleveland OH"]
+    + ["Cleveland, Ohio", "OH, Cleveland", "City of Cleveland", "City of Cleveland, OH", "Cleveland city, Ohio"],
+)
+def test_a_name_that_differs_only_in_form_is_found(written):
+    assert find_place_name(written, "OH", OHIO) == "Cleveland, OH"
+
+
+@pytest.mark.parametrize(
+    "written, state, known, found",
+    [
+        ("Grove City", "OH", OHIO, "Grove City, OH"),  # its "City" is part of the name
+        ("Grove City city, Ohio", "OH", OHIO, "Grove City, OH"),
+        ("Cleveland-Heights", "OH", OHIO, "Cleveland Heights, OH"),
+        ("St Louis, MO", "MO", ["St. Louis, MO"], "St. Louis, MO"),
+        ("Washington, D.C.", "DC", ["Washington, DC"], "Washington, DC"),
+        ("New York", "NY", ["New York, NY"], "New York, NY"),
+    ],
+)
+def test_more_differences_in_form(written, state, known, found):
+    assert find_place_name(written, state, known) == found
+
+
+@pytest.mark.parametrize(
+    "written", ["Grove, OH", "East Cleveland, OH", "Clevland, OH", "Cleveland, TN", "Delaware County, OH", "Ohio", ""]
+)
+def test_another_place_or_a_misspelling_is_never_matched(written):
+    assert find_place_name(written, "OH", OHIO) is None
+
+
+def test_a_name_that_fits_two_is_refused_with_both():
+    with pytest.raises(ReferenceDataError, match=r"St Paul, MN.*St\. Paul, MN"):
+        find_place_name("st paul", "MN", ["St. Paul, MN", "St Paul, MN"])
+
+
+def test_close_names_are_listed_the_closest_first():
+    assert close_place_names("Clevland", "OH", OHIO)[0] == "Cleveland, OH"
+    assert close_place_names("Zzyzx, OH", "OH", OHIO) == []

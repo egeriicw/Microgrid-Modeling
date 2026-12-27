@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from microgrid.reference import (
 )
 from microgrid.reports import wording
 from microgrid.reports.document import Block, table, text
-from microgrid.reports.figures import figure_cell, round_together
+from microgrid.reports.figures import figure_cell, mark_warnings, round_together
 from microgrid.stock import StockTable, summarize
 from microgrid.stock.summary import MIN_RESAMPLES
 
@@ -76,8 +77,17 @@ def compare_with_sales(root: Path, state: str, tables: dict[str, StockTable], on
     return SalesComparison(state, sales, None, tuple(rows), tuple(benchmarks.values()))
 
 
-def sales_blocks(found: SalesComparison, name: str, *, place: bool, whole: bool, scaled: bool) -> list[Block]:
-    """What section 2 says about the gap. ``place``: not a state report. ``whole``: the place is all of the state."""
+def sales_blocks(
+    found: SalesComparison,
+    name: str,
+    *,
+    place: bool,
+    whole: bool,
+    scaled: bool,
+    warned: Callable[[str, str], Sequence[int]] = lambda part, measure: (),
+) -> list[Block]:
+    """What section 2 says about the gap. ``place``: not a state report. ``whole``: the place is all of the state.
+    ``warned``: the numbers of the report's data warnings about the total of a measure."""
     state = state_name(found.state)
     checked = found.state in wording.CHECKED_STATES
     if found.sales is None:
@@ -100,18 +110,20 @@ def sales_blocks(found: SalesComparison, name: str, *, place: bool, whole: bool,
     notes = [wording.SALES_DIVISION, wording.SALES_EXPECTED.format(noise=noise, evidence=evidence)]
     if scaled:
         notes.append(wording.SALES_NOT_SCALED)
+    rows = [
+        _row(i, r, warned(PARTS[r["sector"]], f"annual_energy.{r['fuel']}.total")) for i, r in enumerate(found.rows)
+    ]
     title = f"{state} (whole state): NREL's totals and what utilities sold, {YEAR}"
-    return [*blocks, table(title, columns, [_row(i, r) for i, r in enumerate(found.rows)], notes)]
+    return [*blocks, table(title, columns, rows, notes)]
 
 
-def _row(number: int, row: dict[str, Any]) -> list[Any]:
+def _row(number: int, row: dict[str, Any], warnings: Sequence[int]) -> list[Any]:
     def cell(figure: str, shown: str, unit: str) -> dict[str, Any]:
         source = {"part": "utility_sales", "row": number, "figure": figure}
         unit_of_value = "kWh" if unit == "GWh" else "kWh modelled per kWh sold"
-        return {"text": shown, "value": row[figure], "low": None, "high": None, "unit_of_value": unit_of_value} | {
-            "unit": unit,
-            "source": source,
-        }
+        made = {"text": shown, "value": row[figure], "low": None, "high": None, "unit_of_value": unit_of_value}
+        nrels = figure in ("model_kwh", "model_over_sales")
+        return mark_warnings(made | {"unit": unit, "source": source}, warnings if nrels else ())
 
     out: list[Any] = [SHOWN[row["sector"]], SHOWN[row["fuel"]]]
     out += [cell(f, round_together(row[f] / 1e6)[0], "GWh") for f in ("model_kwh", "sales_kwh")]

@@ -5,7 +5,10 @@ The places themselves are data, in ``outside/places.yaml`` under the data root (
 
 from __future__ import annotations
 
+import difflib
 import re
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,7 +18,7 @@ import pandas as pd
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.reference.errors import ReferenceDataError
 from microgrid.reference.files import need
-from microgrid.reference.states import state_of
+from microgrid.reference.states import state_name, state_of
 from microgrid.reference.strict import identifier, mapping, read_entries, text
 from microgrid.reference.tracts import TractLists, all_tract_codes, check_tract_codes
 
@@ -74,6 +77,53 @@ def _code(raw: Any, digits: int, words: str, where: str) -> str:
         raise ReferenceDataError(f"{where}: a code must be {words} in quotes, got {raw!r}")
     state_of(raw)
     return raw
+
+
+def find_place_name(name: str, state: str, known: Iterable[str]) -> str | None:
+    """The name among ``known`` that is ``name``, or differs from it only in form. None if there is none.
+
+    ``known`` are written as NREL writes them: "Cleveland, OH". Differences in form are capitals, accents, full stops,
+    apostrophes, hyphens and spaces; the state left out, spelled out or put first; and "City of", or "city" after the
+    name (also town, village and CDP). A name that is in ``known`` without its "city" ("Grove City") is not shortened.
+    Nothing else is forgiven, so another town with a similar name never matches.
+    """
+    known = sorted(set(known))
+    if name in known:
+        return name
+    by_plain: dict[str, list[str]] = {}
+    for k in known:
+        by_plain.setdefault(_bare(k, state), []).append(k)
+    bare = _bare(name, state)
+    for form in (_plain(name), bare, re.sub(r"^(city|town|village) of | (city|town|village|cdp)$", "", bare)):
+        found = by_plain.get(form, [])
+        if len(found) > 1:
+            raise ReferenceDataError(f"{name!r} could be any of {found}; write it in {PLACES_FILE} as one of them")
+        if found:
+            return found[0]
+    return None
+
+
+def close_place_names(name: str, state: str, known: Iterable[str]) -> list[str]:
+    """Names in ``known`` that look like ``name``, the closest first; for a message, never for a match."""
+    by_plain = {_bare(k, state): k for k in sorted(set(known))}
+    return [by_plain[b] for b in difflib.get_close_matches(_bare(name, state), by_plain, n=5)]
+
+
+def _plain(name: str) -> str:
+    letters = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[,-]", " ", re.sub(r"[.'\u2019]", "", letters)).casefold().split())
+
+
+def _bare(name: str, state: str) -> str:
+    """``name`` in plain form without its state."""
+    first, comma, rest = name.partition(",")
+    if comma and _plain(first) == state.casefold():
+        return _plain(rest)
+    plain = _plain(name)
+    for ending in (state, state_name(state)):
+        if plain.endswith(f" {_plain(ending)}"):
+            return plain.removesuffix(f" {_plain(ending)}")
+    return plain
 
 
 def tracts_for(place: Place, data_root: Path) -> TractLists:

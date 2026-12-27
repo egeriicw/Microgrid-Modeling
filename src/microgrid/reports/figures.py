@@ -7,6 +7,7 @@ A figure cell is a dictionary, ready for JSON: ``text`` as shown; ``value``, ``l
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import pandas as pd
@@ -18,8 +19,8 @@ from microgrid.stock.summary import SAMPLING_ONLY, SHARES
 ROUNDING_RULE = (
     "Figures are rounded to three significant digits, or to fewer where the range is wide: the last digit shown is "
     "never finer than the second digit of the range's width. A figure without a range is rounded to two. Census "
-    "counts, NREL's count of homes, and numbers of rows and models are whole numbers. The JSON file beside this report "
-    "has every figure unrounded."
+    "counts, NREL's count of homes, and numbers of rows and models are whole numbers. The ratio of the two home counts "
+    "has three digits. The JSON file beside this report has every figure unrounded."
 )
 # (unit in the summary, whether the figure is a total) -> (unit shown, how many of the former make one of the latter)
 _SHOWN: dict[tuple[str, bool], tuple[str, float]] = {
@@ -46,9 +47,16 @@ def round_together(value: float, *ends: float, digits: int = 3) -> tuple[str, ..
 
 
 def figure_cell(
-    summary: Summary, part: str, figure: str, measure: str | None, group: str | None = None, factor: float | None = None
+    summary: Summary,
+    part: str,
+    figure: str,
+    measure: str | None,
+    group: str | None = None,
+    factor: float | None = None,
+    words: str = "",
 ) -> dict[str, Any]:
-    """One figure of ``summary``. ``part`` names the summary's half of the report. ``factor`` multiplies it."""
+    """One figure of ``summary``. ``part`` names the summary's half of the report. ``factor`` multiplies it. ``words``
+    are shown after the figure and before its marks."""
     row = _find(summary, figure, measure, group)
     by = summary.by[0] if summary.by else None
     source = {"part": part, "by": by, "group": group, "figure": figure, "measure": measure}
@@ -61,7 +69,7 @@ def figure_cell(
     whole = group is None or group == _whole(summary)
     marks = [] if figure in SHARES and whole else _marks(row, summary)
     cell: dict[str, Any] = {
-        "text": _text(values, unit, divisor, _is_fixed(row, summary), [m["kind"] for m in marks]),
+        "text": _text(values, unit, divisor, _is_fixed(row, summary), [m["kind"] for m in marks], words),
         **values,
         "unit_of_value": str(row["unit"]),
         "unit": unit,
@@ -73,6 +81,26 @@ def figure_cell(
     if factor is not None:
         cell["scaled_by"] = factor
     return cell
+
+
+def measures_behind(figure: str, measure: str | None) -> set[str]:
+    """The measures that a figure is worked out from, as the register of data warnings names them."""
+    if figure in ("count", "share_of_count"):
+        return {"weight"}
+    assert measure is not None
+    own = "annual_energy" if measure.startswith("annual_energy.all_fuels.") else measure  # the sum of every fuel
+    return {own} | {"mean": {"weight"}, "per_floor_area": {"floor_area"}}.get(figure, set())
+
+
+def mark_warnings(cell: dict[str, Any], numbers: Sequence[int]) -> dict[str, Any]:
+    """The cell with a mark that points to the data warnings of those numbers in section 2."""
+    if not numbers:
+        return cell
+    return cell | {"text": f"{cell['text']} [{warning_words(numbers)}]", "data_warnings": list(numbers)}
+
+
+def warning_words(numbers: Sequence[int]) -> str:
+    return f"warning{'s' if len(numbers) > 1 else ''} {', '.join(map(str, numbers))}"
 
 
 def models_in(summary: Summary, group: str | None = None) -> int:
@@ -116,16 +144,17 @@ def _is_fixed(row: pd.Series, summary: Summary) -> bool:
     return "held_fixed" in summary.method and fixed_by_allocation(row)
 
 
-def _text(values: dict[str, float | None], unit: str, divisor: float, fixed: bool, kinds: list[str]) -> str:
+def _text(values: dict[str, float | None], unit: str, divisor: float, fixed: bool, kinds: list[str], words: str) -> str:
     value, low, high = (values[k] for k in ("value", "low", "high"))
     if value is None:
         return "undefined"
     sign = "%" if unit == "%" else ""
     if low is None or high is None:
-        return f"{round_together(value / divisor, digits=2)[0]}{sign} (no range)"  # says enough; section 6 has the rest
+        # "no range" says enough; section 6 has the rest.
+        return f"{round_together(value / divisor, digits=2)[0]}{sign} (no range){words}"
     elif fixed:
         text = f"{round_together(value / divisor)[0]}{sign} (fixed)"
     else:
         shown = [x + sign for x in round_together(value / divisor, low / divisor, high / divisor)]
         text = "{} ({} to {})".format(*shown)
-    return text + "".join(f" [{k}]" for k in kinds)
+    return text + words + "".join(f" [{k}]" for k in kinds)

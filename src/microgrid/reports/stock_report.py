@@ -11,8 +11,11 @@ from typing import Any
 
 from microgrid.ontology import Ontology, load_ontology
 from microgrid.reference import (
+    DataWarning,
     HousingUnits,
     Place,
+    close_place_names,
+    find_place_name,
     housing_units,
     load_places,
     match_tracts,
@@ -24,7 +27,15 @@ from microgrid.reference.states import STATE_FIPS, state_of
 from microgrid.reports import wording
 from microgrid.reports.document import Block, bullets, render, table, text
 from microgrid.reports.errors import ReportError
-from microgrid.reports.figures import ROUNDING_RULE, figure_cell, models_in, round_together
+from microgrid.reports.figures import (
+    ROUNDING_RULE,
+    figure_cell,
+    mark_warnings,
+    measures_behind,
+    models_in,
+    round_together,
+    warning_words,
+)
 from microgrid.reports.sales import YEAR as SALES_YEAR
 from microgrid.reports.sales import SalesComparison, compare_with_sales, sales_blocks
 from microgrid.stock import (
@@ -48,6 +59,13 @@ WEATHER = "amy2018"
 NAMES = {"homes": "Homes", "commercial": "Commercial buildings"}
 _AREA, _ELEC, _GAS = "floor_area", "annual_energy.electricity.total", "annual_energy.natural_gas.total"
 MEASURES = {"homes": (_ELEC, _GAS), "commercial": (_AREA, _ELEC, _GAS)}
+# Every fuel that NREL gives a total for, and its own total of them. Shown once per part, for all buildings together.
+FUELS = {
+    "homes": ("electricity", "natural_gas", "fuel_oil", "propane", "all_fuels"),
+    "commercial": ("electricity", "natural_gas", "fuel_oil", "propane", "district_heating", "district_cooling")
+    + ("other", "all_fuels"),
+}
+BY_FUEL = "fuels"  # the key of that summary, beside None and the groupings
 GROUPINGS = {
     "homes": ("building_use", "vintage", "heating_fuel", "heating_system", "tenure"),
     "commercial": ("building_use", "vintage", "heating_fuel", "heating_system"),
@@ -129,19 +147,21 @@ def build_stock_report(
             by: summarize(chosen.stock, by=[by] if by else [], measures=MEASURES[part], ontology=ontology, **options)
             for by in (None, *GROUPINGS[part])
         }
+        | {BY_FUEL: summarize(chosen.stock, measures=_fuel_totals(part), ontology=ontology, **options)}
         for part, chosen in selected.items()
     }
     census = _census(root, state, where, counted, census_vintage, summaries["homes"][None])
-    warnings = {
+    found = {
         w.id: w
         for product, _ in RELEASES.values()
         for county in counties or (None,)
         for w in warnings_for(product, state, county=county)
     }
+    warnings = tuple(found.values())
     name = where.name if where else _whole(state)
     sales = compare_with_sales(root, state, tables, ontology)
     whole = all(len(s.stock.table) == s.whole_rows for s in selected.values())
-    maker = _Maker(ontology, summaries, census, scale_homes_to_census)
+    maker = _Maker(ontology, summaries, census, scale_homes_to_census, warnings)
     homes, commercial = maker.part("homes"), maker.part("commercial")
     withheld = maker.withheld()
     cautions = list(dict.fromkeys(c for s in selected.values() for c in s.cautions))
@@ -153,11 +173,7 @@ def build_stock_report(
         {
             "title": "1. Summary",
             "blocks": [
-                text(
-                    f"This report describes the buildings of {name} and the energy they use in a year: its homes, and "
-                    "the kinds of commercial building that NREL models. The energy figures come from computer models "
-                    "of buildings, not from meters. Read section 2 before using any of them."
-                ),
+                text(wording.SUMMARY.format(name=name)),
                 *home_cautions,
                 maker.headline(),
             ],
@@ -166,11 +182,19 @@ def build_stock_report(
             "title": "2. Read this first",
             "blocks": [
                 text(wording.WHAT_THE_NUMBERS_ARE),
+                text(wording.OTHER_FUELS),
                 text(wording.WHAT_A_RANGE_MEANS),
                 text("Marks used in the tables:"),
-                bullets(wording.MARKS),
-                *sales_blocks(sales, name, place=where is not None, whole=whole, scaled=scale_homes_to_census),
-                *_warnings_blocks(list(warnings.values()), name),
+                bullets([*wording.MARKS, *([wording.WARNED] if warnings else [])]),
+                *sales_blocks(
+                    sales,
+                    name,
+                    place=where is not None,
+                    whole=whole,
+                    scaled=scale_homes_to_census,
+                    warned=lambda part, measure: maker.warned(part, None, "total", measure, None),
+                ),
+                *_warnings_blocks(warnings, name),
                 *[text(c) for c in cautions],
                 *[text(f"{NAMES[p]}: {note}") for p, s in selected.items() for note in s.stock.provenance.notes()],
                 text(ROUNDING_RULE),
@@ -181,7 +205,7 @@ def build_stock_report(
         {"title": "3. Homes", "blocks": [*home_cautions, *homes]},
         {
             "title": "4. Commercial buildings",
-            "blocks": [text(wording.COMSTOCK_COVERAGE), text(wording.FLOOR_AREA_LEADS), *commercial],
+            "blocks": commercial,
         },
         {"title": "5. How the place was selected", "blocks": _selection_blocks(selected, summaries, cautions)},
         {"title": "6. Figures without a range, and marked figures", "blocks": _withheld_blocks(withheld, maker)},
@@ -200,7 +224,7 @@ def build_stock_report(
         | {"census_place": where.census_place if where else None},
         "options": {"census_vintage": census_vintage, "scale_homes_to_census": scale_homes_to_census, **options},
         "sections": sections,
-        "warnings": [asdict(w) | {"added": w.added.isoformat()} for w in warnings.values()],
+        "warnings": [asdict(w) | {"added": w.added.isoformat()} for w in warnings],
         "census": asdict(census.units)
         | {"period": census.units.period, "area": census.area, "place_total": census.place_total}
         | {"nrel_count": census.nrel_count, "ratio": census.ratio},
@@ -284,24 +308,37 @@ def _select(
 def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -> tuple[_Selected, Place]:
     """The homes ResStock puts in the city, or in its counties if it does not name the city."""
     rows, listed = len(stock.table), ", ".join(counties)
-    named = stock.table["location_place"].isin([where.name])
-    if not named.any():
+    state, known = stock.provenance.state, stock.table["location_place"].dropna().astype(str).unique()
+    name = find_place_name(where.name, state, known)
+    if name is None:
+        close = close_place_names(where.name, state, known)
         caution = (
-            f"CAUTION: ResStock does not name {where.name}, so every figure on homes is for all of census county "
-            f"{listed}, not for the city alone. Commercial figures are for the city."
+            f"CAUTION: ResStock has no homes under the name {where.name}. Either NREL does not name this city, or the "
+            "name in outside/places.yaml is not written as NREL writes it (such as Cleveland, OH). So every figure on "
+            f"homes is for all of census county {listed}, not for the city alone. Commercial figures are for the city. "
+        ) + (
+            f"The closest names NREL has in {state_name(state)}: {'; '.join(close)}."
+            if close
+            else f"No name that NREL has in {state_name(state)} is close to it."
         )
         how = f"by county: census county {listed}, because ResStock has no homes under the name {where.name}"
         area = Place(where.key, f"census county {listed}", counties=counties)
         return _Selected(stock.in_counties(counties), rows, how, (caution,)), area
-    chosen = stock.subset(named, f"only homes in the city or town {where.name}", kind="place")
+    named = stock.table["location_place"].isin([name])
+    chosen = stock.subset(named, f"only homes in the city or town {name}", kind="place")
     elsewhere = sorted(set(chosen.table["location_county"].astype(object)) - set(counties))
     cautions: tuple[str, ...] = ()
-    if elsewhere:
+    if name != where.name:
         cautions = (
-            f"CAUTION: ResStock has homes under the name {where.name} in census county {', '.join(elsewhere)}, where "
+            f"CAUTION: NREL does not write this city's name as {where.name}. The homes are those it has under {name}, "
+            "a name that differs only in form. If that is another city, correct the name in outside/places.yaml.",
+        )
+    if elsewhere:
+        cautions += (
+            f"CAUTION: ResStock has homes under the name {name} in census county {', '.join(elsewhere)}, where "
             "the city's tract list has no tract. Two places in a state can share a name. These homes are included.",
         )
-    return _Selected(chosen, rows, f"by city name: the homes ResStock places in {where.name}", cautions), where
+    return _Selected(chosen, rows, f"by city name: the homes ResStock places in {name}", cautions), where
 
 
 def _census(
@@ -322,23 +359,71 @@ class _Maker:
     """Makes the tables, and keeps the figures shown so that those without a range can be listed."""
 
     def __init__(
-        self, ontology: Ontology, summaries: dict[str, dict[str | None, Summary]], census: _Census, scaled: bool
+        self,
+        ontology: Ontology,
+        summaries: dict[str, dict[str | None, Summary]],
+        census: _Census,
+        scaled: bool,
+        warnings: Sequence[DataWarning] = (),
     ) -> None:
+        self.warnings = warnings
         self.ontology, self.summaries, self.census = ontology, summaries, census
         self.factor = census.ratio if scaled else None
         self.shown: list[dict[str, Any]] = []
 
     def headline(self) -> Block:
+        nrel_count = self._census_cell("nrel_count", " homes")
+        per_home = self._cell("homes", None, "mean", _ELEC, None, " kWh per home")
         rows: list[list[Any]] = [
-            [f"Homes, by the census, {self.census.units.period}", self._census_cell("total")],
-            ["Home electricity, GWh a year", self._cell("homes", None, "total", _ELEC, None)],
-            ["Commercial floor area, million ft2", self._cell("commercial", None, "total", _AREA, None)],
-            ["Commercial electricity, GWh a year", self._cell("commercial", None, "total", _ELEC, None)],
+            [f"Homes, by the census, {self.census.units.period}", self._census_cell("total"), nrel_count],
+            ["Home electricity, GWh a year", self._cell("homes", None, "total", _ELEC, None), per_home],
+            ["Commercial floor area, million ft2", self._cell("commercial", None, "total", _AREA, None), ""],
+            ["Commercial electricity, GWh a year", self._cell("commercial", None, "total", _ELEC, None), ""],
         ]
-        return table("Headline figures", ["", "Figure (range)"], rows, self._scale_note())
+        notes = [wording.WARNED_HEADLINE] if self.warnings else []
+        notes.append(wording.ONE_FUEL)
+        if self.factor is None:
+            notes.append(wording.HOMES_BEHIND_ENERGY.format(n=f"{self.census.nrel_count:,.0f}"))
+        columns = ["", "Figure (range)", "NREL's own count of homes, and electricity per home (range)"]
+        return table("Headline figures", columns, rows, [*notes, *self._scale_note()])
+
+    def _numbered(self, part: str) -> list[tuple[int, DataWarning]]:
+        """The warnings on the part's data, with their numbers in section 2."""
+        return [(n, w) for n, w in enumerate(self.warnings, 1) if w.product == RELEASES[part][0]]
+
+    def warned(self, part: str, by: str | None, figure: str, measure: str | None, group: str | None) -> list[int]:
+        """The numbers of the warnings about a figure. The scope is the register's: a warning about part of what the
+        figure covers counts, so one on hospitals touches every construction period, and any share of the total."""
+        one_use = by == "building_use" and group not in (TOTAL, MISSING) and figure not in SHARES
+        use = group if one_use else None
+        behind = measures_behind(figure, measure)
+        return [n for n, w in self._numbered(part) if any(w.touches(use, m) for m in behind)]
+
+    def _commercial_first(self) -> list[Block]:
+        area = self.warned("commercial", None, "total", _AREA, None)
+        leads = wording.WARNED_AREA_LEADS.format(which=warning_words(area)) if area else wording.AREA_LEADS
+        return [text(wording.COMSTOCK_COVERAGE), text(leads + wording.HOW_AREA_WAS_SET)]
+
+    def _count_note(self) -> str:
+        area = self.warned("commercial", None, "total", _AREA, None)
+        compare = wording.COMPARE_BY_WARNED_AREA.format(which=warning_words(area)) if area else wording.COMPARE_BY_AREA
+        return wording.COUNTS_TOO_NARROW + compare
+
+    def _by_fuel(self, part: str) -> Block:
+        rows = [
+            [label, self._cell(part, BY_FUEL, "total", measure, None)]
+            for measure, label in zip(_fuel_totals(part), self._fuel_labels(part), strict=True)
+        ]
+        notes = [wording.ALL_FUELS, *([wording.FUELS_HOMES, *self._scale_note()] if part == "homes" else [])]
+        return table(f"{NAMES[part]}: energy by fuel", ["Fuel", "GWh a year (range)"], rows, notes)
+
+    def _fuel_labels(self, part: str) -> list[str]:
+        labels = dict(self.ontology.families[0].fuels) | {"natural_gas": "Gas"}
+        return [labels[fuel] for fuel in FUELS[part]]
 
     def part(self, part: str) -> list[Block]:
-        blocks = self._homes_first() if part == "homes" else []
+        blocks = _warning_list(self._numbered(part))
+        blocks += self._homes_first() if part == "homes" else self._commercial_first()
         columns = COLUMNS[part]
         rows = [
             [heading, self._cell(part, None, figure, measure, None)]
@@ -347,7 +432,8 @@ class _Maker:
         ]
         notes = self._scale_note() if part == "homes" else []
         too_wide = SAMPLE_DESIGNS[RELEASES[part][0]].too_wide_note
-        blocks.append(table(f"{NAMES[part]}, all together", ["", "Figure (range)"], rows, notes))
+        blocks.append(table(f"{NAMES[part]}, all together", ["", "Figure (range)"], rows, [wording.TWO_FUELS, *notes]))
+        blocks.append(self._by_fuel(part))
         for by in GROUPINGS[part]:
             summary = self.summaries[part][by]
             groups = list(dict.fromkeys(map(str, summary.table[by])))
@@ -363,11 +449,21 @@ class _Maker:
                         ]
                         for group in groups
                     ],
-                    [*notes, *([too_wide] if too_wide in summary.notes else [])],
+                    [
+                        *([self._count_note()] if (part, by) == ("commercial", "building_use") else []),
+                        wording.TWO_FUELS,
+                        *notes,
+                        *([too_wide] if too_wide in summary.notes else []),
+                    ],
                 )
             )
         blocks.append(text("Notes from the calculation:"))
-        every = [note for s in self.summaries[part].values() for note in s.notes]
+        every = [
+            note
+            for by, s in self.summaries[part].items()
+            for note in s.notes
+            if by != BY_FUEL and not note.startswith(wording.NOT_ABOUT_THE_REPORT[part])
+        ]
         blocks.append(bullets(list(dict.fromkeys(every))))
         return blocks
 
@@ -389,7 +485,7 @@ class _Maker:
             blocks.append(text(wording.NOT_SCALED))
         return [*blocks, text(wording.PER_HOME)]
 
-    def _census_cell(self, figure: str) -> dict[str, Any]:
+    def _census_cell(self, figure: str, words: str = "") -> dict[str, Any]:
         c = self.census
         value = {
             "total": c.units.total,
@@ -400,18 +496,26 @@ class _Maker:
         assert value is not None
         shown = round_together(value)[0] if figure == "ratio" else f"{value:,.0f}"
         unit = "census homes per NREL home" if figure == "ratio" else "homes"
-        return {"text": shown, "value": value, "low": None, "high": None, "unit": unit} | {
+        cell = {"text": shown + words, "value": value, "low": None, "high": None, "unit": unit} | {
             "source": {"part": "census", "figure": figure}
         }
+        nrels = figure in ("nrel_count", "ratio")
+        return mark_warnings(cell, self.warned("homes", None, "count", None, None) if nrels else ())
 
     def _scale_note(self) -> list[str]:
         if self.factor is None:
             return []
         return [wording.SCALED.format(factor=round_together(self.factor)[0])]
 
-    def _cell(self, part: str, by: str | None, figure: str, measure: str | None, group: str | None) -> dict[str, Any]:
+    def _cell(
+        self, part: str, by: str | None, figure: str, measure: str | None, group: str | None, words: str = ""
+    ) -> dict[str, Any]:
         factor = self.factor if part == "homes" and figure == "total" else None
-        cell = figure_cell(self.summaries[part][by], part, figure, measure, group, factor)
+        cell = figure_cell(self.summaries[part][by], part, figure, measure, group, factor, words)
+        if by == BY_FUEL:
+            cell["source"]["by"] = by
+        if cell["text"] != "100%":  # true by definition
+            cell = mark_warnings(cell, self.warned(part, by, figure, measure, group))
         self.shown.append(cell)
         return cell
 
@@ -438,10 +542,18 @@ class _Maker:
 
     def withheld_row(self, entry: dict[str, Any]) -> list[str]:
         headings = {(figure, measure): heading for heading, figure, measure in COLUMNS[entry["part"]]}
+        if entry["by"] == BY_FUEL:
+            labels = self._fuel_labels(entry["part"])
+            headings = {("total", m): label for m, label in zip(_fuel_totals(entry["part"]), labels, strict=True)}
         figures = [headings[f["figure"], f["measure"]] for f in entry["figures"]]
-        where = NAMES[entry["part"]] + (f" by {self._label(entry['by'])}" if entry["by"] else "")
+        by = "fuel" if entry["by"] == BY_FUEL else entry["by"] and self._label(entry["by"])
+        where = NAMES[entry["part"]] + (f" by {by}" if by else "")
         group = _words(entry["group"] or TOTAL, NAMES[entry["part"]])
         return [where, group, f"{entry['models']:,}", entry["reason"], "; ".join(figures)]
+
+
+def _fuel_totals(part: str) -> list[str]:
+    return [f"annual_energy.{fuel}.total" for fuel in FUELS[part]]
 
 
 def _words(group: str, name: str) -> str:
@@ -452,21 +564,26 @@ def _words(group: str, name: str) -> str:
 
 def _definitions(ontology: Ontology, key: str) -> list[str]:
     concept = ontology.concept(key)
-    return [f"{concept.label}, {value.replace('_', ' ')}: {meaning}" for value, meaning in concept.definitions]
+    meanings = {value: meaning.replace(wording.NOT_FOR_READERS, "") for value, meaning in concept.definitions}
+    return [f"{concept.label}, {value.replace('_', ' ')}: {meaning}" for value, meaning in meanings.items()]
 
 
 # --- the other sections ------------------------------------------------------------------------------------------
 
 
-def _warnings_blocks(warnings: Sequence[Any], name: str) -> list[Block]:
+def _warnings_blocks(warnings: Sequence[DataWarning], name: str) -> list[Block]:
     if not warnings:
         return [
             text(f"No warning is on file for the data of {name}. That does not mean that the data has no problems.")
         ]
-    return [
-        text("Warnings about the data in this report:"),
-        bullets([f"WARNING: {w.text} (Evidence: {w.evidence.document}, {w.evidence.section})" for w in warnings]),
-    ]
+    return _warning_list(list(enumerate(warnings, 1)))
+
+
+def _warning_list(numbered: Sequence[tuple[int, DataWarning]]) -> list[Block]:
+    if not numbered:
+        return []
+    said = [f"WARNING {n}: {w.text} (Evidence: {w.evidence.document}, {w.evidence.section})" for n, w in numbered]
+    return [text("Warnings about the data in this report:"), bullets(said)]
 
 
 def _selection_blocks(
@@ -504,7 +621,7 @@ def _withheld_blocks(withheld: list[dict[str, Any]], maker: _Maker) -> list[Bloc
     return [
         text(
             "Every group in this report with a figure that has no range or carries a mark. A figure without a range "
-            "can still be read, but there are too few models to say how far it could move."
+            "can still be read, but it is not known how far it could move; the reason is in the table."
         ),
         table(
             "Figures without a range, and marked figures",
