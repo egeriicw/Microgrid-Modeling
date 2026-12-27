@@ -1,9 +1,11 @@
-"""Made-up census files, laid out as the real ones are."""
+"""Made-up census and EIA files, laid out as the real ones are."""
 
 from __future__ import annotations
 
 import zipfile
 from pathlib import Path
+
+import openpyxl
 
 LINES = {
     "B25001": ["Total"],
@@ -97,3 +99,42 @@ places:
 def write_places(root: Path, text: str = PLACES) -> None:
     (root / "outside").mkdir(parents=True, exist_ok=True)
     (root / "outside" / "places.yaml").write_text(text)
+
+
+# Made-up EIA figures for Maryland and Ohio, 2018: (residential, commercial) MWh, and gas in million cubic feet.
+POWER = {"MD": (2_000_000, 4_000_000), "OH": (5_000_000, 1_000_000)}
+GAS = {"MD": (100.0, 50.0), "OH": (300.0, 20.0)}
+HEAT = 1.0  # thousand Btu per cubic foot
+
+
+def write_power(root: Path, rows: dict[str, tuple[object, object]] | None = None, year: int = 2018) -> Path:
+    """EIA's workbook of electricity sales by state and year."""
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Total Electric Industry"
+    sheet.append([None, None, "RESIDENTIAL", None, None, None, "COMMERCIAL"])
+    sheet.append([None, None, *["Revenues", "Sales", "Customers", "Price"] * 2])
+    sheet.append(["Year", "STATE", *["Thousand Dollars", "Megawatthours", "Count", "Cents/kWh"] * 2])
+    for state, (homes, shops) in (POWER if rows is None else rows).items():
+        sheet.append([year, state, 1, homes, 10, 1, 1, shops, 5, 1])
+        sheet.append([year - 1, state, 1, 111, 10, 1, 1, 222, 5, 1])
+    path = root / "outside" / "eia" / "sales_annual_a.xlsx"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    book.save(path)
+    return path
+
+
+def write_seds(root: Path, changes: dict[tuple[str, str], object] | None = None, year: int = 2018) -> Path:
+    """EIA's State Energy Data System file. ``changes`` replaces a (series, state); None leaves the line out."""
+    values: dict[tuple[str, str], object] = {}
+    for state, (homes, shops) in GAS.items():
+        values |= {("NGRCP", state): homes, ("NGCCP", state): shops, ("NGTXK", state): HEAT}
+        values |= {("NGRCB", state): homes * HEAT, ("NGCCB", state): shops * HEAT, ("OTHER", state): 7}
+    lines = ["Data_Status,MSN,StateCode,Year,Data"]
+    for (series, state), value in (values | (changes or {})).items():
+        if value is not None:
+            lines += [f'"x","{series}","{state}","{y}",{v}' for y, v in ((year, value), (year - 1, 9))]
+    path = root / "outside" / "eia" / "Complete_SEDS.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return path

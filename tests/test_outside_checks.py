@@ -96,9 +96,9 @@ def test_read_seds(tmp_path):
         '"Data_Status","MSN","StateCode","Year","Data"\n'
         '"x","NGRCP","DC","2018",7\n"x","NGRCP","DC","2019",8\n"x","OTHER","DC","2018",9\n'
     )
-    assert oc.read_seds(path, ["NGRCP"]) == {("NGRCP", "DC"): 7.0}
+    assert oc.read_seds(path, ["NGRCP"], 2018) == {("NGRCP", "DC"): 7.0}
     with pytest.raises(oc.OutsideCheckError, match="missing file"):
-        oc.read_seds(tmp_path / "no.csv", ["NGRCP"])
+        oc.read_seds(tmp_path / "no.csv", ["NGRCP"], 2018)
 
 
 def test_read_acs_table_file(tmp_path):
