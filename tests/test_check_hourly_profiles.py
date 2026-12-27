@@ -41,8 +41,10 @@ def data(request, tmp_path_factory):
         pq.write_table(pa.Table.from_pandas(df, preserve_index=False), out)
         folder = f"{BASE}{h.FOLDER[product]}/timeseries_individual_buildings/by_state/upgrade=0/state=MD/"
         objects[f"{folder}{m}-0.parquet"] = out.getvalue()
-        rows += [{"model_id": str(m), "weight": 2.0} | annual_row(product, df)] * 2  # ComStock repeats its models
+        row = {"model_id": str(m), "weight": 2.0} | annual_row(product, df)
+        rows += [row | {"location_county": c} for c in ("24001", "24003" if m == 7 else "24001")]  # ComStock repeats
     put_dictionary(root, product)
+    h.put_annual(root, product, "MD", IDS)
     assert run(FakeStore(objects), root, product, "--state", "MD") == 0
     return SimpleNamespace(product=product, root=root, table=pd.DataFrame(rows))
 
@@ -92,3 +94,54 @@ def test_a_state_that_was_never_downloaded_fails(data, monkeypatch, capsys, tmp_
 def test_the_ratio_is_that_of_the_two_btus() -> None:
     assert script.BTU_RATIO == pytest.approx(1.000669467, abs=1e-9)
     assert np.isclose(script.expected_ratio("resstock", "natural_gas"), 1)
+
+
+def test_one_county_is_checked_with_its_own_models_and_weights(data, monkeypatch, capsys) -> None:
+    table = pd.concat([data.table, data.table[:1].assign(model_id="99", location_county="24005")])
+    assert check(data, monkeypatch, table, "--county", "24003") == 0
+    out = capsys.readouterr().out
+    assert "1 of them stand for this place" in out
+    assert check(data, monkeypatch, table, "--county", "24005") == 1  # its model is not stored
+    assert "every model of the annual table is stored (1 are not" in capsys.readouterr().out
+    assert check(data, monkeypatch, table, "--county", "24999") == 1
+
+
+def test_both_products_together_give_one_more_peak(data, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        script,
+        "_check",
+        lambda sel, *a: pd.Series([1000.0, 3000.0], pd.DatetimeIndex(["2018-01-01 00", "2018-01-01 01"])),
+    )
+    assert script.main(["--data-root", str(data.root), "--state", "MD"]) == 0
+    out = capsys.readouterr().out
+    assert "together" in out and "Mon 01 Jan 2018 01:00  6.0 MW" in out
+
+
+def test_what_was_stored_as_zero_is_taken_off_before_comparing(tmp_path, monkeypatch, capsys) -> None:
+    df = h.frame("resstock", 7, seed=7)
+    uses = [h.column("resstock", "electricity", u) for u in (*h.RES_USES["electricity"], "total", "net", "pv")]
+    df.loc[20:23, uses] = np.float32(0)
+    for u in ("cooling", "total", "net"):
+        df.loc[20:23, h.column("resstock", "electricity", u)] = np.float32(-0.24)  # 0.96 kWh: beyond the tolerance
+    out = io.BytesIO()
+    pq.write_table(pa.Table.from_pandas(df, preserve_index=False), out)
+    key = f"{BASE}{h.FOLDER['resstock']}/timeseries_individual_buildings/by_state/upgrade=0/state=MD/7-0.parquet"
+    put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "MD", (7,))
+    assert run(FakeStore({key: out.getvalue()}), tmp_path, "resstock", "--state", "MD") == 0
+    table = pd.DataFrame([{"model_id": "7", "weight": 2.0} | annual_row("resstock", df)])
+    assert check(SimpleNamespace(product="resstock", root=tmp_path), monkeypatch, table) == 0
+    assert "0.96" in capsys.readouterr().out
+
+
+def test_a_refused_model_must_be_named_and_is_then_said_to_be_left_out(data, monkeypatch, capsys) -> None:
+    table = pd.concat([data.table, data.table[:1].assign(model_id="99")])
+    assert check(data, monkeypatch, table) == 1
+    capsys.readouterr()
+    refused = ("--refused", f"{data.product}:99")
+    assert check(data, monkeypatch, table, *refused, "--county", "24001") == 0
+    assert "LEFT OUT of all that follows" in capsys.readouterr().out
+    assert check(data, monkeypatch, table, "--refused", f"{data.product}:7") == 1  # it is stored
+    assert check(data, monkeypatch, table, "--refused", f"{data.product}:55") == 1  # there is no such model
+    with pytest.raises(SystemExit):
+        check(data, monkeypatch, table, "--refused", "99")

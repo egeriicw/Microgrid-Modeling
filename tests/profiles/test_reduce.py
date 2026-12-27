@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from microgrid.profiles import ProfileError, hour_starts
+from microgrid.datasets.oedi import select
+from microgrid.profiles import ClockError, ProfileError, hour_starts
+from microgrid.profiles.clock import STATES, solar_noon
+from microgrid.profiles.places import Place, read_places
 from microgrid.profiles.reduce import HourlyReducer, read_units
 from tests.profiles import helpers as h
 
@@ -184,7 +189,7 @@ def _set(row: int, use: str, value: float, fuel: str = "electricity"):
         (lambda df: df.assign(**{"out.electricity.sauna.energy_consumption..kwh": np.float32(0)}), "sauna"),
         (_set(5, "heating", np.nan), "missing"),
         (_set(5, "total", np.inf), "missing"),
-        (_set(5, "cooling", -1.0), "negative"),
+        (_set(5, "cooling", -1.5), "negative"),
         (_set(5, "pv", 1.0), "positive"),
         (_set(5, "net", 9.0), "net"),
         (_set(5, "total", 50.0), "add up"),
@@ -229,14 +234,106 @@ def test_an_ordinary_file_has_no_note(tmp_path) -> None:
     assert b"note" not in table.schema.metadata
 
 
-def test_negative_consumption_that_the_annual_figure_would_show_is_refused(tmp_path) -> None:
-    with pytest.raises(ProfileError, match="negative"):
-        run(tmp_path, _tiny_negative("cooling", -0.03))  # 0.12 kWh in the year
+@pytest.mark.parametrize("use", ["cooling", "refrigerator"])
+def test_only_more_than_1_kwh_a_year_of_negative_consumption_is_refused(tmp_path, use) -> None:
+    run(tmp_path, _tiny_negative(use, -0.249))  # 0.996 kWh in the year
+    with pytest.raises(ProfileError, match=rf"{use}.* 1\.0040 kWh in the year"):
+        run(tmp_path, _tiny_negative(use, -0.251))
 
 
-def test_a_state_whose_clock_was_not_checked_is_refused() -> None:
-    with pytest.raises(ProfileError, match="time zone"):
-        HourlyReducer("resstock", "2025_release_1", "amy2018", "CO", {})
+def test_the_limit_for_negative_consumption_can_be_set(tmp_path) -> None:
+    path = h.write(tmp_path / "7-0.parquet", _tiny_negative("cooling", -0.03))  # 0.12 kWh in the year
+    args = ("resstock", h.RELEASE["resstock"], "amy2018", "DC", h.dictionary("resstock"))
+    with pytest.raises(ProfileError, match="0.1 kWh a year"):
+        HourlyReducer(*args, negative_kwh=0.1)(path, "7")
+    assert HourlyReducer(*args, negative_kwh=0.1).settings == {"negative_kwh_allowed": 0.1}
+    assert HourlyReducer(*args).settings == {"negative_kwh_allowed": 1.0}
+    for bad in (-1, float("nan"), float("inf")):
+        with pytest.raises(ProfileError, match="limit"):
+            HourlyReducer(*args, negative_kwh=bad)
+
+
+def test_what_was_zeroed_is_recorded_in_figures(tmp_path) -> None:
+    table = reducer("resstock")(h.write(tmp_path / "7-0.parquet", _tiny_negative("cooling", -0.03)), "7")
+    details = json.loads(table.schema.metadata[b"details"])
+    column = h.column("resstock", "electricity", "cooling")
+    assert details["negative_kwh"] == {column: pytest.approx(0.12, abs=1e-6)}
+    assert details["zeroed_kwh"][H + "electricity.cooling"] == pytest.approx(0.12, abs=1e-6)
+    assert H + "electricity.total" not in details["zeroed_kwh"]
+
+
+def test_a_trace_that_takes_the_total_below_zero_is_stored_as_zero_not_refused(tmp_path) -> None:
+    df = _tiny_negative("cooling", -0.03)
+    electric = [h.column("resstock", "electricity", u) for u in [*h.RES_USES["electricity"], "total", "net", "pv"]]
+    df.loc[20:23, electric] = np.float32(0)
+    for u in ("cooling", "total", "net"):
+        df.loc[20:23, h.column("resstock", "electricity", u)] = np.float32(-0.03)
+    table = reducer("resstock")(h.write(tmp_path / "7-0.parquet", df), "7")
+    row = table.to_pandas(ignore_metadata=True).iloc[5]
+    assert row[H + "electricity.total"] == row[H + "electricity.cooling"] == row[H + "electricity.other_uses"] == 0
+    zeroed = json.loads(table.schema.metadata[b"details"])["zeroed_kwh"]
+    assert zeroed[H + "electricity.total"] == pytest.approx(0.12, abs=1e-6)
+
+
+# --- the clock, read from the daylight in the file ---
+
+
+def _with_daylight(product: str, noon: float) -> pd.DataFrame:
+    df, light = h.frame(product), h.daylight(noon)
+    if product == "resstock":
+        sun = "out.weather.direct_normal_solar_radiation..watt_per_m2"
+        return df.assign(**{sun: light.astype(np.float32), sun.replace("direct_normal", "diffuse"): np.float32(0)})
+    lights = h.column(product, "electricity", "exterior_lighting")
+    change = np.where(light, 0, 0.5).round(5) - df[lights]
+    for u in ("exterior_lighting", "total", "net", "purchased"):
+        c = h.column(product, "electricity", u)
+        df[c] = (df[c].astype(float) + change).round(5).astype(np.float32)
+    return df
+
+
+def _off(tmp_path, product: str, noon: float, longitude: float | None) -> float | None:
+    places = {"7": Place({}, longitude)}
+    r = HourlyReducer(product, h.RELEASE[product], "amy2018", "IL", h.dictionary(product), places=places)
+    metadata = r(h.write(tmp_path / "7-0.parquet", _with_daylight(product, noon)), "7").schema.metadata
+    return json.loads(metadata.get(b"details", b"{}")).get("minutes_off_est")
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_a_central_model_on_eastern_standard_time_is_accepted_and_the_evidence_kept(tmp_path, product) -> None:
+    assert _off(tmp_path, product, 12.95, -89.25) == pytest.approx(0, abs=2)
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+@pytest.mark.parametrize("noon", [11.95, 17.95, 13.95])  # Central, UTC, daylight time
+def test_a_file_on_another_clock_is_refused_with_the_evidence(tmp_path, product, noon) -> None:
+    with pytest.raises(ClockError, match=r"not in Eastern Standard Time.*daylight falls at \d\d:\d\d.*would be 12:5\d"):
+        _off(tmp_path, product, noon, -89.25)
+
+
+def test_a_clock_that_the_file_does_not_show_is_not_claimed_to_be_tested(tmp_path) -> None:
+    assert _off(tmp_path, "resstock", 12.0, None) is None
+    timer = np.tile(np.arange(96) // 4 % 24 >= 7, 365) & np.tile(np.arange(96) // 4 < 17, 365)
+    assert solar_noon(timer, 4) is None  # lights on a timer: the same all year
+    assert solar_noon(np.ones(h.STEPS, bool), 4) is None
+    assert solar_noon(np.random.default_rng(0).random(h.STEPS) < 0.5, 4) is None
+
+
+def test_a_model_that_the_annual_table_does_not_have_is_refused(tmp_path) -> None:
+    r = HourlyReducer("resstock", "2025_release_1", "amy2018", "DC", h.dictionary("resstock"), places={})
+    with pytest.raises(ProfileError, match="annual table does not have model 7"):
+        r(h.write(tmp_path / "7-0.parquet", h.frame("resstock")), "7")
+
+
+def test_places_come_from_the_as_simulated_fields_and_must_be_unambiguous(tmp_path) -> None:
+    sel = select("comstock", "2025_release_3", "amy2018", "DC")
+    h.put_annual(tmp_path, "comstock", "DC", (7, 12))
+    places = read_places(sel, tmp_path)
+    assert set(places) == {"7", "12"} and places["7"].longitude == STATES["IL"].longitude
+    assert places["7"].facts["as_simulated_nhgis_county_gisjoin"] == "G1700310"
+    file = next((tmp_path / "oedi").rglob("*G1100030*.parquet"))
+    h.write(file, pd.read_parquet(file).assign(**{"in.as_simulated_nhgis_county_gisjoin": "G5100130"}))
+    with pytest.raises(ProfileError, match="two places"):
+        read_places(sel, tmp_path)
 
 
 def test_the_file_states_its_units_and_clock(tmp_path) -> None:

@@ -79,3 +79,25 @@ def dictionary(product: str, unit: str = "kwh") -> dict[str, str]:
         f: [*u, "total", *(["net", "pv", "purchased"] if f == "electricity" else [])] for f, u in USES[product].items()
     }
     return {f"out.{f}.{u}.energy_consumption..kwh": unit for f, us in uses.items() for u in us}
+
+
+def put_annual(root: Path, product: str, state: str, models: tuple[int, ...], county: str = "G1700310") -> None:
+    """The annual tables' columns that say where a model was simulated: Richmond (homes), ``county`` (commercial)."""
+    folder = root / "oedi/2025" / FOLDER[product] / "metadata_and_annual_results"
+    rows = pd.DataFrame({"bldg_id": np.array(models, np.int64)})
+    if product == "resstock":
+        rows = rows.assign(**{"in.weather_file_city": "Richmond", "in.weather_file_longitude": -77.32})
+        write(folder / f"by_state/full/parquet/state={state}/{state}_upgrade0.parquet", rows)
+        return
+    rows["in.as_simulated_state_name"] = "Illinois"
+    rows["in.as_simulated_nhgis_county_gisjoin"] = county
+    rows["in.as_simulated_weather_file_2018"] = "x.epw"
+    for here in ("G1100010", "G1100030"):  # a model has rows in several counties
+        name = f"by_state_and_county/full/parquet/state={state}/county={here}/{state}_{here}_upgrade0.parquet"
+        write(folder / name, rows)
+
+
+def daylight(noon: float) -> np.ndarray:
+    """True for each step of the year in which it is light: 9 hours in winter to 15 in summer, around ``noon``."""
+    day, hour = np.arange(STEPS) // 96, (np.arange(STEPS) % 96 + 1) / 4
+    return np.abs((hour - noon + 12) % 24 - 12) < 6 + 1.5 * np.sin((day - 81) / 365 * 2 * np.pi) * 1.9

@@ -89,12 +89,6 @@ def test_a_very_large_building_keeps_its_hours_to_a_millionth(tmp_path) -> None:
     np.testing.assert_allclose(parts, exact, rtol=3e-7)
 
 
-@pytest.mark.parametrize("state", ["IL", "KY", "IN", "MI", "TN", "FL", "CO", "ZZ"])
-def test_states_not_wholly_on_eastern_time_are_refused(state) -> None:
-    with pytest.raises(ProfileError, match="has not been checked"):
-        HourlyReducer("comstock", "2025_release_3", "amy2018", state, h.dictionary("comstock"))
-
-
 def test_a_refrigerator_trace_as_large_as_ohios_does_not_cost_the_home(tmp_path) -> None:
     """DEFECT: homes are refused for a trace that changes nothing that is kept.
 
