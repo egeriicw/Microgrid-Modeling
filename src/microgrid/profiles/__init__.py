@@ -4,16 +4,27 @@ May import datasets, ontology and mapping (see tests/test_architecture.py).
 """
 
 from microgrid.profiles.clock import TIME_CONVENTION, hour_starts
-from microgrid.profiles.errors import ProfileError
-from microgrid.profiles.reader import HourlyProfile, HourlyProfiles, ProfileProvenance, load_profile, load_profiles
+from microgrid.profiles.errors import ClockError, ProfileError
+from microgrid.profiles.reader import (
+    HourlyProfile,
+    HourlyProfiles,
+    HourlyTotal,
+    ProfileProvenance,
+    load_profile,
+    load_profiles,
+    load_weighted_total,
+)
 
 __all__ = [
     "TIME_CONVENTION",
+    "ClockError",
     "HourlyProfile",
     "HourlyProfiles",
+    "HourlyTotal",
     "ProfileError",
     "ProfileProvenance",
     "hour_starts",
     "load_profile",
     "load_profiles",
+    "load_weighted_total",
 ]

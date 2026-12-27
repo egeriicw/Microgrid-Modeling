@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -14,10 +15,11 @@ import pyarrow.parquet as pq
 
 from microgrid.datasets.catalog import CatalogError
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
-from microgrid.datasets.timeseries import Part, Source, check_part, recorded_parts, recorded_state
+from microgrid.datasets.timeseries import Part, Source, check_part, recorded_facts, recorded_parts, recorded_state
 from microgrid.ontology import load_ontology
-from microgrid.profiles.clock import TIME_CONVENTION, hour_starts, weather_year
+from microgrid.profiles.clock import STATES, TIME_CONVENTION, hour_starts, state_of_county, weather_year
 from microgrid.profiles.errors import ProfileError
+from microgrid.profiles.places import COUNTY_FIELD
 from microgrid.profiles.reduce import HOUR, MODEL, UNIT, kept_columns
 
 
@@ -31,6 +33,10 @@ class ProfileProvenance:
     time_convention: str
     sources: tuple[Source, ...]  # NREL's file for each model, in the order of the models
     files: tuple[str, ...]  # our files the data was read from, relative to the data root
+    # Where each model was simulated, in the order of the models, under NREL's field names (``places.py``). ComStock
+    # lends models between places, so this is not where the building stands. Empty for a model without a record.
+    simulated: tuple[Mapping[str, Any], ...] = ()
+    cautions: tuple[str, ...] = ()  # what to know before using the figures, in plain sentences
 
 
 @dataclass(frozen=True)
@@ -51,6 +57,17 @@ class HourlyProfiles:
     hours: pd.DatetimeIndex
     values: dict[str, np.ndarray]
     units: dict[str, str]
+    provenance: ProfileProvenance
+
+
+@dataclass(frozen=True)
+class HourlyTotal:
+    """Many models added up, each multiplied by its weight. ``data`` is as in ``HourlyProfile``."""
+
+    data: pd.DataFrame
+    units: dict[str, str]
+    models: int
+    weight: float  # the sum of the weights: dwelling units (ResStock) or buildings (ComStock)
     provenance: ProfileProvenance
 
 
@@ -87,23 +104,93 @@ def load_profiles(
     """
     root = Path(data_root)
     try:
-        sel = _selection(product, release, weather, state)
-        parts = recorded_parts(sel, root)
-        if not parts or recorded_state(sel, root) is None:
-            raise ProfileError(f"no hourly profiles of {_name(sel)} under {root}; {_how(sel)}")
-        wanted_columns = _check_columns(columns, sel)
-        where = {s.model_id: (part, i) for part in parts for i, s in enumerate(part.sources)}
-        wanted = _check_models(model_ids, where, sel)
-        hours = hour_starts(weather_year(sel.weather))
-        values = {c: np.empty((len(wanted), len(hours)), np.float32) for c in wanted_columns}
-        groups: dict[str, list[tuple[int, str]]] = {}
-        for row, model in enumerate(wanted):
-            groups.setdefault(where[model][0].path, []).append((row, model))
-        by_path = {p.path: p for p in parts}
-        for path, rows in groups.items():
-            _read_part(root, by_path[path], rows, where, hours, values)
+        ask = _find(model_ids, product, state, root, columns, release, weather)
+        values = {c: np.empty((len(ask.models), len(ask.hours)), np.float32) for c in ask.columns}
+        for part, rows in ask.parts:
+            _read_part(root, part, rows, ask, values)
     except (CatalogError, OSError, pa.ArrowException) as exc:
         raise ProfileError(str(exc)) from exc
+    index = pd.DatetimeIndex(ask.hours, name=HOUR)
+    return HourlyProfiles(ask.models, index, values, dict.fromkeys(ask.columns, UNIT), ask.provenance)
+
+
+def load_weighted_total(
+    weights: Mapping[str, float],
+    product: str,
+    state: str,
+    data_root: Path | str,
+    *,
+    columns: Sequence[str] | None = None,
+    release: str | None = None,
+    weather: str = "amy2018",
+) -> HourlyTotal:
+    """Hourly energy in kWh of all models in ``weights`` (model id -> weight) together, for example of one place.
+
+    The weights are the caller's, usually from the stock table. A ComStock model has several rows there: add up its
+    weights first. Memory use does not grow with the number of models.
+    """
+    root = Path(data_root)
+    factor = {m: _weight(m, w) for m, w in dict(weights).items()}
+    try:
+        ask = _find(list(factor), product, state, root, columns, release, weather)
+        total = {c: np.zeros(len(ask.hours)) for c in ask.columns}
+        for part, rows in ask.parts:
+            values = {c: np.empty((len(rows), len(ask.hours)), np.float32) for c in ask.columns}
+            _read_part(root, part, [(i, m) for i, (_, m) in enumerate(rows)], ask, values)
+            by = np.array([factor[m] for _, m in rows])
+            for c, array in values.items():
+                total[c] += by @ array.astype(np.float64)
+    except (CatalogError, OSError, pa.ArrowException) as exc:
+        raise ProfileError(str(exc)) from exc
+    data = pd.DataFrame(total, index=pd.DatetimeIndex(ask.hours, name=HOUR))
+    units = dict.fromkeys(ask.columns, UNIT)
+    return HourlyTotal(data, units, len(ask.models), float(sum(factor.values())), ask.provenance)
+
+
+def _weight(model: str, weight: Any) -> float:
+    try:
+        value = float(weight)
+    except (TypeError, ValueError):
+        value = np.nan
+    if not np.isfinite(value) or value < 0:
+        raise ProfileError(f"the weight of model {model} is {weight!r}; it must be a number, zero or more")
+    return value
+
+
+@dataclass(frozen=True)
+class _Request:
+    """What is asked for, checked, and where it is."""
+
+    models: tuple[str, ...]
+    columns: tuple[str, ...]
+    hours: np.ndarray
+    where: dict[str, tuple[Part, int]]  # model id -> its part and row group
+    parts: list[tuple[Part, list[tuple[int, str]]]]  # each part to read, with (place in ``models``, model id)
+    provenance: ProfileProvenance
+
+
+def _find(
+    model_ids: Sequence[str] | None,
+    product: str,
+    state: str,
+    root: Path,
+    columns: Sequence[str] | None,
+    release: str | None,
+    weather: str,
+) -> _Request:
+    sel = _selection(product, release, weather, state)
+    parts = recorded_parts(sel, root)
+    if not parts or recorded_state(sel, root) is None:
+        raise ProfileError(f"no hourly profiles of {_name(sel)} under {root}; {_how(sel)}")
+    wanted_columns = _check_columns(columns, sel)
+    where = {s.model_id: (part, i) for part in parts for i, s in enumerate(part.sources)}
+    wanted = _check_models(model_ids, where, sel)
+    groups: dict[str, tuple[Part, list[tuple[int, str]]]] = {}
+    for row, model in enumerate(wanted):
+        part = where[model][0]
+        groups.setdefault(part.path, (part, []))[1].append((row, model))
+    facts = recorded_facts(sel, root)
+    simulated = tuple(facts.get(m, {}) for m in wanted)
     provenance = ProfileProvenance(
         product=sel.product,
         release=sel.release,
@@ -113,9 +200,40 @@ def load_profiles(
         time_convention=TIME_CONVENTION,
         sources=tuple(where[m][0].sources[where[m][1]] for m in wanted),
         files=tuple(sorted(groups)),
+        simulated=simulated,
+        cautions=_cautions(sel, simulated),
     )
-    index = pd.DatetimeIndex(hours, name=HOUR)
-    return HourlyProfiles(tuple(wanted), index, values, dict.fromkeys(wanted_columns, UNIT), provenance)
+    hours = hour_starts(weather_year(sel.weather))
+    return _Request(tuple(wanted), wanted_columns, hours, where, list(groups.values()), provenance)
+
+
+def _cautions(sel: Selection, simulated: tuple[Mapping[str, Any], ...]) -> tuple[str, ...]:
+    """What to know before using these models, in the order of importance."""
+    clock = (
+        "All hours are in Eastern Standard Time, whatever time zone a model was simulated in. One simulated in another "
+        "zone has its whole day shifted: an hour later for Central time. Nothing was moved back."
+    )
+    if sel.product != "comstock":
+        return (clock,)
+    states = [state_of_county(str(f.get(COUNTY_FIELD, ""))) for f in simulated]
+    known = [s for s in states if s is not None]
+    if known:
+        elsewhere, outside = sum(s != sel.state for s in known), sum(not STATES[s].eastern for s in known)
+        lent = f"Of these {len(states)} models, {elsewhere} were simulated in another state than {sel.state}"
+        lent += f" ({len(states) - len(known)} have no record of it)" if len(known) < len(states) else ""
+        clock += f" {outside} of these models were simulated in a state that is not wholly on Eastern time."
+    else:
+        lent = "It is not recorded where these models were simulated; many were in other states"
+    return (
+        "ComStock's commercial load peaks too early in the day compared with meters: 2.5 hours on the hottest days in "
+        "NREL's 2022 comparison with Pepco's meters in DC, made with an earlier release [verify for this one]. Late "
+        "afternoon is probably too low and late morning too high, which affects battery sizes, the value of solar and "
+        "any peak shared with homes.",
+        f"{lent}, on the weather there. Do not pair them hour by hour with the weather of the place they stand for.",
+        clock,
+        "Gas, fuel oil, propane and district energy are 1.00067 times what the annual table gives, in every model. "
+        "They are kept as NREL published them; electricity is not affected.",
+    )
 
 
 @cache
@@ -127,8 +245,7 @@ def _read_part(
     root: Path,
     part: Part,
     rows: list[tuple[int, str]],
-    where: dict[str, tuple[Part, int]],
-    hours: np.ndarray,
+    ask: _Request,
     values: dict[str, np.ndarray],
 ) -> None:
     check_part(root, part)
@@ -136,8 +253,8 @@ def _read_part(
         if file.num_row_groups != len(part.sources):
             raise ProfileError(f"{part.path} does not hold the {len(part.sources)} models the manifest lists")
         for row, model in rows:
-            table = file.read_row_group(where[model][1], [MODEL, HOUR, *values])
-            if table[MODEL].unique().to_pylist() != [model] or not np.array_equal(table[HOUR].to_numpy(), hours):
+            table = file.read_row_group(ask.where[model][1], [MODEL, HOUR, *values])
+            if table[MODEL].unique().to_pylist() != [model] or not np.array_equal(table[HOUR].to_numpy(), ask.hours):
                 raise ProfileError(f"{part.path}: the rows of model {model} are not where the manifest says")
             for column, array in values.items():
                 array[row] = table[column].to_numpy()

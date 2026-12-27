@@ -7,16 +7,19 @@ minus the end uses that are kept.
 
 A file that is not what it should be raises ProfileError: a time step missing or doubled, an energy column the profile
 does not know, a missing value, more than a trace of negative consumption, or end uses that do not add up to the total
-within the source's rounding.
+within the source's rounding. A file whose daylight shows that it is on another clock raises ClockError.
 """
 
 from __future__ import annotations
 
+import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
 import pyarrow as pa
@@ -26,8 +29,16 @@ import pyarrow.parquet as pq
 from microgrid.mapping import MappingError, MappingProfile
 from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
 from microgrid.mapping.units import conversion_factor
-from microgrid.profiles.clock import TIME_CONVENTION, check_state, hour_starts, weather_year
-from microgrid.profiles.errors import ProfileError
+from microgrid.profiles.clock import (
+    MAX_MINUTES_OFF,
+    TIME_CONVENTION,
+    hour_starts,
+    minutes_off_est,
+    solar_noon,
+    weather_year,
+)
+from microgrid.profiles.errors import ClockError, ProfileError
+from microgrid.profiles.places import Place
 
 HOURLY, ANNUAL = "hourly_energy.", "annual_energy."
 MODEL, HOUR = "model_id", "hour_beginning"
@@ -43,10 +54,13 @@ NOT_END_USES = ("total", "net", "pv", "purchased", "generators")
 
 HALF_STEP = 0.5e-5  # NREL rounds every 15-minute value to 0.00001 kWh
 # A few files dip below zero where they should show nothing: a refrigerator in a freezing home, a cooling plant that is
-# off. As long as a column's dips add up to less than this in the year, NREL's own annual figure cannot show them (it
-# is rounded to 0.29 kWh or more), so an hour of a kept column that comes out below zero is stored as zero. More than
-# this is refused.
-NEGATIVE_KWH = 0.1
+# off. An hour of a kept column that comes out below zero is stored as zero, and the manifest records how much that was.
+# A model is refused if the dips of any one source column add up to more than this in the year. For comparison: NREL
+# rounds its annual figures to 0.29 kWh or more, and an ordinary home uses thousands.
+NEGATIVE_KWH = 1.0
+# Columns that show when it is light, by product: the sun itself, or outdoor lights that a sensor switches off.
+SUNLIGHT = ("out.weather.diffuse_solar_radiation", "out.weather.direct_normal_solar_radiation")
+OUTDOOR_LIGHTS = "out.electricity.exterior_lighting.energy_consumption"
 FLOAT32 = 2.0**-24  # largest relative rounding of a 32-bit number
 _UNITS = {u.lower(): u for u in ("kWh", "MWh", "kBtu", "MMBtu", "therm")}
 _ENERGY = ".energy_consumption"
@@ -120,9 +134,24 @@ def _stem(name: str) -> str:
 class HourlyReducer:
     """Turns the files of one product and state into hourly tables. Can be called from several threads."""
 
-    def __init__(self, product: str, release: str, weather: str, state: str, units: Mapping[str, str]) -> None:
-        """``units`` is the release's dictionary (``read_units``)."""
-        check_state(state)
+    def __init__(
+        self,
+        product: str,
+        release: str,
+        weather: str,
+        state: str,
+        units: Mapping[str, str],
+        *,
+        negative_kwh: float = NEGATIVE_KWH,
+        places: Mapping[str, Place] | None = None,
+    ) -> None:
+        """``units`` is the release's dictionary (``read_units``). ``negative_kwh``: the most that negative consumption
+        may add up to in a year in one source column. ``places``: where each model was simulated (``read_places``);
+        with it every file's clock is read from the daylight in it, without it that is not tested.
+        """
+        if not math.isfinite(negative_kwh) or negative_kwh < 0:
+            raise ProfileError(f"the limit for negative consumption must be zero or more kWh, not {negative_kwh}")
+        self._negative_kwh, self._places = float(negative_kwh), places
         self._fields = annual_fields(product, release, weather)
         self._fuels = _fuels(self._fields)
         self._known = {_stem(f): c for c, fs in self._fields.items() for f in fs}
@@ -142,7 +171,19 @@ class HourlyReducer:
             metadata={**labels, "time_convention": TIME_CONVENTION},
         )
 
+    @property
+    def settings(self) -> dict[str, float]:
+        """What the manifest should record with the result."""
+        return {"negative_kwh_allowed": self._negative_kwh}
+
     def __call__(self, path: Path, model_id: str) -> pa.Table:
+        """One row per hour. The schema metadata may have a ``note`` in words and ``details`` as JSON:
+
+        * ``negative_kwh``: source column -> what its steps below zero add up to in the year
+        * ``zeroed_kwh``: column of the store -> how much its year is higher because hours below zero became zero
+        * ``minutes_off_est``: how far noon by the sun is from where Eastern Standard Time puts it; absent if the file
+          does not show it
+        """
         with pq.ParquetFile(path) as file:
             names = file.schema_arrow.names
             absent = [n for n in ("bldg_id", "timestamp") if n not in names]
@@ -153,18 +194,62 @@ class HourlyReducer:
         if pc.unique(table["bldg_id"]).to_pylist() != [int(model_id)]:
             raise ProfileError(f"{path.name} holds rows of another model than {model_id}")
         steps = self._steps_per_hour(table["timestamp"], path.name)
-        notes: list[str] = []
-        energy = {stem: _hourly(table[c.name], c, steps, path.name, notes) for stem, c in columns.items()}
+        off = self._minutes_off(path, names, steps, model_id)
+        traces: list[_Trace] = []
+        energy = {stem: _hourly(table[c.name], c, steps, path.name, traces) for stem, c in columns.items()}
+        over = [t.text for t in traces if t.kwh > self._negative_kwh]
+        if over:
+            raise ProfileError(
+                f"{path.name}: negative consumption, more than the {self._negative_kwh:g} kWh a year allowed in one "
+                f"column: {'; '.join(over)}"
+            )
         out: dict[str, np.ndarray] = {}
+        zeroed: dict[str, float] = {}
         for fuel in self._fuels:
-            out |= self._reduce_fuel(fuel, energy, steps, path.name)
+            fuel_out, fuel_zeroed = self._reduce_fuel(fuel, energy, steps, path.name)
+            out |= fuel_out
+            if any(self._known[_stem(t.column)].split(".")[1] == fuel for t in traces):  # else it is only rounding
+                zeroed |= {c: round(z, 6) for c, z in fuel_zeroed.items() if round(z, 6) > 0}
         ids = pa.array([model_id] * len(self._hours), pa.string())
         arrays = [ids, pa.array(self._hours), *(pa.array(out[c], pa.float32()) for c in self._columns)]
         out_table = pa.Table.from_arrays(arrays, schema=self._schema)
-        if notes:
-            note = "traces of negative consumption, stored as zero where an hour is negative: " + "; ".join(notes)
-            out_table = out_table.replace_schema_metadata({**(self._schema.metadata or {}), b"note": note.encode()})
-        return out_table
+        metadata = dict(self._schema.metadata or {})
+        details: dict[str, Any] = {} if off is None else {"minutes_off_est": round(off, 1)}
+        if traces:
+            words = "; ".join(t.text for t in traces)
+            note = f"traces of negative consumption, stored as zero where an hour is negative: {words}"
+            metadata[b"note"] = note.encode()
+            details |= {"negative_kwh": {t.column: round(t.kwh, 6) for t in traces}, "zeroed_kwh": zeroed}
+        if details:
+            metadata[b"details"] = json.dumps(details).encode()
+        return out_table.replace_schema_metadata(metadata)
+
+    def _minutes_off(self, path: Path, names: list[str], steps: int, model_id: str) -> float | None:
+        """How far the file's clock is from Eastern Standard Time by the sun; None if the file does not show it."""
+        if self._places is None:
+            return None
+        place = self._places.get(model_id)
+        if place is None:
+            raise ProfileError(f"the annual table does not have model {model_id}, so its clock cannot be tested")
+        sun = [n for n in names if _stem(n) in SUNLIGHT]
+        lights = [n for n in names if _stem(n) == OUTDOOR_LIGHTS]
+        if place.longitude is None or not (sun or lights):
+            return None
+        table = pq.read_table(path, columns=sun or lights)
+        level = np.sum([c.to_numpy().astype(np.float64) for c in table.columns], axis=0)
+        # Lights that dim at night never go fully dark by day either in some buildings; 1% of the most is off.
+        noon = solar_noon(level > 0 if sun else level <= 0.01 * level.max(), steps)
+        if noon is None:
+            return None
+        off = minutes_off_est(noon, place.longitude)
+        if abs(off) > MAX_MINUTES_OFF:
+            expected = noon - off / 60
+            raise ClockError(
+                f"{path.name} is not in Eastern Standard Time: the middle of its daylight falls at {_clock(noon)} on "
+                f"average over the year, and at longitude {place.longitude:.1f}, where it was simulated, that would be "
+                f"{_clock(expected)}. Nothing of this batch was stored"
+            )
+        return off
 
     def _source_columns(self, names: list[str]) -> dict[str, Column]:
         """The file's energy columns by name without unit. All must be known, and all that are kept must be there."""
@@ -217,34 +302,48 @@ class HourlyReducer:
             raise ProfileError(f"{name}: time stamp {i + 1} is {found[i]}, expected {starts[i] + step}")
         return steps
 
-    def _reduce_fuel(self, fuel: str, energy: dict[str, np.ndarray], steps: int, name: str) -> dict[str, np.ndarray]:
+    def _reduce_fuel(
+        self, fuel: str, energy: dict[str, np.ndarray], steps: int, name: str
+    ) -> tuple[dict[str, np.ndarray], dict[str, float]]:
+        """The fuel's columns, and for each how much was added to its year by storing hours below zero as zero."""
+        zeroed: dict[str, float] = {}
+
         def concept(use: str) -> np.ndarray:
-            hours = np.sum([energy[_stem(f)] for f in self._fields[f"{ANNUAL}{fuel}.{use}"]], axis=0)
-            return hours if use in SOLAR.get(fuel, ()) else np.maximum(hours, 0.0)
+            return np.sum([energy[_stem(f)] for f in self._fields[f"{ANNUAL}{fuel}.{use}"]], axis=0)
+
+        def at_least_zero(use: str, hours: np.ndarray) -> np.ndarray:
+            zeroed[f"{HOURLY}{fuel}.{use}"] = float(-np.minimum(hours, 0.0).sum())
+            return np.maximum(hours, 0.0)
 
         uses = {s: e for s, e in energy.items() if self._known[s].split(".")[1] == fuel}
         uses = {s: e for s, e in uses.items() if self._known[s].split(".")[2] not in NOT_END_USES}
-        total = concept("total")
-        slack = _rounding(steps, len(uses) + 1, total)
-        gap = np.abs(np.sum(list(uses.values()), axis=0) - total)
+        published = concept("total")  # can be a trace below zero, like the end uses it is the sum of
+        slack = _rounding(steps, len(uses) + 1, np.abs(published))
+        gap = np.abs(np.sum(list(uses.values()), axis=0) - published)
         if (gap > slack).any():
             i = int(np.argmax(gap - slack))
             raise ProfileError(
                 f"{name}: the end uses of {fuel} do not add up to the total: {gap[i]:.6f} kWh apart in the hour that "
                 f"begins {self._hours[i]}, where rounding explains {slack[i]:.6f}"
             )
+        total = at_least_zero("total", published)
         out = {f"{HOURLY}{fuel}.total": total}
         if fuel in SPLIT:
-            parts = {use: concept(use) for use in SPLIT[fuel]}
+            parts = {use: at_least_zero(use, concept(use)) for use in SPLIT[fuel]}
             # Rounding can leave the rest a hair below zero where nothing else runs.
-            rest = np.maximum(total - np.sum(list(parts.values()), axis=0), 0.0)
+            rest = at_least_zero(OTHER_USES, total - np.sum(list(parts.values()), axis=0))
             out |= {f"{HOURLY}{fuel}.{u}": e for u, e in parts.items()} | {f"{HOURLY}{fuel}.{OTHER_USES}": rest}
         if fuel in SOLAR:
             net, pv = concept("net"), concept("pv")
-            if (np.abs(total + pv - net) > _rounding(steps, 3, total + np.abs(pv))).any():
+            if (np.abs(published + pv - net) > _rounding(steps, 3, np.abs(published) + np.abs(pv))).any():
                 raise ProfileError(f"{name}: net electricity is not the total plus pv")
             out |= {f"{HOURLY}{fuel}.net": net, f"{HOURLY}{fuel}.pv": pv}
-        return out
+        return out, zeroed
+
+
+def _clock(hour: float) -> str:
+    minutes = round(hour * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 def _annual(column: str) -> str:
@@ -256,7 +355,14 @@ def _rounding(steps: int, columns: int, size: np.ndarray) -> np.ndarray:
     return steps * columns * HALF_STEP + 2 * FLOAT32 * size
 
 
-def _hourly(values: pa.ChunkedArray, column: Column, steps: int, name: str, notes: list[str]) -> np.ndarray:
+@dataclass(frozen=True)
+class _Trace:
+    column: str
+    kwh: float  # in the year, as a positive number
+    text: str
+
+
+def _hourly(values: pa.ChunkedArray, column: Column, steps: int, name: str, traces: list[_Trace]) -> np.ndarray:
     array = values.combine_chunks().to_numpy(zero_copy_only=False).astype(np.float64)
     if not np.isfinite(array).all():
         raise ProfileError(f"{name}: {column.name} has missing or infinite values")
@@ -266,7 +372,5 @@ def _hourly(values: pa.ChunkedArray, column: Column, steps: int, name: str, note
     if use not in ("pv", "net") and array.min() < 0:
         below = array[array < 0] * column.factor
         what = f"{column.name}, {len(below)} steps, {-below.sum():.4f} kWh in the year, lowest {below.min():.5f}"
-        if -below.sum() > NEGATIVE_KWH:
-            raise ProfileError(f"{name}: negative consumption in {what}")
-        notes.append(what)
+        traces.append(_Trace(column.name, float(-below.sum()), what))
     return array.reshape(-1, steps).sum(axis=1) * column.factor

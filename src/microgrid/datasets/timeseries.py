@@ -9,7 +9,8 @@ one row group per model. Fetching, checksums, temporary files, the manifest and 
     fetched. ``oedi_hourly`` in the manifest says which models the state has in the store and whether all are here.
   * Resume is per part: a run that is cut off loses at most the ``batch`` models it was working on.
   * A passing fault is retried. A model that still fails, or cannot be reduced, is reported and left out; the state is
-    then not complete, and the next run tries it again.
+    then not complete, and the next run tries it again. If a whole batch fails by passing faults, the store is out of
+    reach: the run ends there and reports how many models it did not try.
   * One run at a time per state, enforced by a lock on the state's folder.
 """
 
@@ -17,18 +18,20 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import json
 import os
 import random
 import re
 import time
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -60,12 +63,14 @@ FIRST_WAIT_S = 1.0  # doubled after each attempt, with up to half as much again 
 MAX_WORKERS = 16
 KEPT_SHARE = 0.10  # of the raw size, for the disk check only; DC keeps 2% (homes) and 8% (commercial)
 _STATES_FIELD = "oedi_hourly"  # our top-level field in the manifest: state folder -> its models, and if all are here
+_FACTS_FIELD = "oedi_hourly_facts"  # our top-level field in the manifest: state folder -> model -> facts about it
 _PART_FIELD = "hourly"  # our field in the entry of a part file
 _NAME = re.compile(r"(?P<model>[1-9][0-9]*)-0\.parquet")
 _RAW_LEFTOVER = re.compile(r"[0-9]+-0\.parquet|\.[0-9]+-0\.parquet\.[0-9a-f]{32}\.part")
 _DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
 
 _NOTE = b"note"  # in the schema metadata of a reduced table: something about this model worth keeping
+_DETAILS = b"details"  # the same in figures: a JSON object
 
 Reducer = Callable[[Path, str], pa.Table]  # (raw file, model id) -> the rows to keep
 
@@ -81,6 +86,7 @@ class Source:
     sha256: str  # of the raw file, which is not kept
     fetched: str  # date, UTC
     note: str = ""  # what the reduction had to say about this model, if anything
+    details: Mapping[str, Any] = field(default_factory=dict)  # the same in figures
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,7 @@ class Part:
     path: str  # relative to the data root
     entry: FileEntry
     sources: tuple[Source, ...]  # in the order of the file's row groups
+    settings: Mapping[str, Any] = field(default_factory=dict)  # the reduction's; empty if none were recorded
 
 
 @dataclass(frozen=True)
@@ -103,6 +110,7 @@ class SeriesResult:
     bytes_downloaded: int
     complete: bool
     failed: dict[str, str] = field(default_factory=dict)  # model id -> why
+    not_tried: int = 0  # models left when the store could no longer be reached
 
 
 def series_prefix(sel: Selection) -> str:
@@ -147,6 +155,15 @@ def recorded_state(sel: Selection, root: Path) -> SeriesState | None:
     raise OediError(f"the manifest at {root} has an unreadable record of the hourly data of {sel}")
 
 
+def recorded_facts(sel: Selection, root: Path) -> dict[str, dict[str, Any]]:
+    """Model id -> what ``download_series`` was told about the model; without the models nothing is recorded for."""
+    states = _read_or_empty(Path(root)).extra.get(_FACTS_FIELD, {})
+    facts = states.get(series_folder(sel), {}) if isinstance(states, dict) else None
+    if not isinstance(facts, dict) or not all(isinstance(f, dict) for f in facts.values()):
+        raise OediError(f"the manifest at {root} has an unreadable record of the models of {sel}")
+    return facts
+
+
 def recorded_parts(sel: Selection, root: Path) -> list[Part]:
     """The state's part files as recorded in the manifest. Does not look at the files."""
     return _parts_of(_read_or_empty(Path(root)), sel)
@@ -161,9 +178,10 @@ def _parts_of(manifest: Manifest, sel: Selection) -> list[Part]:
             record = entry.extra[_PART_FIELD]
             prefix = record["source"]
             sources = tuple(Source(url=f"{prefix}{m['model_id']}-0.parquet", **m) for m in record["models"])
-        except (KeyError, TypeError) as exc:
+            settings = dict(record.get("settings", {}))
+        except (KeyError, TypeError, ValueError) as exc:
             raise OediError(f"the manifest has an unreadable record of {rel}: {type(exc).__name__} {exc}") from exc
-        parts.append(Part(rel, entry, sources))
+        parts.append(Part(rel, entry, sources, settings))
     return parts
 
 
@@ -259,9 +277,20 @@ def _with_state(manifest: Manifest, sel: Selection, state: SeriesState) -> Manif
     return replace(manifest, extra={**manifest.extra, _STATES_FIELD: dict(sorted(states.items()))})
 
 
-def _part_entry(sel: Selection, path: Path, sources: Sequence[Source]) -> FileEntry:
-    models = [{k: v for k, v in asdict(s).items() if k != "url" and v != ""} for s in sources]
-    record = {"source": STORE_URL + series_prefix(sel), "models": models}
+def _with_facts(manifest: Manifest, sel: Selection, facts: Mapping[str, Mapping[str, Any]]) -> Manifest:
+    states = manifest.extra.get(_FACTS_FIELD, {})
+    if not isinstance(states, dict):
+        raise OediError(f"the manifest has an unreadable {_FACTS_FIELD!r} field")
+    known = states.get(series_folder(sel), {}) | {m: dict(f) for m, f in facts.items()}
+    states = {**states, series_folder(sel): dict(sorted(known.items(), key=lambda kv: int(kv[0])))}
+    return replace(manifest, extra={**manifest.extra, _FACTS_FIELD: dict(sorted(states.items()))})
+
+
+def _part_entry(sel: Selection, path: Path, sources: Sequence[Source], settings: Mapping[str, Any]) -> FileEntry:
+    models = [{k: v for k, v in asdict(s).items() if k != "url" and v not in ("", {})} for s in sources]
+    record: dict[str, Any] = {"source": STORE_URL + series_prefix(sel), "models": models}
+    if settings:
+        record["settings"] = dict(settings)
     return FileEntry(path.stat().st_size, sha256_file(path), path.stat().st_mtime_ns, {_PART_FIELD: record})
 
 
@@ -299,11 +328,19 @@ def _choose(listed: dict[str, RemoteObject], models: Sequence[str] | None, limit
     return chosen if limit is None else chosen[:limit]
 
 
+@dataclass(frozen=True)
+class _Failure:
+    why: str
+    out_of_reach: bool  # a fault that could have passed, but did not within all attempts
+
+
 def download_series(
     sel: Selection,
     root: Path,
     reduce: Reducer,
     *,
+    settings: Mapping[str, Any] | None = None,
+    facts: Mapping[str, Mapping[str, Any]] | None = None,
     models: Sequence[str] | None = None,
     limit: int | None = None,
     workers: int = 8,
@@ -314,7 +351,8 @@ def download_series(
 ) -> SeriesResult:
     """Fetch and reduce the state's models that are not here yet: all, or those in ``models``, or the first ``limit``.
 
-    ``reduce`` is called from several threads. Every table it returns must have the same columns.
+    ``reduce`` is called from several threads. Every table it returns must have the same columns. The manifest records
+    its ``settings`` with every part, and the ``facts`` about each model that is asked for or already here.
     """
     root = _need_root(root)
     if (limit is not None and limit < 1) or batch < 1 or not 1 <= workers <= MAX_WORKERS:
@@ -329,6 +367,7 @@ def download_series(
         raw = folder / RAW_FOLDER
         _clear_raw(raw)
         here, gone = _present(sel, root, listed, log)
+        chosen_set = set(chosen)
         todo = [m for m in chosen if m not in here]
         size = sum(listed[m].size for m in todo)
         log(f"{sel}: {len(listed)} models in the store, {len(chosen)} chosen, {len(chosen) - len(todo)} already here")
@@ -341,11 +380,13 @@ def download_series(
         def start(m: Manifest) -> Manifest:
             kept = {rel: e for rel, e in m.files.items() if rel not in gone}
             state = SeriesState(tuple(listed), complete=not set(listed) - here)
+            told = {i: f for i, f in (facts or {}).items() if i in here or i in chosen_set}
+            m = _with_facts(m, sel, told) if told else m
             return _with_state(replace(m, files=kept), sel, state)
 
         _update_manifest(root, start)
 
-        def fetch(model: str) -> tuple[Source, pa.Table] | str:
+        def fetch(model: str) -> tuple[Source, pa.Table] | _Failure:
             """The model's source and rows, or why it failed."""
             obj, dest = listed[model], raw / f"{model}-0.parquet"
             try:
@@ -354,35 +395,40 @@ def download_series(
             except (ValueError, OSError, pa.ArrowException) as exc:  # OediError is a ValueError
                 if _disk_full(exc):
                     raise
-                return str(exc)
+                return _Failure(str(exc), isinstance(exc, OediError) and _may_pass(exc))
             finally:
                 dest.unlink(missing_ok=True)
             url = STORE_URL + urllib.parse.quote(obj.key)
             today = datetime.now(UTC).date().isoformat()
             labels = dict(table.schema.metadata or {})
             note = labels.pop(_NOTE, b"").decode()
-            source = Source(model, url, obj.size, obj.etag, entry.sha256, today, note)
+            details = json.loads(labels.pop(_DETAILS, b"{}"))
+            source = Source(model, url, obj.size, obj.etag, entry.sha256, today, note, details)
             return source, table.replace_schema_metadata(labels)
 
         failed: dict[str, str] = {}
-        done = bytes_done = 0
+        done = bytes_done = not_tried = 0
         began = time.monotonic()
         pool = ThreadPoolExecutor(workers)
         try:
             for i in range(0, len(todo), batch):
                 group = todo[i : i + batch]
                 results = dict(zip(group, pool.map(fetch, group), strict=True))
-                good = [r for r in results.values() if not isinstance(r, str)]
-                bad = {m: r for m, r in results.items() if isinstance(r, str)}
-                failed.update(bad)
-                for model, why in bad.items():
-                    log(f"model {model} failed: {why}")
+                good = [r for r in results.values() if not isinstance(r, _Failure)]
+                bad = {m: r for m, r in results.items() if isinstance(r, _Failure)}
+                failed.update({m: r.why for m, r in bad.items()})
+                for model, failure in bad.items():
+                    log(f"model {model} failed: {failure.why}")
                 for source, _ in good:
                     if source.note:
                         log(f"model {source.model_id}: {source.note}")
                 if not good:
-                    raise OediError(f"none of the {len(group)} models of this batch arrived; stopping. {bad[group[0]]}")
-                _store_part(sel, root, good)
+                    if all(f.out_of_reach for f in bad.values()) and i + batch < len(todo):
+                        not_tried = len(todo) - i - batch
+                        log(f"nothing arrives any more; stopping with {not_tried} models not tried")
+                        break
+                    continue
+                _store_part(sel, root, good, settings or {})
                 here.update(s.model_id for s, _ in good)
                 done += len(good)
                 bytes_done += sum(s.size for s, _ in good)
@@ -393,16 +439,16 @@ def download_series(
             _clear_raw(raw)
         complete = not set(listed) - here
         _update_manifest(root, lambda m: _with_state(m, sel, SeriesState(tuple(listed), complete)))
-    return SeriesResult(done, len(chosen) - len(todo), bytes_done, complete, failed)
+    return SeriesResult(done, len(chosen) - len(todo), bytes_done, complete, failed, not_tried)
 
 
-def _store_part(sel: Selection, root: Path, good: list[tuple[Source, pa.Table]]) -> None:
+def _store_part(sel: Selection, root: Path, good: list[tuple[Source, pa.Table]], settings: Mapping[str, Any]) -> None:
     # A file of this name that the manifest does not know is what a run left that was killed before recording it.
     numbers = [int(Path(p.path).stem.removeprefix("part-")) for p in recorded_parts(sel, root)]
     number = next(n for n in range(len(numbers) + 1) if n not in numbers)
     rel = f"{series_folder(sel)}part-{number:05d}.parquet"
     _write_part(root / rel, [t for _, t in good])
-    entry = _part_entry(sel, root / rel, [s for s, _ in good])
+    entry = _part_entry(sel, root / rel, [s for s, _ in good], settings)
     _update_manifest(root, lambda m: replace(m, files={**m.files, rel: entry}))
 
 
