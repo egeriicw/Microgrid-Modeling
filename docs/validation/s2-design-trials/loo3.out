@@ -1,0 +1,259 @@
+
+## DC resstock K=5 data weights, 1134 models
+scenario                               all details  parcel record + heating fuel  parcel record  footprint + use  use only  nothing
+n                                          1134.00                       1134.00        1134.00          1134.00   1134.00  1134.00
+score med                                     0.03                          0.19           0.27             0.30      0.38     0.49
+elec: one building, median err %             27.18                         32.71          40.28            40.16     41.67    48.33
+elec: one building, 9 in 10 within %         74.01                         83.68         123.77           126.70    136.49   176.29
+elec: expected value, median err %           22.58                         23.68          33.71            32.55     32.81    39.88
+elec: total of 10, median err %              10.28                         11.77          17.18            17.38     17.81    20.25
+elec: total of 100, median err %              3.48                          3.89           5.68             5.39      5.76     6.57
+elec: total of 100, 9 in 10 within %          8.43                          9.91          15.36            12.24     13.89    14.57
+elec: total of all, err %                    -0.01                         -0.44           1.18             0.46     -0.00    -0.00
+all fuels: one building, median err %        26.92                         26.05          28.16            30.68     35.49    59.40
+all fuels: total of 100, median err %         3.70                          3.19           3.81             4.10      4.85     7.45
+all fuels: total of all, err %               -0.16                          0.79           1.45            -0.80     -0.00     0.00
+
+## DC resstock: error by score (all scenarios and random blanks pooled)
+                  n  elec: one building, median err %  elec: one building, 9 in 10 within %  elec: total of 100, median err %  elec: total of 100, 9 in 10 within %  all fuels: one building, median err %  all fuels: total of 100, median err %
+score band                                                                                                                                                                                                                                       
+[0.01, 0.02)    223                              22.4                                  63.2                               4.2                                   8.3                                   23.0                                    3.1
+[0.05, 0.075)   214                              30.8                                  89.9                              10.3                                  15.9                                   31.2                                    2.9
+[0.0, 0.01)     209                              23.1                                  58.5                               1.9                                   4.8                                   26.5                                    2.5
+[0.02, 0.03)    228                              25.2                                  70.2                               3.7                                   7.8                                   24.0                                    2.5
+[0.075, 0.1)    200                              32.5                                  93.0                               2.9                                   6.8                                   30.9                                    4.7
+[0.03, 0.05)    217                              28.2                                  81.2                               2.8                                   6.6                                   28.0                                    2.8
+[0.15, 0.2)    1598                              31.4                                  83.3                               4.1                                  10.6                                   27.5                                    3.7
+[0.1, 0.15)     435                              30.8                                  77.8                               3.7                                   8.4                                   26.7                                    4.8
+[0.25, 0.3)    2110                              37.2                                 114.0                               5.8                                  14.6                                   29.4                                    4.1
+[0.2, 0.25)    1021                              32.8                                  90.9                               4.3                                  10.3                                   30.6                                    3.8
+[0.3, 0.35)    1928                              37.7                                 115.7                               4.9                                  12.6                                   32.4                                    4.9
+[0.4, 0.5)     1389                              46.9                                 167.3                               6.5                                  16.1                                   55.3                                    7.1
+[0.35, 0.4)    1568                              40.9                                 129.5                               6.0                                  14.1                                   37.3                                    4.9
+                                 5%    50%    95%    max
+scenario                                                
+all details                   0.002  0.026  0.105  0.264
+parcel record + heating fuel  0.182  0.190  0.225  0.340
+parcel record                 0.261  0.266  0.284  0.408
+footprint + use               0.303  0.303  0.309  0.421
+use only                      0.383  0.383  0.383  0.383
+nothing                       0.490  0.490  0.490  0.490
+random blanks                 0.101  0.257  0.407  0.490
+
+## DC resstock OTHER scaling rule (scaled by floor area)
+scenario                               all details  parcel record
+n                                          1134.00        1134.00
+score med                                     0.03           0.27
+elec: one building, median err %             28.85          44.15
+elec: one building, 9 in 10 within %         80.56         134.89
+elec: expected value, median err %           23.00          33.81
+elec: total of 10, median err %              11.56          18.71
+elec: total of 100, median err %              5.26           6.17
+elec: total of 100, 9 in 10 within %         12.53          16.71
+elec: total of all, err %                     4.94           1.56
+all fuels: one building, median err %        27.26          28.08
+all fuels: total of 100, median err %         4.13           4.36
+all fuels: total of all, err %                4.12           1.62
+
+## DC comstock K=5 data weights, 1662 models
+scenario                               all details  parcel record  footprint + use  use only  footprint, no use  nothing
+n                                          1662.00        1662.00          1662.00   1662.00            1662.00  1662.00
+score med                                     0.01           0.05             0.05      0.09               0.67     0.71
+elec: one building, median err %             27.03          29.28            29.81     85.01              43.43    90.79
+elec: one building, 9 in 10 within %         73.31          79.04            80.84    307.07             130.57   336.24
+elec: expected value, median err %           21.39          23.67            23.65     74.45              36.29    76.16
+elec: total of 10, median err %              11.36          12.16            14.96     49.70              20.49    63.50
+elec: total of 100, median err %              4.34           4.73             5.75     32.57               8.44    55.60
+elec: total of 100, 9 in 10 within %         11.68          10.46            13.42     51.14              18.82    69.07
+elec: total of all, err %                     0.90          -2.64             0.52      1.30              -0.61     0.77
+all fuels: one building, median err %        24.59          25.10            27.37     85.60              47.46    91.51
+all fuels: total of 100, median err %         3.86           4.80             4.64     34.28               7.75    55.32
+all fuels: total of all, err %                1.04          -3.47             0.37      1.32              -0.97     0.78
+
+## DC comstock: error by score (all scenarios and random blanks pooled)
+                  n  elec: one building, median err %  elec: one building, 9 in 10 within %  elec: total of 100, median err %  elec: total of 100, 9 in 10 within %  all fuels: one building, median err %  all fuels: total of 100, median err %
+score band                                                                                                                                                                                                                                       
+[0.0, 0.01)    1042                              25.9                                  68.5                               3.7                                   8.7                                   25.5                                    3.3
+[0.01, 0.02)    815                              27.1                                  76.3                               4.3                                  11.1                                   23.8                                    4.1
+[0.02, 0.03)    509                              26.5                                  74.6                               5.0                                  11.7                                   25.5                                    4.8
+[0.03, 0.05)   2626                              31.9                                  93.0                               5.5                                  16.1                                   28.1                                    6.4
+[0.05, 0.075)  2953                              39.9                                 114.0                               9.0                                  19.1                                   36.8                                    7.9
+[0.075, 0.1)   2009                              84.8                                 305.8                              33.3                                  51.0                                   84.7                                   33.2
+[0.6, 0.7)     4821                              53.6                                 155.2                              12.2                                  25.4                                   57.6                                   11.4
+[0.7, 1.01)    1845                              90.1                                 332.3                              54.7                                  69.5                                   90.8                                   54.3
+                      5%    50%    95%    max
+scenario                                     
+all details        0.002  0.008  0.023  0.072
+parcel record      0.045  0.047  0.053  0.072
+footprint + use    0.050  0.050  0.054  0.074
+use only           0.089  0.089  0.089  0.089
+footprint, no use  0.670  0.670  0.671  0.677
+nothing            0.709  0.709  0.709  0.709
+random blanks      0.020  0.623  0.695  0.709
+
+## DC comstock OTHER scaling rule (not scaled)
+scenario                               all details  parcel record
+n                                          1662.00        1662.00
+score med                                     0.01           0.05
+elec: one building, median err %             30.64          30.51
+elec: one building, 9 in 10 within %         83.43          79.70
+elec: expected value, median err %           24.30          24.44
+elec: total of 10, median err %              14.17          13.28
+elec: total of 100, median err %              9.04           6.84
+elec: total of 100, 9 in 10 within %         19.49          15.82
+elec: total of all, err %                    -3.09          -3.94
+all fuels: one building, median err %        29.50          25.83
+all fuels: total of 100, median err %        10.52           6.24
+all fuels: total of all, err %               -3.07          -4.87
+
+## Philadelphia resstock K=5 data weights, 2416 models
+scenario                               all details  parcel record + heating fuel  parcel record  footprint + use  use only  nothing
+n                                          2416.00                       2416.00        2416.00          2416.00   2416.00  2416.00
+score med                                     0.02                          0.16           0.22             0.25      0.34     0.44
+elec: one building, median err %             29.68                         32.79          42.37            41.41     43.96    46.30
+elec: one building, 9 in 10 within %         79.36                         86.85         131.06           129.45    146.73   156.32
+elec: expected value, median err %           23.13                         24.93          33.98            33.68     36.33    37.11
+elec: total of 10, median err %               9.06                         11.42          17.08            16.16     16.15    18.44
+elec: total of 100, median err %              3.92                          3.67           5.48             5.19      5.53     5.61
+elec: total of 100, 9 in 10 within %          8.69                          8.58          12.81            11.69     13.35    14.19
+elec: total of all, err %                     0.20                         -0.18          -0.74            -0.48     -0.00     0.00
+all fuels: one building, median err %        25.61                         25.54          27.76            29.20     38.96    52.02
+all fuels: total of 100, median err %         2.86                          2.66           3.01             3.51      4.37     5.91
+all fuels: total of all, err %                0.47                          0.38           0.35            -0.26     -0.00     0.00
+
+## Philadelphia resstock: error by score (all scenarios and random blanks pooled)
+                  n  elec: one building, median err %  elec: one building, 9 in 10 within %  elec: total of 100, median err %  elec: total of 100, 9 in 10 within %  all fuels: one building, median err %  all fuels: total of 100, median err %
+score band                                                                                                                                                                                                                                       
+[0.0, 0.01)     950                              28.8                                  74.1                               2.6                                   7.1                                   23.8                                    2.5
+[0.01, 0.02)    458                              26.9                                  66.9                               2.8                                   6.9                                   24.3                                    2.4
+[0.03, 0.05)    435                              31.5                                  85.5                               3.2                                   8.0                                   26.3                                    2.7
+[0.2, 0.25)    4489                              38.1                                 111.7                               4.9                                  10.6                                   29.8                                    3.7
+[0.15, 0.2)    4196                              33.6                                  87.4                               3.7                                   8.5                                   26.5                                    3.2
+[0.05, 0.075)   364                              31.5                                  80.7                               2.9                                   7.0                                   28.0                                    3.6
+[0.02, 0.03)    283                              30.1                                  91.5                               6.6                                  11.5                                   27.5                                    4.9
+[0.1, 0.15)    1306                              33.3                                  86.8                               3.0                                   8.3                                   28.2                                    2.9
+[0.075, 0.1)    440                              32.0                                  89.9                               4.0                                   9.4                                   29.6                                    3.6
+[0.25, 0.3)    4373                              39.2                                 121.3                               5.8                                  13.0                                   31.7                                    3.7
+[0.3, 0.35)    3655                              43.4                                 138.4                               5.3                                  12.8                                   38.3                                    4.4
+[0.35, 0.4)     639                              42.8                                 149.5                               4.8                                  12.0                                   40.7                                    5.1
+[0.4, 0.5)     2571                              45.9                                 155.9                               5.3                                  13.2                                   51.5                                    5.5
+[0.5, 0.6)        1                              13.6                                  13.6                               NaN                                   NaN                                  482.1                                    NaN
+                                 5%    50%    95%    max
+scenario                                                
+all details                   0.000  0.015  0.101  0.306
+parcel record + heating fuel  0.157  0.161  0.192  0.326
+parcel record                 0.219  0.221  0.240  0.359
+footprint + use               0.255  0.255  0.257  0.395
+use only                      0.341  0.341  0.341  0.341
+nothing                       0.443  0.443  0.443  0.443
+random blanks                 0.088  0.228  0.367  0.531
+
+## Philadelphia resstock OTHER scaling rule (scaled by floor area)
+scenario                               all details  parcel record
+n                                          2416.00        2416.00
+score med                                     0.02           0.22
+elec: one building, median err %             30.39          41.07
+elec: one building, 9 in 10 within %         83.54         126.27
+elec: expected value, median err %           23.75          33.83
+elec: total of 10, median err %               9.74          13.26
+elec: total of 100, median err %              4.43           5.54
+elec: total of 100, 9 in 10 within %         12.68          13.77
+elec: total of all, err %                     3.43          -0.51
+all fuels: one building, median err %        25.72          28.23
+all fuels: total of 100, median err %         3.57           3.00
+all fuels: total of all, err %                2.75           0.51
+
+## Philadelphia comstock K=5 data weights, 1753 models
+scenario                               all details  parcel record  footprint + use  use only  footprint, no use  nothing
+n                                          1753.00        1753.00          1753.00   1753.00            1753.00  1753.00
+score med                                     0.01           0.04             0.04      0.07               0.64     0.67
+elec: one building, median err %             24.96          30.12            31.27     86.17              50.42    89.85
+elec: one building, 9 in 10 within %         71.03          83.20            90.71    191.49             124.88   129.82
+elec: expected value, median err %           21.22          24.89            24.22     76.34              39.89    76.96
+elec: total of 10, median err %              10.58          13.05            11.68     62.18              23.91    80.02
+elec: total of 100, median err %              4.76           5.39             4.61     57.25               9.55    75.73
+elec: total of 100, 9 in 10 within %         11.18          12.76            11.44     69.85              21.36    83.74
+elec: total of all, err %                    -0.79          -1.74            -0.69      2.06              -2.64     1.37
+all fuels: one building, median err %        22.17          24.98            26.30     84.34              52.24    89.44
+all fuels: total of 100, median err %         4.56           4.31             4.54     51.70              11.04    73.35
+all fuels: total of all, err %                0.58          -3.78            -2.01      1.74              -2.91     1.36
+
+## Philadelphia comstock: error by score (all scenarios and random blanks pooled)
+                  n  elec: one building, median err %  elec: one building, 9 in 10 within %  elec: total of 100, median err %  elec: total of 100, 9 in 10 within %  all fuels: one building, median err %  all fuels: total of 100, median err %
+score band                                                                                                                                                                                                                                       
+[0.0, 0.01)    1036                              26.6                                  74.1                               3.7                                   8.8                                   23.5                                    4.1
+[0.02, 0.03)    722                              25.7                                  71.2                               5.0                                  11.5                                   23.0                                    4.1
+[0.01, 0.02)   1072                              24.8                                  73.3                               4.5                                   9.8                                   22.0                                    3.9
+[0.03, 0.05)   5043                              35.0                                  98.2                               9.3                                  18.8                                   30.0                                    6.0
+[0.05, 0.075)  2658                              83.7                                 176.3                              49.2                                  64.5                                   81.0                                   43.1
+[0.6, 0.7)     6993                              69.8                                 143.5                              32.1                                  46.6                                   71.3                                   27.3
+[0.075, 0.1)      6                              83.1                                1339.3                               NaN                                   NaN                                  137.9                                    NaN
+                      5%    50%    95%    max
+scenario                                     
+all details        0.002  0.010  0.026  0.066
+parcel record      0.034  0.036  0.041  0.061
+footprint + use    0.039  0.039  0.043  0.060
+use only           0.070  0.070  0.070  0.070
+footprint, no use  0.643  0.643  0.643  0.651
+nothing            0.674  0.674  0.674  0.674
+random blanks      0.016  0.070  0.663  0.674
+
+## Philadelphia comstock OTHER scaling rule (not scaled)
+scenario                               all details  parcel record
+n                                          1753.00        1753.00
+score med                                     0.01           0.04
+elec: one building, median err %             29.81          31.29
+elec: one building, 9 in 10 within %         80.78          85.26
+elec: expected value, median err %           24.21          25.44
+elec: total of 10, median err %              14.85          13.48
+elec: total of 100, median err %              7.71           5.71
+elec: total of 100, 9 in 10 within %         18.39          12.01
+elec: total of all, err %                    -3.89          -2.93
+all fuels: one building, median err %        27.62          25.46
+all fuels: total of 100, median err %         6.93           5.36
+all fuels: total of all, err %               -2.49          -5.12
+
+## Philadelphia homes matched to the REST of Pennsylvania (17949 models)
+scenario                               all details  parcel record  use only
+n                                          2416.00        2416.00   2416.00
+score med                                     0.01           0.26      0.41
+elec: one building, median err %             29.92          41.21     45.17
+elec: one building, 9 in 10 within %         68.91         149.74    175.70
+elec: expected value, median err %           22.95          33.84     43.46
+elec: total of 10, median err %              11.01          16.95     20.05
+elec: total of 100, median err %              4.97           6.66      9.19
+elec: total of 100, 9 in 10 within %         10.90          18.56     21.26
+elec: total of all, err %                    -5.42           5.11     12.84
+all fuels: one building, median err %        25.87          27.33     38.49
+all fuels: total of 100, median err %         6.00           5.17      4.21
+all fuels: total of all, err %                5.60           3.52     -2.83
+
+## Philadelphia homes matched to ALL of Pennsylvania (20365 models)
+scenario                               all details  parcel record  use only
+n                                          2416.00        2416.00   2416.00
+score med                                     0.01           0.27      0.41
+elec: one building, median err %             29.15          42.03     46.59
+elec: one building, 9 in 10 within %         72.35         150.84    184.86
+elec: expected value, median err %           22.08          34.47     41.05
+elec: total of 10, median err %              10.61          18.28     19.31
+elec: total of 100, median err %              3.28           7.14      8.23
+elec: total of 100, 9 in 10 within %          8.43          15.60     20.28
+elec: total of all, err %                    -1.88           4.61      9.11
+all fuels: one building, median err %        25.61          28.68     38.03
+all fuels: total of 100, median err %         4.16           3.85      5.27
+all fuels: total of all, err %                4.48           2.71     -1.60
+
+## Philadelphia commercial matched to ALL of Pennsylvania (4276 models)
+scenario                               all details  parcel record  use only
+n                                          1753.00        1753.00   1753.00
+score med                                     0.01           0.04      0.08
+elec: one building, median err %             24.74          29.52     86.23
+elec: one building, 9 in 10 within %         63.20          83.28    175.55
+elec: expected value, median err %           19.39          23.68     76.77
+elec: total of 10, median err %              11.70          13.10     72.56
+elec: total of 100, median err %              4.47           5.89     67.13
+elec: total of 100, 9 in 10 within %         10.45          13.65     76.95
+elec: total of all, err %                    -3.75          -3.74    -12.91
+all fuels: one building, median err %        22.19          24.14     85.19
+all fuels: total of 100, median err %         4.07           3.79     62.00
+all fuels: total of all, err %               -0.60          -3.72    -13.09
