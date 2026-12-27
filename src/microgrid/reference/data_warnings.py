@@ -129,12 +129,20 @@ def _warning(raw: Any, where: str, ontology: Ontology, seen: set[str]) -> DataWa
     product, state = scope["product"], scope["state"]
     county, use, measure = (scope.get(k) for k in optional)
     _check_scope(product, state, county, use, measure, ontology, f"{where}: scope")
-    source = mapping(entry["evidence"], f"{where}: evidence", ("document", "section"))
+    evidence, added = read_evidence(entry["evidence"], where), read_added(entry["added"], where)
+    plain = text(entry["text"], f"{where}: text")
+    return DataWarning(name, product, state, county, use, measure, plain, evidence, added)
+
+
+def read_evidence(raw: Any, where: str) -> Evidence:
+    source = mapping(raw, f"{where}: evidence", ("document", "section"))
     document = text(source["document"], f"{where}: evidence: document")
     if PurePosixPath(document).is_absolute() or ".." in PurePosixPath(document).parts:
         raise ReferenceDataError(f"{where}: evidence: document must be a path in the repository, got {document!r}")
-    if type(entry["added"]) is not datetime.date:
-        raise ReferenceDataError(f"{where}: added must be a date such as 2026-12-24, got {entry['added']!r}")
-    evidence = Evidence(document, text(source["section"], f"{where}: evidence: section"))
-    plain = text(entry["text"], f"{where}: text")
-    return DataWarning(name, product, state, county, use, measure, plain, evidence, entry["added"])
+    return Evidence(document, text(source["section"], f"{where}: evidence: section"))
+
+
+def read_added(raw: Any, where: str) -> datetime.date:
+    if type(raw) is not datetime.date:
+        raise ReferenceDataError(f"{where}: added must be a date such as 2026-12-24, got {raw!r}")
+    return raw

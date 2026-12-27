@@ -14,6 +14,9 @@ It reads your data folder and changes nothing in it.
 2. The census count of homes, in `outside/census/` under the data folder. If a file is missing, the error names it.
 3. For a city or county, an entry in `outside/places.yaml`: [`reference-data.md`](../reference/reference-data.md),
    section "Places". A whole state needs no entry.
+4. To see NREL's totals beside what utilities sold: two EIA files in `outside/eia/`, listed in
+   [`reference-data.md`](../reference/reference-data.md), section "Utility sales". Without them the report is still made,
+   and section 2 says that the figures are unavailable.
 
 ## The command
 
@@ -27,8 +30,8 @@ uv run --extra dev python -m microgrid.reports stock --place cleveland \
 For a whole state, use `--state MD` in place of `--place cleveland`.
 
 It writes two files and prints their names: `cleveland.md`, the report, and `cleveland.json`, the same content for
-programs, with every figure unrounded and the checksums of the data files. A report takes from a few seconds to about
-half a minute, longer on a slow machine.
+programs, with every figure unrounded and the checksums of the data files. A report takes from a quarter of a
+minute to about a minute and a half, longer on a slow machine.
 
 | Option | Meaning |
 |---|---|
@@ -47,6 +50,16 @@ writes nothing and ends with code 2.
 ## Reading the report
 
 Read section 2 first. It says what the figures are, what a range means, and gives every warning on file for the place.
+It also has a table that sets NREL's totals for the state beside what utilities sold there in 2018.
+
+- **NREL's total as a share of sales**: 100% is a match, 122% is 22% too high.
+- **Share expected of ComStock**: commercial totals should fall short, because NREL leaves out some kinds of building.
+  Compare the commercial share with this one, not with 100%. A difference of less than about 15% of it means nothing.
+- For a city or county the table is still the **whole state's**. The project has no sales figures for a place, so do
+  not apply the state's shares to it.
+- The table always shows NREL's own totals, also with `--scale-homes-to-census`.
+
+The marks in the other tables:
 
 - **1,960 (1,910 to 2,020)**: the figure and its range. The range shows only how far the figure could move if NREL had
   simulated other buildings. It is not the accuracy of the figure.
@@ -78,9 +91,10 @@ report = build_stock_report("/path/to/data", place="cleveland", census_vintage=2
 report.markdown                  # the report
 report.data["sections"]          # the same, as titled sections of text, list and table blocks
 report.data["summaries"]         # every summary it is made from, unrounded
+report.data["utility_sales"]     # the state's totals, sales and shares; "unavailable" says why there are none
 report.data["withheld"]          # figures without a range, and marked figures
 ```
 
 A figure in a table is a dictionary: `text` as shown, `value`, `low` and `high` unrounded, and `source`, which names the
 summary it comes from. The package `microgrid.reports` works out no figure of its own except the ratio of the two home
-counts and the scaling by it.
+counts, the scaling by it, and the state's totals divided by utility sales.

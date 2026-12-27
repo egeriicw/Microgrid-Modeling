@@ -113,6 +113,9 @@ def test_every_figure_cell_is_a_figure_of_a_summary_or_the_census(reports, kind)
         if source["part"] == "census":
             assert cell["value"] == report.data["census"][source["figure"]]
             continue
+        if source["part"] == "utility_sales":
+            assert cell["value"] == report.data["utility_sales"]["rows"][source["row"]][source["figure"]]
+            continue
         row = summary_row(report, source)
         assert (cell["value"], cell["low"], cell["high"]) == (row["value"], row["low"], row["high"])
     assert seen > 100

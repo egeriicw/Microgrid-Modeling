@@ -10,12 +10,23 @@ from pathlib import Path
 from typing import Any
 
 from microgrid.ontology import Ontology, load_ontology
-from microgrid.reference import HousingUnits, Place, housing_units, load_places, match_tracts, tracts_for, warnings_for
+from microgrid.reference import (
+    HousingUnits,
+    Place,
+    housing_units,
+    load_places,
+    match_tracts,
+    state_name,
+    tracts_for,
+    warnings_for,
+)
 from microgrid.reference.states import STATE_FIPS, state_of
 from microgrid.reports import wording
 from microgrid.reports.document import Block, bullets, render, table, text
 from microgrid.reports.errors import ReportError
 from microgrid.reports.figures import ROUNDING_RULE, figure_cell, models_in, round_together
+from microgrid.reports.sales import YEAR as SALES_YEAR
+from microgrid.reports.sales import SalesComparison, compare_with_sales, sales_blocks
 from microgrid.stock import (
     DEFAULT_MIN_MODELS,
     DEFAULT_RESAMPLES,
@@ -127,7 +138,9 @@ def build_stock_report(
         for county in counties or (None,)
         for w in warnings_for(product, state, county=county)
     }
-    name = where.name if where else f"{state} (whole state)"
+    name = where.name if where else _whole(state)
+    sales = compare_with_sales(root, state, tables, ontology)
+    whole = all(len(s.stock.table) == s.whole_rows for s in selected.values())
     maker = _Maker(ontology, summaries, census, scale_homes_to_census)
     homes, commercial = maker.part("homes"), maker.part("commercial")
     withheld = maker.withheld()
@@ -156,11 +169,7 @@ def build_stock_report(
                 text(wording.WHAT_A_RANGE_MEANS),
                 text("Marks used in the tables:"),
                 bullets(wording.MARKS),
-                text(
-                    (wording.GAP_CHECKED if state in wording.CHECKED_STATES else wording.GAP_NOT_CHECKED).format(
-                        state=state
-                    )
-                ),
+                *sales_blocks(sales, name, place=where is not None, whole=whole, scaled=scale_homes_to_census),
                 *_warnings_blocks(list(warnings.values()), name),
                 *[text(c) for c in cautions],
                 *[text(f"{NAMES[p]}: {note}") for p, s in selected.items() for note in s.stock.provenance.notes()],
@@ -178,7 +187,7 @@ def build_stock_report(
         {"title": "6. Figures without a range, and marked figures", "blocks": _withheld_blocks(withheld, maker)},
         {
             "title": "7. Where the figures come from",
-            "blocks": _provenance_blocks(selected, summaries, census, files, code, printed),
+            "blocks": _provenance_blocks(selected, summaries, census, files, sales, code, printed),
         },
     ]
     title = f"{TITLE}: {name}"
@@ -195,6 +204,7 @@ def build_stock_report(
         "census": asdict(census.units)
         | {"period": census.units.period, "area": census.area, "place_total": census.place_total}
         | {"nrel_count": census.nrel_count, "ratio": census.ratio},
+        "utility_sales": sales.data(),
         "selection": {
             part: {"how": s.how, "cautions": list(s.cautions), "rows_of_state": s.whole_rows}
             | {k: summaries[part][None].method[k] for k in ("rows", "models")}
@@ -204,12 +214,16 @@ def build_stock_report(
         "withheld": withheld,
         "summaries": {p: {by or "all": _summary_data(s) for by, s in every.items()} for p, every in summaries.items()},
         "provenance": {part: s.stock.provenance.to_dict() for part, s in selected.items()}
-        | {"census": {"period": census.units.period, "files": files}},
+        | {"census": {"period": census.units.period, "files": files}, "utility_sales": {"files": sales.files()}},
     }
     return StockReport(data, render(title, sections))
 
 
 # --- the place ---------------------------------------------------------------------------------------------------
+
+
+def _whole(state: str) -> str:
+    return f"{state_name(state)} (whole state)"
 
 
 def _where(root: Path, place: str | None, state: str | None) -> tuple[Place | None, str]:
@@ -298,7 +312,7 @@ def _census(
     if where is not None and counted != where:
         own = housing_units(where, root, vintage=vintage).total
     count = figure_cell(homes, "homes", "count", None)["value"]
-    return _Census(units, counted.name if counted else f"{state} (whole state)", count, units.total / count, own)
+    return _Census(units, counted.name if counted else _whole(state), count, units.total / count, own)
 
 
 # --- tables ------------------------------------------------------------------------------------------------------
@@ -509,6 +523,7 @@ def _provenance_blocks(
     summaries: dict[str, dict[str | None, Summary]],
     census: _Census,
     files: list[dict[str, str]],
+    sales: SalesComparison,
     code: str,
     printed: str,
 ) -> list[Block]:
@@ -522,6 +537,10 @@ def _provenance_blocks(
     method = summaries["homes"][None].method
     low, high = method["percentiles"]
     paths = list(dict.fromkeys(f["path"] for f in files))
+    sold = []
+    if sales.sales:
+        read = dict.fromkeys(f["path"] for f in sales.files())
+        sold = [f"Utility sales: US Energy Information Administration, {SALES_YEAR}. Files read: {', '.join(read)}."]
     columns = [
         "Table",
         "Release",
@@ -540,6 +559,7 @@ def _provenance_blocks(
                 "docs/reference/stock-ranges.md.",
                 f"Census: American Community Survey {census.units.period}, table B25001 for the number of homes. Files "
                 f"read: {', '.join(paths)}.",
+                *sold,
                 "Checksums, which identify each data file exactly, are in the JSON file beside this report (the same "
                 "name ending in .json), with every figure at full precision.",
                 f"Code version: {code}.",

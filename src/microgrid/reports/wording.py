@@ -33,18 +33,44 @@ WORDS = (
     "amy2018: NREL's name for the actual weather of 2018.",
     "Census tract: a small area of a few thousand people.",
 )
-GAP_CHECKED = (
+_GAP = (
     "NREL's totals do not match what utilities sold. For 2018 this project compared whole-state totals with federal "
     "figures for DC, Maryland, Ohio, Pennsylvania and Virginia. In all five, homes use more electricity in the model "
     "than utilities sold, and commercial buildings use less electricity and less gas. Home gas use is too high in "
     "some states and too low in others. The commercial gap comes mostly from kinds of building that ComStock leaves "
-    f"out, except in Maryland. The ratios for {{state}} are in {OUTSIDE_CHECKS}, section 1. No such "
-    "comparison was made for a city or county within a state."
+    "out, except in Maryland. "
+)
+GAP_CHECKED = _GAP + (
+    f"The ratios for {{state}} are in {OUTSIDE_CHECKS}, section 1. No such comparison was made for a city or county "
+    "within a state."
+)
+GAP_TABLE = _GAP + (
+    f"The table gives the figures for {{state}}. What is known of the reasons, and what is not, is in {OUTSIDE_CHECKS}."
 )
 GAP_NOT_CHECKED = (
     "This project has not compared NREL's totals for {state} with what utilities sold. In the five states where it "
     f"did, they do not match: see {OUTSIDE_CHECKS}, section 1."
 )
+GAP_TABLE_NOT_CHECKED = (
+    "The table sets NREL's totals for {state} beside what utilities sold. This project has not examined the figures "
+    f"for {{state}}. In the five states where it did, the two do not match: see {OUTSIDE_CHECKS}, section 1."
+)
+NO_PLACE_SALES = (
+    "No such comparison exists for {place}, because the sales figures are for whole states. The table is about all of "
+    "{state}. Do not apply its shares to {place}."
+)
+SALES_DIVISION = (
+    "The share is NREL's total divided by utility sales; 100% would be a match. That division is the only calculation "
+    "this report adds here. Sales are from the US Energy Information Administration (EIA). It gives gas in cubic feet, "
+    "converted here to kWh with its own heat content for the state and year. Totals here are rounded to three "
+    "digits and have no ranges."
+)
+SALES_EXPECTED = (
+    "The share expected of ComStock is what it would reach if it were exact for the kinds of building it covers. It is "
+    "below 100% because federal commercial sales include other kinds of building, and uses such as street lighting. It "
+    "is a national average, so a difference from it of less than about {noise} of its size means nothing ({evidence})."
+)
+SALES_NOT_SCALED = "NREL's totals in this table are its own, before any scaling to the census count of homes."
 COMSTOCK_COVERAGE = (
     "ComStock covers only some kinds of commercial building. It has no churches, theatres, police stations, repair "
     "shops, stand-alone laboratories or vacant buildings, so the real totals of a place include buildings that are "

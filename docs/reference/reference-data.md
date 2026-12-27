@@ -1,19 +1,23 @@
-# Reference data: home counts, places and data warnings
+# Reference data: home counts, utility sales, places and data warnings
 
 **What this is for:** a report on a city or county needs a few facts that NREL's building tables do not hold, or hold
 badly. **ResStock** (homes) and **ComStock** (commercial buildings) are those tables. This part of the project, the
-code package `microgrid.reference`, supplies four things:
+code package `microgrid.reference`, supplies six things:
 
 | Piece | Question it answers | Where the facts live |
 |---|---|---|
 | Home counts | How many homes does this place have, by the census? | Census files under `outside/census/` |
+| Utility sales | How much electricity and gas was sold in this state? | EIA files under `outside/eia/` |
+| Coverage benchmark | How much of those sales should ComStock reach? | `src/microgrid/reference/coverage.yaml` |
 | Places | Which counties or census tracts make up "Cleveland"? | `outside/places.yaml`, which you write |
 | Tract check | Will joining on tract codes lose rows? | One census file |
 | Warnings | Is a figure in this report known to be wrong? | `src/microgrid/reference/warnings.yaml` |
 
 Paths starting with `outside/` are inside the **data root**, the folder that holds the project's data and is kept out of
-the repository. Nothing here downloads anything. When a file is missing, the error names it and, for census files,
-says where to get it.
+the repository. Nothing here downloads anything. When a file is missing, the error names it and, for census and EIA
+files, says where to get it.
+
+`state_name("MD")` gives a state's full name, "Maryland", from `src/microgrid/reference/state_names.yaml`.
 
 The reasons behind each piece are in the [outside checks report](../validation/s1-6-outside-checks.md).
 
@@ -53,6 +57,52 @@ Use these counts for how many homes there are, and ResStock for the mix of homes
 The tables are B25001 (all homes), B25002 (occupied or vacant), B25024 (homes in the building), B25034 (year built) and
 B25040 (heating fuel). Line names change between surveys, so a breakdown is given only when that survey's own lookup file
 is on disk.
+
+## Utility sales
+
+What utilities sold to homes and to commercial customers in a state, from the US Energy Information Administration (EIA).
+Setting NREL's totals beside it shows how far the models are off. The files have no figures for a city or county.
+
+```python
+from microgrid.reference import utility_sales
+
+sales = utility_sales("MD", 2018, Path("/path/to/data"))
+sales.kwh("residential", "electricity")    # or "commercial", and "natural_gas"
+for s in sales.sales:                      # all four
+    s.published, s.published_unit          # EIA's own figure: MWh, or million cubic feet
+    s.source                               # the file, the table or series in it, and its SHA-256 checksum
+```
+
+| File in `outside/eia/` | Holds | From |
+|---|---|---|
+| `sales_annual_a.xlsx` | Electricity sold, by state and year, all kinds of seller together | <https://www.eia.gov/electricity/data/state/sales_annual_a.xlsx> |
+| `Complete_SEDS.csv` | EIA's State Energy Data System. Used for gas: volume (series `NGRCP` for homes, `NGCCP` for commercial) and heat content (`NGTXK`) | <https://www.eia.gov/state/seds/> |
+
+- **Both files are needed.** If one is missing, or does not hold the state and year asked for, the error names it.
+- **Gas is converted** from cubic feet to kWh with EIA's heat content for that state and year, and 3,412.14 Btu to the
+  kWh. The result is checked against EIA's own figure in Btu, and a difference over 0.5% is an error.
+- **"Commercial" is EIA's word.** It includes things that are not buildings, such as street lighting.
+
+## Coverage benchmark
+
+ComStock leaves out some kinds of building, so its totals should fall short of commercial sales. The benchmark says by how
+much, if the model were exact for the kinds it has: it would reach about 68% for electricity and 48% for gas.
+
+```python
+from microgrid.reference import commercial_coverage
+
+electricity = commercial_coverage()["electricity"]    # or "natural_gas"
+electricity.expected_share                            # 0.68
+electricity.noise                                     # 0.15
+electricity.evidence                                  # where it was worked out
+```
+
+It is a national average. `noise` is how loosely to read it: a state whose share is within 15% of the expected share (for
+electricity, about 58% to 78% of sales) cannot be told from an exact model.
+
+The figures are in `src/microgrid/reference/coverage.yaml`, one entry per fuel. `id`, `text`, `evidence` and `added` are as
+for [warnings](#warnings); `text` says how the figure was worked out. Change a figure only when its evidence changes. A
+test checks that the document still says the same.
 
 ## Places
 

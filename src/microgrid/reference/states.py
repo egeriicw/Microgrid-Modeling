@@ -1,8 +1,15 @@
-"""The census's two-digit state codes. A county or tract code starts with its state's."""
+"""The census's two-digit state codes, with which a county or tract code starts, and the states' names."""
 
 from __future__ import annotations
 
+from functools import cache
+from pathlib import Path
+
 from microgrid.reference.errors import ReferenceDataError
+from microgrid.reference.strict import mapping, read_entries, text
+
+NAMES = Path(__file__).with_name("state_names.yaml")
+NAMES_VERSION = 1
 
 STATE_FIPS = {
     **{"AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06", "CO": "08", "CT": "09", "DE": "10", "DC": "11"},
@@ -20,3 +27,24 @@ def state_of(code: str) -> str:
     if code[:2] not in _STATE_OF:
         raise ReferenceDataError(f"{code!r} is not a place code: no state has the number {code[:2]!r}")
     return _STATE_OF[code[:2]]
+
+
+def state_name(state: str) -> str:
+    """``MD`` -> Maryland."""
+    if state not in STATE_FIPS:
+        raise ReferenceDataError(f"a state is given by its two-letter abbreviation, not {state!r}")
+    return _names()[state]
+
+
+@cache
+def _names() -> dict[str, str]:
+    out: dict[str, str] = {}
+    for i, raw in enumerate(read_entries(NAMES, NAMES_VERSION, "states")):
+        where = f"{NAMES.name}: states[{i}]"
+        entry = mapping(raw, where, ("code", "name"))
+        if entry["code"] not in STATE_FIPS or entry["code"] in out:
+            raise ReferenceDataError(f"{where}: {entry['code']!r} is not a state's code, or is there twice")
+        out[entry["code"]] = text(entry["name"], f"{where}: name")
+    if len(out) != len(STATE_FIPS):
+        raise ReferenceDataError(f"{NAMES.name}: no name for {sorted(set(STATE_FIPS) - set(out))}")
+    return out

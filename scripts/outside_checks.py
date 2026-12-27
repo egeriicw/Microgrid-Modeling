@@ -30,10 +30,10 @@ import pyarrow.parquet as pq
 
 from microgrid.reference import ReferenceDataError as OutsideCheckError
 from microgrid.reference import geoid_to_gisjoin_tract, gisjoin_tract_to_geoid
-from microgrid.reference.files import need, read_acs, read_acs_sequence, read_tract_codes
+from microgrid.reference.files import need, read_acs, read_acs_sequence, read_eia_sales, read_seds, read_tract_codes
+from microgrid.reference.sales import BTU_PER_KWH
 from microgrid.reference.tracts import classify_codes
 
-BTU_PER_KWH = 3412.14
 Z90 = 1.645  # half-width, in standard errors, of a 5th-to-95th percentile range
 YEAR = 2018
 
@@ -212,26 +212,6 @@ def read_comstock(root: Path, state: str) -> pd.DataFrame:
     return df
 
 
-def read_seds(path: Path, codes: Iterable[str], year: int = YEAR) -> dict[tuple[str, str], float]:
-    """(series, state) -> value from EIA's State Energy Data System, one year."""
-    wanted, out = set(codes), {}
-    with need(path).open(newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row["Year"] == str(year) and row["MSN"] in wanted:
-                out[row["MSN"], row["StateCode"]] = float(row["Data"])
-    return out
-
-
-def read_eia_sales(path: Path, year: int = YEAR) -> dict[str, dict[str, float]]:
-    """State -> residential and commercial sales (MWh) and customers, all sellers together."""
-    sheet = openpyxl.load_workbook(need(path), read_only=True, data_only=True)["Total Electric Industry"]
-    rows = list(sheet.iter_rows(values_only=True))
-    if [rows[0][2], rows[0][6]] != ["RESIDENTIAL", "COMMERCIAL"] or rows[2][3:5] != ("Megawatthours", "Count"):
-        raise OutsideCheckError(f"{path.name}: the columns are not where they were")
-    names = {"res_mwh": 3, "res_customers": 4, "com_mwh": 7, "com_customers": 8}
-    return {str(r[1]).strip(): {n: float(str(r[i])) for n, i in names.items()} for r in rows[3:] if r[0] == year}
-
-
 def read_cbecs(path: Path, columns: dict[str, int], sheet: str = "data") -> dict[str, dict[str, float]]:
     """First column label -> named columns; the first row with a label wins. Withheld cells (Q, N) become NaN."""
     out: dict[str, dict[str, float]] = {}
@@ -294,9 +274,9 @@ class Data:
         self.eia, self.census = root / "outside/eia", root / "outside/census"
         self.homes = {s: read_resstock(root, s) for s in STATES}
         self.shops = {s: read_comstock(root, s) for s in STATES}
-        self.sales = read_eia_sales(self.eia / "sales_annual_a.xlsx")
+        self.sales = read_eia_sales(self.eia / "sales_annual_a.xlsx", YEAR)
         series = "NGRCP NGCCP NGRCB NGCCB NGTXK DFRCB KSRCB PQRCB WDRCB DFCCB PQCCB SOR7P TPOPP ESCCP ESRCP".split()
-        self.seds = read_seds(self.eia / "Complete_SEDS.csv", [*series, "ZWHDP", "ZWCDP"])
+        self.seds = read_seds(self.eia / "Complete_SEDS.csv", [*series, "ZWHDP", "ZWCDP"], YEAR)
         self.seds_2020 = read_seds(self.eia / "Complete_SEDS.csv", ["ZWHDP", "ZWCDP"], 2020)
         self.activity = read_cbecs(self.eia / "cbecs2018_c1.xlsx", {"n": 1, "ft2": 2, "elec": 5, "gas": 6})
 
