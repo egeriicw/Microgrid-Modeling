@@ -16,7 +16,9 @@ Branch `claude/intelligent-curie-nk1lb4`, 2,676 tests passing, ruff and mypy cle
 - Since then (same day): reference data (`src/microgrid/reference/`), ComStock ranges within NREL's allocation with an independent review and its fixes, stock reports (`python -m microgrid.reports stock`, runbook `docs/runbooks/make-a-stock-report.md`; report code not yet independently reviewed). 2,974 tests.
 - Other session: `claude/nice-cori-evszjp` holds this branch plus the time-stamp fix (D1), shapefile footprints, an ACS import, tariffs, cash flows and dispatch. Merge it before touching `community_load/synthetic`, `geo`, `economics` or `dispatch`. Its ACS import and `reference.housing_units` overlap and need reconciling.
 - Next here: review of the reports package; utility-sales ratios as data in `reference`; online completeness check of downloads; then stage 2 design (score, thresholds, work packages).
-- Not started: hourly profiles, stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
+- 2026-12-27: stock reports reviewed and fixed (warnings beside figures, all fuels, utility-sales table); downloads recorded complete; hourly profiles built, reviewed and fixed (`src/microgrid/profiles/`, `python -m microgrid.profiles`, `scripts/check_hourly_profiles.py`), stored for DC, Philadelphia, Richmond, Alexandria and Cuyahoga under the data root `hourly/` (2.0 GB). 3,284 tests. Fix passes for reports and hourly profiles have not had a second review.
+- Open with the owner: trace limit 2 kWh for three Cuyahoga homes; whether to correct ComStock's early commercial peak; ontology needs a `hourly_energy` family.
+- Not started: stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
 - Known gaps: `docs/reference/` documents were written from the code and their commands have not been run by the writer; the downloader's completeness record has only been tested against a fake store; ComStock tract codes mix 2010 and 2020 census years.
 
 ## 0a. Direction change (2026-12-23)
