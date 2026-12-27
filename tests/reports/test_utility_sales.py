@@ -76,7 +76,9 @@ def test_the_table_is_the_whole_states_model_total_over_sales(root, reports, kin
             else:
                 assert cell["value"] == row[name]
                 assert cell["source"] == {"part": "utility_sales", "row": rows.index(row), "figure": name}
-        assert shown[4]["text"] == f"{100 * row['model_over_sales']:,.0f}%"
+        warned = " [warning 1]" if sector == "commercial" else ""  # Maryland's, about its commercial totals
+        assert shown[4]["text"] == f"{100 * row['model_over_sales']:,.0f}%{warned}"
+        assert shown[2]["text"].endswith(warned) and "warning" not in shown[3]["text"]
         assert shown[5] == "none" or shown[5]["text"] == {"electricity": "about 68%", "natural_gas": "about 48%"}[fuel]
 
 

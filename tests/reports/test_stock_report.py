@@ -67,7 +67,7 @@ def summary_row(report, source):
         f
         for f in part["figures"]
         if (f["figure"], f["measure"]) == (source["figure"], source["measure"])
-        and (not source["by"] or f[source["by"]] == source["group"])
+        and (source["by"] in (None, "fuels") or f[source["by"]] == source["group"])
     ]
     assert len(found) == 1, source
     return found[0]
@@ -94,7 +94,7 @@ def test_the_tables_cover_every_grouping_asked_for(reports):
 
 def test_floor_area_comes_before_the_building_count(reports):
     tables = [b for b in section(reports["city"], 4)["blocks"] if b["type"] == "table"]
-    for t in tables[1:]:
+    for t in tables[2:]:  # after all together, and energy by fuel
         assert t["columns"][1:4] == ["Floor area, million ft2", "Share of floor area", "Buildings"]
     assert tables[0]["rows"][0][0].startswith("Floor area") and "count" in reports["city"].markdown
 
@@ -294,7 +294,7 @@ def test_marks_use_the_words_of_the_stock_summary(root, reports):
         for _, c in cells(report)
         if c.get("source", {}).get("group") == "warehouse" and c["source"]["figure"] == "total"
     )
-    assert warehouse["text"].endswith(" (no range)")
+    assert warehouse["text"].endswith(" (no range) [warning 1]")  # Maryland's, about everything commercial
     assert warehouse["text"].split()[0] == round_together(warehouse["value"] / 1e6, digits=2)[0]
 
 
@@ -328,14 +328,14 @@ def test_a_county_and_a_state(reports):
 def test_the_share_of_floor_area_is_in_every_commercial_table(reports):
     tables = [b for b in section(reports["county"], 4)["blocks"] if b["type"] == "table"]
     assert not any("Share" in row[0] for row in tables[0]["rows"])  # of all buildings together it is always 100%
-    for t in tables[1:]:
+    for t in tables[2:]:  # after all together, and energy by fuel
         shares = [row[2] for row in t["rows"]]
         assert {(c["source"]["figure"], c["source"]["measure"]) for c in shares} == {("share_of_total", "floor_area")}
         assert shares[-1]["text"] == "100%" and shares[-1]["marks"] == []
         assert sum(c["value"] for c in shares[:-1]) == pytest.approx(1)
         assert all("%" in c["text"] for c in shares)
-    by_use = [row[2] for row in tables[1]["rows"]]
-    assert any(c["text"].endswith("(fixed)") for c in by_use[:-1])
+    by_use = [row[2] for row in tables[2]["rows"]]
+    assert any("(fixed)" in c["text"] for c in by_use[:-1])
 
 
 def test_tables_by_heating_fuel_and_system_say_that_their_ranges_are_too_wide(reports):
