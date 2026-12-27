@@ -11,8 +11,10 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from microgrid.datasets.manifest import MANIFEST_NAME
-from microgrid.profiles import ProfileError, load_profile, load_profiles
+from microgrid.datasets.manifest import MANIFEST_NAME, read_manifest, write_manifest
+from microgrid.datasets.oedi import select
+from microgrid.datasets.timeseries import recorded_parts
+from microgrid.profiles import ProfileError, load_profile, load_profiles, load_weighted_total
 from microgrid.profiles.__main__ import main
 from tests.profiles import helpers as h
 from tests.test_datasets_oedi import FakeStore
@@ -60,6 +62,7 @@ def root(store, tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("data")
     for p in ("resstock", "comstock"):
         put_dictionary(root, p)
+        h.put_annual(root, p, "DC", IDS)
         assert run(store, root, p) == 0
     return root
 
@@ -121,6 +124,7 @@ def test_unknown_columns_repeats_and_empty_requests_are_refused(root) -> None:
 
 def test_a_part_that_was_changed_is_refused(store, tmp_path) -> None:
     put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "DC", IDS)
     assert run(store, tmp_path) == 0
     (part,) = (tmp_path / "hourly").rglob("part-*.parquet")
     part.write_bytes(part.read_bytes() + b"x")
@@ -142,6 +146,7 @@ def test_list_prints_count_and_size_and_fetches_nothing(store, tmp_path, capsys)
 
 def test_limit_and_models_file(store, tmp_path, capsys) -> None:
     put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "DC", IDS)
     assert run(store, tmp_path, "resstock", "--limit", "1") == 0
     assert "not complete" in capsys.readouterr().out
     ids = tmp_path / "ids.txt"
@@ -159,7 +164,98 @@ def test_the_dictionary_must_have_been_downloaded(store, tmp_path, capsys) -> No
 
 def test_a_model_that_fails_gives_exit_code_1(tmp_path, store, capsys) -> None:
     put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "DC", IDS)
     broken = FakeStore(store.objects)
     broken.fail[next(k for k in store.objects if "resstock" in k and k.endswith("/12-0.parquet"))] = 404
     assert run(broken, tmp_path) == 1
     assert "failed: 12" in capsys.readouterr().out
+
+
+def test_a_second_run_with_only_a_bad_model_left_still_gives_the_list_and_code_1(tmp_path, store, capsys) -> None:
+    put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "DC", IDS)
+    broken = FakeStore(store.objects)
+    broken.fail[next(k for k in store.objects if "resstock" in k and k.endswith("/12-0.parquet"))] = 404
+    assert run(broken, tmp_path) == 1
+    capsys.readouterr()
+    assert run(broken, tmp_path) == 1
+    assert "failed: 12" in capsys.readouterr().out
+
+
+def test_the_annual_tables_must_have_been_downloaded(store, tmp_path, capsys) -> None:
+    put_dictionary(tmp_path, "comstock")
+    assert run(store, tmp_path, "comstock") == 2
+    assert "annual tables" in capsys.readouterr().err
+    assert not (tmp_path / MANIFEST_NAME).exists()
+
+
+def test_the_store_and_the_reader_say_where_a_model_was_simulated(root) -> None:
+    com = load_profiles(["12", "7"], "comstock", "DC", root, columns=[TOTAL]).provenance
+    assert [dict(s) for s in com.simulated] == [
+        {
+            "as_simulated_state_name": "Illinois",
+            "as_simulated_nhgis_county_gisjoin": "G1700310",
+            "as_simulated_weather_file_2018": "x.epw",
+        }
+    ] * 2
+    text = " ".join(com.cautions)
+    assert "2 were simulated in another state than DC" in text and "2 of these models were simulated in a state" in text
+    assert all(words in text for words in ("Eastern Standard Time", "Pepco", "[verify", "1.00067"))
+    res = load_profile("12", "resstock", "DC", root).provenance
+    assert res.simulated[0]["weather_file_city"] == "Richmond"
+    assert "Eastern Standard Time" in " ".join(res.cautions) and "Pepco" not in " ".join(res.cautions)
+
+
+def test_a_store_without_records_of_the_simulation_is_read_and_filled_in_by_the_next_run(store, tmp_path) -> None:
+    put_dictionary(tmp_path, "comstock")
+    h.put_annual(tmp_path, "comstock", "DC", IDS)
+    assert run(store, tmp_path, "comstock") == 0
+    before = {p: p.read_bytes() for p in (tmp_path / "hourly").rglob("*.parquet")}
+    manifest = read_manifest(tmp_path / MANIFEST_NAME)
+    del manifest.extra["oedi_hourly_facts"]
+    write_manifest(manifest, tmp_path / MANIFEST_NAME)
+    old = load_profile("7", "comstock", "DC", tmp_path).provenance
+    assert old.simulated == ({},) and "not recorded where" in " ".join(old.cautions)
+    store.gets.clear()
+    assert run(store, tmp_path, "comstock") == 0
+    assert store.gets == [] and before == {p: p.read_bytes() for p in (tmp_path / "hourly").rglob("*.parquet")}
+    assert load_profile("7", "comstock", "DC", tmp_path).provenance.simulated[0]
+
+
+def test_the_manifest_records_the_limit_for_negative_consumption(store, tmp_path) -> None:
+    put_dictionary(tmp_path, "resstock")
+    h.put_annual(tmp_path, "resstock", "DC", IDS)
+    sel = select("resstock", "2025_release_1", "amy2018", "DC")
+    assert run(store, tmp_path, "resstock", "--limit", "1") == 0
+    assert run(store, tmp_path, "resstock", "--negative-kwh", "0.5") == 0
+    assert [p.settings for p in recorded_parts(sel, tmp_path)] == [
+        {"negative_kwh_allowed": 1.0},
+        {"negative_kwh_allowed": 0.5},
+    ]
+    assert run(store, tmp_path, "resstock", "--negative-kwh", "nan") == 2
+
+
+# --- a weighted total ---
+
+
+def test_a_weighted_total_is_the_sum_of_weight_times_profile(root) -> None:
+    weights = {"103": 2.5, "7": 0.0, "12": 1000.0}
+    total = load_weighted_total(weights, "comstock", "DC", root, columns=[TOTAL])
+    many = load_profiles(list(weights), "comstock", "DC", root, columns=[TOTAL])
+    expected = np.array([2.5, 0, 1000]) @ many.values[TOTAL].astype(float)
+    np.testing.assert_allclose(total.data[TOTAL], expected, rtol=1e-12)
+    assert list(total.data) == [TOTAL] and total.data.index.equals(many.hours) and total.units == {TOTAL: "kWh"}
+    assert (total.models, total.weight) == (3, 1002.5) and total.provenance == many.provenance
+
+
+@pytest.mark.parametrize("bad", [-1, float("nan"), float("inf"), None, "x"])
+def test_a_weighted_total_refuses_a_weight_that_is_none(root, bad) -> None:
+    with pytest.raises(ProfileError, match="weight of model 12"):
+        load_weighted_total({"7": 1.0, "12": bad}, "comstock", "DC", root)
+
+
+def test_a_weighted_total_never_leaves_a_model_out(root) -> None:
+    with pytest.raises(ProfileError, match="999"):
+        load_weighted_total({"7": 1.0, "999": 1.0}, "comstock", "DC", root)
+    with pytest.raises(ProfileError, match="empty"):
+        load_weighted_total({}, "comstock", "DC", root)

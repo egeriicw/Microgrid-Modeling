@@ -282,12 +282,48 @@ def test_a_model_that_cannot_be_reduced_is_reported_and_left_out(sel, store, tmp
     assert not (tmp_path / LOCAL / timeseries.RAW_FOLDER).exists()
 
 
-def test_the_run_stops_when_nothing_arrives_at_all(sel, store, tmp_path) -> None:
+def test_a_batch_that_fails_as_a_whole_does_not_keep_the_next_ones_from_being_fetched(sel, store, tmp_path) -> None:
+    for m in IDS[:2]:
+        store.fail[key(m)] = 404
+    result = fetch(sel, tmp_path, store, batch=2)
+    assert sorted(result.failed) == ["2", "7"] and (result.downloaded, result.not_tried) == (3, 0)
+
+
+def test_when_every_model_fails_the_result_lists_them_all(sel, store, tmp_path) -> None:
     for m in IDS:
         store.fail[key(m)] = 404
-    with pytest.raises(OediError, match="none of the 2"):
-        fetch(sel, tmp_path, store, batch=2)
-    assert len(store.gets) == 2
+    result = fetch(sel, tmp_path, store, batch=2)
+    assert set(result.failed) == set(IDS) and result.downloaded == 0 and not result.complete
+
+
+def test_the_run_ends_early_without_an_error_when_the_store_is_out_of_reach(sel, store, tmp_path) -> None:
+    for m in IDS:
+        store.fail[key(m)] = 503
+    result = fetch(sel, tmp_path, store, batch=2)
+    assert sorted(result.failed) == ["2", "7"] and result.not_tried == 3 and not result.complete
+
+
+def test_settings_details_and_facts_are_recorded(sel, store, tmp_path) -> None:
+    def detailed(path: Path, model: str) -> pa.Table:
+        return reduce(path, model).replace_schema_metadata({"details": '{"x": 1.5}'} if model == "2" else {})
+
+    facts = {m: {"place": f"p{m}"} for m in IDS}
+    fetch(sel, tmp_path, store, reduce=detailed, models=["2", "7"], settings={"limit": 1.0}, facts=facts)
+    (part,) = timeseries.recorded_parts(sel, tmp_path)
+    assert part.settings == {"limit": 1.0} and [s.details for s in part.sources] == [{"x": 1.5}, {}]
+    assert timeseries.recorded_facts(sel, tmp_path) == {"2": {"place": "p2"}, "7": {"place": "p7"}}
+    assert b"details" not in (pq.read_schema(tmp_path / part.path).metadata or {})
+    fetch(sel, tmp_path, store, reduce=detailed, facts=facts)
+    assert timeseries.recorded_facts(sel, tmp_path) == facts
+
+
+def test_an_error_that_is_not_about_one_model_stops_the_run(sel, store, tmp_path) -> None:
+    def wrong_clock(path: Path, model: str) -> pa.Table:
+        raise RuntimeError("another clock")
+
+    with pytest.raises(RuntimeError, match="another clock"):
+        fetch(sel, tmp_path, store, reduce=wrong_clock)
+    assert rows(tmp_path) == [] and not (tmp_path / LOCAL / timeseries.RAW_FOLDER).exists()
 
 
 def test_a_full_disk_stops_the_run(sel, store, tmp_path) -> None:

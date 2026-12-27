@@ -5,6 +5,9 @@
 
 **Who needs it:** anyone who needs the shape of the load, such as peaks, evenings or cold mornings.
 
+**Before you use the commercial profiles,** read [what to be careful with](#commercial-profiles-what-to-be-careful-with):
+the load peaks too early in the day, and most models ran on other places' weather.
+
 To get the data, see the [runbook](../runbooks/download-hourly-profiles.md). Code: `src/microgrid/profiles/` (what is
 kept, reading) and `src/microgrid/datasets/timeseries.py` (fetching, storing). A **model** is one simulated home
 (ResStock) or commercial building (ComStock).
@@ -45,7 +48,7 @@ apart. `hourly_energy` and `other_uses` are not in the ontology yet.
 | Question | Answer |
 |---|---|
 | What does `hour_beginning` mean? | The start of the hour: 00:00 is midnight to 1 a.m. |
-| Which clock? | Eastern **Standard** Time all year. It never jumps. |
+| Which clock? | Eastern **Standard** Time all year, in every state. It never jumps. |
 | In summer? | Add one hour for the time on the wall: 18:00 in July is 7 p.m. to 8 p.m. |
 | Which year? | 2018, with 2018's weather and weekdays (1 January was a Monday). 8,760 hours, no leap day. |
 
@@ -53,7 +56,10 @@ apart. `hourly_energy` and `other_uses` are not in the ontology yet.
 2019. The hour that begins at 00:00 is therefore the four values stamped 00:15, 00:30, 00:45 and 01:00. Grouping by
 the hour in the stamp instead would shift a quarter of the energy into the next hour.
 
-How this was established, on DC files, because NREL's README files do not say:
+NREL says so in `AGENT_GUIDE.md`, at the top of the
+[same store](https://oedi-data-lake.s3.amazonaws.com/nrel-pds-building-stock/end-use-load-profiles-for-us-building-stock/AGENT_GUIDE.md):
+"Aggregate and timeseries timestamps are 15-minute period-ending in EST". (Its README files do not mention it. The same
+guide warns that weather files are in local standard time, another clock.) The files agree. For DC:
 
 - **ResStock:** the outdoor temperature in the files equals NREL's weather file at the stamp (0.0002 °C apart on
   average). Moved by 15 minutes it is 0.17 °C apart. Weather files of this kind are stamped at the end of the hour.
@@ -62,8 +68,53 @@ How this was established, on DC files, because NREL's README files do not say:
   clocks on the wall while the stamps do not. They go on at the stamp 19:45 on 21 June; sunset in DC is about 19:36
   standard time.
 
-This was checked for DC only. The command accepts only states that lie wholly in the Eastern time zone. For any other
-state, someone must first check whether NREL's stamps are in Eastern or in local time.
+**The command tests this in every file it fetches.** The middle of the daylight is noon by the sun. Where that falls on
+an Eastern Standard Time clock follows from the longitude: 12:08 in DC, 12:57 in the middle of Illinois. Homes' files
+have the sunlight; commercial files have outdoor lights that go off by day. If noon is more than 35 minutes from where it
+should be, the run stops, says what it found and stores nothing of that batch. A file that
+does not show the daylight, for example because the outdoor lights are on a timer, is stored, and the command prints how
+many files confirmed the clock. In the four places downloaded so far (Philadelphia, Richmond, Alexandria and Cuyahoga
+County, 10,984 files) all did. DC was stored before the test existed; the review checked its clock.
+
+**A model simulated in another time zone has its whole day shifted.** Its stamps are right, but its people live by their
+own clocks: a building simulated in Central time opens an hour late here. Its first hour of 1 January is the last of its
+31 December. This matters in Eastern states too, because ComStock lends models between states. By the reviewer's count, from a county list not checked against a source `[verify]`, in Ohio 536 of the 3,571
+commercial models were simulated in Central time (6.1% of the commercial electricity); in Cuyahoga County 59 of 1,655
+(3.5%). Nothing is moved back.
+
+The store records for each commercial model the state, county and weather file it was simulated in, from the annual
+table's `in.as_simulated_*` fields, and for each home the weather station. See `provenance.simulated` below. This is not
+where the building stands.
+
+## Commercial profiles: what to be careful with
+
+**The load peaks too early in the day.** In DC the highest hour is 10:00 on 3 July. That is what ComStock gives; it is
+in NREL's own totals too. Meters show something else. NREL compared ComStock with Pepco's meters in DC
+([2022 report](https://docs.nlr.gov/docs/fy22osti/80889.pdf), figures 230 and 302): on the ten highest summer days the
+model peaks **2.5 hours too early**, on an average summer day 0.7 hours. Metered load stays nearly flat until late
+afternoon; the model's falls. That was an earlier release. The present one has the same shape, but nobody has published
+the comparison for it `[verify]`.
+
+So late-afternoon commercial load is probably too low and late-morning load too high. This affects:
+
+- **battery sizing:** the hours a battery has to cover;
+- **the value of solar:** midday solar matches the modelled load better than the real one;
+- **shared peaks:** how far the peaks of offices and homes fall together.
+
+**Most models did not run on local weather.** ComStock lends models between places. Share of each place's commercial
+electricity that comes from models run on a local weather station:
+
+| Place | Share | Station |
+|---|---|---|
+| Washington, DC | 46% | Washington National |
+| Philadelphia | 43% | Northeast Philadelphia, Philadelphia International |
+| Alexandria | 29% | Washington National |
+| Richmond | 9% | Richmond (Byrd Field) |
+| Cuyahoga County | 11% | Burke Lakefront, Cleveland |
+
+Hot and cold hours therefore do not fall together as they would in one place, and the combined peak is probably a little
+too low and too spread. Do not pair these profiles hour by hour with the local weather, for example to fit a temperature
+model. Homes ran on the weather station NREL chose for their own county.
 
 ## How exact the numbers are
 
@@ -71,7 +122,7 @@ state, someone must first check whether NREL's stamps are in Eastern or in local
 buildings), with no allowance beyond the rounding of the published figures:
 
 - the hours add up to the annual figure within 0.15 kWh a year for homes (0.29 for heating, which is two of NREL's
-  columns) and 1.42 kWh for commercial buildings, after the ratio described next;
+  columns) and 2.31 kWh for commercial buildings (the largest miss is on 11.8 million kWh), after the ratio described next;
 - weighted electricity for all of DC is 2,942,669,054 kWh for homes (annual table 2,942,668,744) and 6,157,578,707 kWh
   for commercial buildings (annual table 6,157,578,968).
 
@@ -80,30 +131,42 @@ same in every model, 1.00067, which is the ratio between two definitions of the 
 series appears to have mixed them. Electricity is not affected. The profiles are kept as published; divide by 1.00066947
 to match the annual table.
 
-**Traces of negative use.** Seven DC models dip below zero for a few 15-minute steps: five refrigerators in homes and
-two cooling plants. It adds up to less than 0.05 kWh a year in each. An hour of a kept column that comes out negative
-is stored as zero, and the manifest notes the model. A file with more than 0.1 kWh a year of it is refused.
+**Do not check against NREL's monthly electricity columns.** They differ from NREL's own 15-minute series by up to 13%
+for a model in a month, although the year agrees. Nobody knows why. Use the annual figures.
+
+**Traces of negative use.** Some models dip below zero for a few 15-minute steps, mostly refrigerators in homes. In DC it
+is seven models with less than 0.05 kWh a year each. An hour of a kept column that comes out negative is stored as zero.
+A model is refused only if the dips in one of NREL's columns add up to more than 1 kWh a year (`--negative-kwh`). The
+manifest records the limit with every file, and per model `negative_kwh` (the dips in NREL's columns) and `zeroed_kwh`
+(how much higher our year is because of the zeros). The DC models were stored before this and have the first in words
+only. In such an hour, net electricity is not exactly the total plus solar.
 
 ## Reading the data
 
 ```python
-from microgrid.profiles import load_profile, load_profiles
+from microgrid.profiles import load_profile, load_profiles, load_weighted_total
 
 one = load_profile("123", "resstock", "DC", "/path/to/data")
 one.data                 # table: a row per hour (indexed by its start), a column per concept
 one.units                # {"hourly_energy.electricity.total": "kWh", ...}
 one.provenance           # release, clock, what one model stands for, NREL's file and its checksum
 
+one.provenance.simulated # where the model was simulated
+one.provenance.cautions  # what to be careful with, in sentences
+
 many = load_profiles(ids, "comstock", "DC", "/path/to/data", columns=["hourly_energy.electricity.total"])
 many.values["hourly_energy.electricity.total"]   # array: a row per model in the order of ids, a column per hour
+
+place = load_weighted_total(weights, "comstock", "DC", "/path/to/data")   # weights: {model id: weight}
+place.data               # table: kWh of all these models together, each times its weight
 ```
 
 - Pass `None` for `ids` to get every model that is stored.
 - Ask only for the columns you need: 1,000 models take 35 MB of memory per column.
 - Files are compared with the manifest before they are read. A model that was not downloaded is an error that says how
   to get it.
-- To get a place's load, multiply each model by its weight from the stock table and add up. In ComStock a model has
-  several rows; add up their weights first.
+- To get a place's load, use `load_weighted_total` with the weights from the stock table. In ComStock a model has
+  several rows; add up their weights first: `table.groupby("model_id")["weight"].sum()`.
 
 ## How it is stored
 
