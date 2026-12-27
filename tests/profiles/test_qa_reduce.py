@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
-from microgrid.profiles import ProfileError
 from microgrid.profiles.reduce import HourlyReducer, annual_fields
 from tests.profiles import helpers as h
 
