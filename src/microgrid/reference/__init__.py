@@ -1,12 +1,15 @@
-"""Outside facts a stock report needs: census home counts, places and their tracts, and known data problems.
+"""Outside facts a stock report needs: census home counts, utility sales, places and their tracts, known data problems.
 
 Uses only ``datasets`` and ``ontology`` (see tests/test_architecture.py). Guide: docs/reference/reference-data.md.
 """
 
+from microgrid.reference.coverage import CoverageBenchmark, commercial_coverage
 from microgrid.reference.data_warnings import DataWarning, Evidence, load_warnings, warnings_for
 from microgrid.reference.errors import MissingFileError, ReferenceDataError
 from microgrid.reference.housing import HousingUnits, SourceFile, housing_units
 from microgrid.reference.places import Place, load_places, tracts_for
+from microgrid.reference.sales import Sale, UtilitySales, utility_sales
+from microgrid.reference.states import state_name
 from microgrid.reference.tracts import (
     TractLists,
     TractMatch,
@@ -17,15 +20,19 @@ from microgrid.reference.tracts import (
 )
 
 __all__ = [
+    "CoverageBenchmark",
     "DataWarning",
     "Evidence",
     "HousingUnits",
     "MissingFileError",
     "Place",
     "ReferenceDataError",
+    "Sale",
     "SourceFile",
     "TractLists",
     "TractMatch",
+    "UtilitySales",
+    "commercial_coverage",
     "geoid_to_gisjoin_tract",
     "gisjoin_tract_to_geoid",
     "housing_units",
@@ -33,6 +40,8 @@ __all__ = [
     "load_places",
     "load_warnings",
     "match_tracts",
+    "state_name",
     "tracts_for",
+    "utility_sales",
     "warnings_for",
 ]

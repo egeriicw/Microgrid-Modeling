@@ -1,4 +1,7 @@
-"""Readers for the census's published files. They return what a file says; judging it is left to the caller."""
+"""Readers for published files of the census and of the US Energy Information Administration (EIA).
+
+They return what a file says; judging it is left to the caller.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +12,7 @@ import zipfile
 from collections.abc import Iterable
 from pathlib import Path
 
+import openpyxl  # type: ignore[import-untyped]
 import pandas as pd
 
 from microgrid.reference.errors import MissingFileError, ReferenceDataError
@@ -73,3 +77,46 @@ def read_tract_codes(path: Path) -> tuple[set[str], set[str]]:
     """Every tract code of the 2010 census and of the 2020 census, from the tract relationship file."""
     df = pd.read_csv(need(path), sep="|", dtype=str, encoding="utf-8-sig", usecols=["GEOID_TRACT_20", "GEOID_TRACT_10"])
     return set(df["GEOID_TRACT_10"].dropna()), set(df["GEOID_TRACT_20"].dropna())
+
+
+def read_seds(path: Path, codes: Iterable[str], year: int) -> dict[tuple[str, str], float]:
+    """(series, state) -> value from EIA's State Energy Data System, one year."""
+    wanted, out = set(codes), {}
+    with need(path).open(newline="", encoding="utf-8") as handle:
+        rows = csv.reader(handle)
+        header = next(rows, [])
+        if not {"MSN", "StateCode", "Year", "Data"} <= set(header):
+            raise ReferenceDataError(f"{path.name} is not EIA's State Energy Data System file")
+        series, state, when, data = (header.index(name) for name in ("MSN", "StateCode", "Year", "Data"))
+        for row in rows:
+            if row and row[series] in wanted and row[when] == str(year):
+                out[row[series], row[state]] = _amount(row[data], f"{path.name}: {row[series]}, {row[state]}, {year}")
+    return out
+
+
+def read_eia_sales(path: Path, year: int) -> dict[str, dict[str, float]]:
+    """State -> residential and commercial electricity sales (MWh) and customers, all sellers together."""
+    sheet = "Total Electric Industry"
+    try:
+        book = openpyxl.load_workbook(need(path), read_only=True, data_only=True)
+        rows = list(book[sheet].iter_rows(values_only=True))
+    except (KeyError, zipfile.BadZipFile) as error:
+        raise ReferenceDataError(f"{path.name} is not a workbook with a sheet {sheet!r}: {error}") from error
+    if len(rows) < 3 or [rows[0][2], rows[0][6]] != ["RESIDENTIAL", "COMMERCIAL"]:
+        raise ReferenceDataError(f"{path.name}: the columns are not where they were")
+    if rows[2][3:5] != ("Megawatthours", "Count") or rows[2][7:9] != ("Megawatthours", "Count"):
+        raise ReferenceDataError(f"{path.name}: the columns are not where they were")
+    names = {"res_mwh": 3, "res_customers": 4, "com_mwh": 7, "com_customers": 8}
+    out = {}
+    for r in rows[3:]:
+        if r[0] == year:
+            state = str(r[1]).strip()
+            out[state] = {n: _amount(r[i], f"{path.name}: {n}, {state}, {year}") for n, i in names.items()}
+    return out
+
+
+def _amount(cell: object, where: str) -> float:
+    try:
+        return float(str(cell))
+    except ValueError as error:
+        raise ReferenceDataError(f"{where}: {cell!r} is not a number") from error
