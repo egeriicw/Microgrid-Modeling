@@ -4,8 +4,9 @@
 
 Run by hand after a download; not part of CI, because it needs the files that ``python -m microgrid.datasets.oedi`` and
 ``python -m microgrid.profiles`` store. Reads only. Exits with 1 if a check fails. ``--county 42101`` (can be repeated)
-checks one place instead of the whole state: all its models, with their weights there. ``--partial`` is for a trial
-download: only the models that are here are compared, and totals are not.
+checks one place instead of the whole state: all its models, with their weights there. ``--refused comstock:123`` names
+a model that the download refused: the rest is compared without it, and a state that lacks only such models counts as
+complete. ``--partial`` is for a trial download: only the models that are here are compared, and totals are not.
 
 Tolerances are the most that rounding can explain, with nothing added:
 
@@ -33,10 +34,19 @@ import numpy as np
 import pandas as pd
 
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
-from microgrid.datasets.timeseries import RAW_FOLDER, Source, recorded_parts, recorded_state, series_folder
+from microgrid.datasets.timeseries import RAW_FOLDER, SeriesState, Source, recorded_parts, recorded_state, series_folder
 from microgrid.profiles import ProfileError, load_profiles
 from microgrid.profiles.clock import MAX_MINUTES_OFF, MAX_MINUTES_OFF_AT_STATION
-from microgrid.profiles.reduce import ANNUAL, FLOAT32, HALF_STEP, HOURLY, OTHER_USES, SPLIT, kept_columns
+from microgrid.profiles.reduce import (
+    ANNUAL,
+    FLOAT32,
+    HALF_STEP,
+    HOURLY,
+    OTHER_USES,
+    SPLIT,
+    kept_columns,
+    rounding_allowance,
+)
 from microgrid.stock.errors import StockError
 from microgrid.stock.table import build_stock_table
 
@@ -165,7 +175,7 @@ def _check(
         absent = sorted(set(annual.index) - set(here), key=int)
         verdict(f"every model of the annual table is stored ({len(absent)} are not: {absent[:5]})", not absent)
         if not counties:
-            verdict("the download is recorded as complete", state is not None and state.complete)
+            _complete(state, set(sources), refused, verdict)
     annual, weights = annual.loc[here], weights.loc[here]
     if not partial:
         unused = [f"{ANNUAL}other.total"] if f"{ANNUAL}other.total" in table else []
@@ -203,8 +213,8 @@ def _check(
     for fuel, left in totals.items():
         full = load_profiles(here, product, sel.state, root, columns=[f"{HOURLY}{fuel}.total"]).values
         size_now = full[f"{HOURLY}{fuel}.total"].astype(np.float64)
-        # Clipping at zero, by at most the source's rounding of 4 steps in each of the columns that were added up.
-        slack = 4 * (len(SPLIT[fuel]) + 2) * HALF_STEP + 4 * FLOAT32 * size_now
+        # Clipping at zero, by at most the source's rounding in the columns that were added up; and our own 32 bits.
+        slack = rounding_allowance(4, len(SPLIT[fuel]) + 2, size_now) + 2 * FLOAT32 * size_now
         mine = [sources[m].details.get("zeroed_kwh", {}).items() for m in here]
         slack += np.array([sum(z for c, z in items if c.startswith(f"{HOURLY}{fuel}.")) for items in mine])[:, None]
         worst = np.abs(left).max()
@@ -214,6 +224,20 @@ def _check(
     electricity = pd.Series(state_hours[f"{HOURLY}electricity.total"], index=many.hours)
     _peak(electricity)
     return electricity
+
+
+def _complete(state: SeriesState | None, stored: set[str], refused: list[str], verdict: Verdict) -> None:
+    """Whether the whole state was downloaded, but for the models named as refused: those can never be stored."""
+    what = "the download is recorded as complete"
+    if state is None or state.complete or not refused:
+        verdict(what, state is not None and state.complete)
+        return
+    missing = set(state.models) - stored
+    others = sorted(missing - set(refused), key=int)
+    if missing and not others:
+        verdict(f"{what} but for the models named as refused: {', '.join(sorted(missing, key=int))}", True)
+    else:
+        verdict(what + (f" (also missing: {_some(np.array(others))})" if others else ""), False)
 
 
 def _without(table: pd.DataFrame, refused: list[str]) -> pd.DataFrame:

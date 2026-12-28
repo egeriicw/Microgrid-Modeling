@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 from types import SimpleNamespace
 
@@ -145,3 +146,48 @@ def test_a_refused_model_must_be_named_and_is_then_said_to_be_left_out(data, mon
     assert check(data, monkeypatch, table, "--refused", f"{data.product}:55") == 1  # there is no such model
     with pytest.raises(SystemExit):
         check(data, monkeypatch, table, "--refused", "99")
+
+
+def _one_refused(tmp_path, product: str) -> SimpleNamespace:
+    """A whole state of two models, of which the download refused model 7."""
+    objects, rows = {}, []
+    folder = f"{BASE}{h.FOLDER[product]}/timeseries_individual_buildings/by_state/upgrade=0/state=MD/"
+    for m in IDS:
+        df = h.frame(product, m, seed=m)
+        rows.append({"model_id": str(m), "weight": 2.0, "location_county": "24001"} | annual_row(product, df))
+        if m == 7:
+            df[h.column(product, "propane", "total")] += np.float32(1)
+        out = io.BytesIO()
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), out)
+        objects[f"{folder}{m}-0.parquet"] = out.getvalue()
+    put_dictionary(tmp_path, product)
+    h.put_annual(tmp_path, product, "MD", IDS)
+    assert run(FakeStore(objects), tmp_path, product, "--state", "MD") == 1
+    return SimpleNamespace(product=product, root=tmp_path, table=pd.DataFrame(rows))
+
+
+@pytest.mark.parametrize("product", ["resstock", "comstock"])
+def test_a_whole_state_passes_without_the_models_named_as_refused(tmp_path, monkeypatch, capsys, product) -> None:
+    data = _one_refused(tmp_path, product)
+    assert check(data, monkeypatch, data.table) == 1
+    assert "[FAILED] the download is recorded as complete" in capsys.readouterr().out
+    assert check(data, monkeypatch, data.table, "--refused", f"{product}:7") == 0
+    assert "[ok] the download is recorded as complete but for the models named as refused: 7" in capsys.readouterr().out
+
+
+def test_a_model_missing_beside_the_refused_ones_still_fails(tmp_path, monkeypatch, capsys) -> None:
+    """Also one that the annual table does not have, so that nothing else notices it."""
+    data = _one_refused(tmp_path, "resstock")
+    listed = script.recorded_state
+    monkeypatch.setattr(
+        script, "recorded_state", lambda *a: dataclasses.replace(listed(*a), models=(*listed(*a).models, "99"))
+    )
+    assert check(data, monkeypatch, data.table, "--refused", "resstock:7") == 1
+    assert "[FAILED] the download is recorded as complete (also missing: 99)" in capsys.readouterr().out
+
+
+def test_a_download_that_never_ended_is_not_excused_by_a_refused_model(tmp_path, monkeypatch) -> None:
+    data = _one_refused(tmp_path, "resstock")
+    listed = script.recorded_state
+    monkeypatch.setattr(script, "recorded_state", lambda *a: dataclasses.replace(listed(*a), models=("12",)))
+    assert check(data, monkeypatch, data.table, "--refused", "resstock:7") == 1

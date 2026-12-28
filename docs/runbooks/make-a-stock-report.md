@@ -13,7 +13,8 @@ It reads your data folder and changes nothing in it.
    [`download-nrel-data.md`](./download-nrel-data.md).
 2. The census count of homes, in `outside/census/` under the data folder. If a file is missing, the error names it.
 3. For a city or county, an entry in `outside/places.yaml`: [`reference-data.md`](../reference/reference-data.md),
-   section "Places". A whole state needs no entry.
+   section "Places". A whole state needs no entry. A city that is not a county of its own also needs a list of its census
+   tracts; the same section has the command that makes it.
 4. To see NREL's totals beside what utilities sold: two EIA files in `outside/eia/`, listed in
    [`reference-data.md`](../reference/reference-data.md), section "Utility sales". Without them the report is still made,
    and section 2 says that the figures are unavailable.

@@ -1,7 +1,8 @@
 """The building stock of a state: one table in ontology terms, and weighted summaries of it with their uncertainty
 (docs/stage-1-design.md section 6).
 
-Imports only microgrid.ontology, microgrid.mapping and microgrid.datasets from the rest of the package.
+Imports only microgrid.ontology, microgrid.mapping and microgrid.datasets from the rest of the package. The command
+(``__main__.py``) also uses microgrid.reference, for the known problems with the data.
 """
 
 from microgrid.stock.errors import StockError

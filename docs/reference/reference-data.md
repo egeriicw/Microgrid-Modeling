@@ -160,8 +160,27 @@ elsewhere, write `Cumberland County, MD`, not `Cumberland, MD`. This does not ca
 | `land_share_2010` | Share of the tract's land inside the city, 0 to 1, as drawn in the 2010 census. Blank if that census has no such tract |
 | `land_share_2020` | The same for the 2020 census |
 
-A tract counts as part of the city when at least half its land is inside. `cleveland_tracts.csv` was made by
-`scripts/outside_checks.py --write-tracts` (section 6 of the report). That option makes Cleveland's list only.
+A tract counts as part of the city when at least half its land is inside.
+
+**To make the list for a city,** give its seven-digit census code, the same as `census_place`. For Columbus, Ohio:
+
+```bash
+uv run --extra dev python scripts/outside_checks.py --data-root ~/microgrid-data \
+    --write-tracts ~/microgrid-data/outside/columbus_tracts.csv --census-place 3918000
+```
+
+It works from three census files per state, which you download once into `outside/census/`. If one is missing, the error
+names it and gives its address. For Ohio (state number 39):
+
+| Save as | From |
+|---|---|
+| `TAB2010_TAB2020_ST39.zip` | <https://www2.census.gov/geo/docs/maps-data/data/rel2020/t10t20/TAB2010_TAB2020_ST39.zip> |
+| `baf2010_BlockAssign_ST39_OH.zip` | <https://www2.census.gov/geo/docs/maps-data/data/baf/BlockAssign_ST39_OH.zip> |
+| `baf2020_BlockAssign_ST39_OH.zip` | <https://www2.census.gov/geo/docs/maps-data/data/baf2020/BlockAssign_ST39_OH.zip> |
+
+The last two have the same name at the census, so rename them as shown. For other states the addresses follow the same
+pattern; they have not been tried `[verify]`. The list has every tract that touches the city, in all its counties. Its
+column `in_place` says which are mostly inside; `cleveland_tracts.csv`, made earlier, calls it `in_cleveland`.
 
 ```python
 from microgrid.reference import load_places, match_tracts, tracts_for
@@ -237,6 +256,10 @@ any part of what it covers or is worked out from:
 - energy per ft2 is worked out from floor area too, and energy per home from the count of homes
 - a share is also worked out from the total of all groups
 - a total, or a group in a table by something else than building use, can include the building use the warning names
+
+`python -m microgrid.stock` marks its figures by the same rules (the code is shared: `src/microgrid/stock/marks.py`). It
+can also split a state by county or tract. A warning about one county then marks that county's figures, every share, and
+the totals of all counties, but not the other counties' own figures.
 
 A warning without `measure` marks every figure of the product, unless `ratios` limits it.
 `warning.touches(building_use, measure, ratio)` answers this for one measure. `health_care` covers outpatient clinics as

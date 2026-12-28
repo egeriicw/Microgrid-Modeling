@@ -91,7 +91,8 @@ def test_csv_carries_provenance_in_comment_lines(go, tmp_path):
         (["--measure", "stories"], "stories"),
         (["--out", "out.xlsx"], "out.xlsx"),
         (["--out", "no/such/folder/out.csv"], "folder"),
-        (["--state", "VA"], "VA"),
+        (["--state", "VA"], "download first"),
+        (["--state", "XX"], "'XX' is not a state code"),
         (["--seed", "-1"], "seed"),
         (["--resamples", "100"], "at least 200"),
         (["--county", "24999"], "24999"),
@@ -100,6 +101,11 @@ def test_csv_carries_provenance_in_comment_lines(go, tmp_path):
 def test_a_refusal_ends_with_an_error(go, extra, match):
     code, out, err = go(*extra)
     assert (code, out) == (2, "") and err.startswith("error: ") and match in err
+
+
+def test_a_wrong_state_code_is_not_answered_with_download_first(go):
+    assert "download" not in go("--state", "XX")[2]
+    assert go("--state", "md")[0] == 0  # as the downloader takes it
 
 
 def test_a_county_is_summarised_and_named(go, tmp_path):

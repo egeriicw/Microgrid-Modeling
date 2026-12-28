@@ -12,7 +12,7 @@ from microgrid.datasets.oedi import select
 from microgrid.profiles import ClockError, ProfileError, hour_starts
 from microgrid.profiles.clock import STATES, solar_noon
 from microgrid.profiles.places import Place, read_places
-from microgrid.profiles.reduce import HourlyReducer, read_units
+from microgrid.profiles.reduce import HourlyReducer, read_units, rounding_allowance
 from tests.profiles import helpers as h
 
 H = "hourly_energy."
@@ -117,6 +117,47 @@ def test_rounding_never_leaves_a_negative_rest(tmp_path) -> None:
     df[h.column("resstock", "natural_gas", "total")] = np.float32(0.00001)  # one rounding step below its only part
     out = run(tmp_path, df)
     assert (out[H + "natural_gas.other_uses"] == 0).all()
+
+
+def _gas(heating: float, water: float, total: float) -> pd.DataFrame:
+    """A commercial building whose gas is nothing but these, in kWh, in each of the four steps of one hour."""
+    df = h.frame("comstock")
+    use = {u: h.column("comstock", "natural_gas", u) for u in (*h.COM_USES["natural_gas"], "total")}
+    df[list(use.values())] = np.float32(0)
+    for name, value in (("heating", heating), ("water_systems", water), ("total", total)):
+        df.loc[20:23, use[name]] = np.float32(value)
+    return df
+
+
+GAS_COLUMNS = 4  # three end uses and the total
+HALF_STEPS = 4 * GAS_COLUMNS * 0.5e-5  # kWh in an hour, for NREL's rounding to 0.00001 kWh
+
+
+@pytest.mark.parametrize("off", [0.00003, -0.00003])
+def test_end_uses_just_over_the_rounding_of_the_source_are_refused(tmp_path, off) -> None:
+    """In a building of ordinary size the allowance for 32-bit numbers is next to nothing: 0.00012 kWh is too much where
+    NREL's rounding explains 0.00008, although the hour's gas is 4 kWh."""
+    assert HALF_STEPS < 4 * abs(off) < 1.6 * HALF_STEPS
+    run(tmp_path, _gas(0.75, 0.25, 1.0), "comstock")
+    with pytest.raises(ProfileError, match="do not add up"):
+        run(tmp_path, _gas(0.75, 0.25, 1.0 + off), "comstock")
+
+
+def test_a_very_large_building_is_allowed_the_rounding_of_32_bit_numbers_and_no_more(tmp_path) -> None:
+    """602 kWh in each step. 32-bit numbers of that size are 0.00006 kWh apart."""
+    allowed = HALF_STEPS + GAS_COLUMNS * 2.0**-24 * 4 * 602
+    step = float(np.spacing(np.float32(602)))
+    inside = int(allowed / 4 / step)
+    assert inside >= 1
+    run(tmp_path, _gas(594.0, 8.0, 602.0 + inside * step), "comstock")
+    with pytest.raises(ProfileError, match="do not add up"):
+        run(tmp_path, _gas(594.0, 8.0, 602.0 + (inside + 1) * step), "comstock")
+
+
+def test_the_allowance_for_rounding_grows_with_size_and_columns() -> None:
+    size = np.array([0.0, 1000.0])
+    np.testing.assert_allclose(rounding_allowance(4, 3, size), [6e-5, 6e-5 + 3 * 2.0**-24 * 1000], rtol=1e-12)
+    assert rounding_allowance(4, 12, np.array([1e4]))[0] < 1e4 * 1e-6  # under a millionth, also with many columns
 
 
 # --- units ---

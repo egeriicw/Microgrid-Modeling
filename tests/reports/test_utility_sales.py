@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -165,6 +166,22 @@ def test_a_state_that_was_not_examined(root, monkeypatch):
     monkeypatch.setattr(wording, "CHECKED_STATES", ("VA",))
     text = section_2(build_stock_report(root, state="MD", **FAST))
     assert "has not examined" in text and "In all five" not in text and "Maryland (whole state): NREL" in text
+    assert "Homes use 12 to 22% more electricity" in text and "The gaps for Maryland may differ" in text
+
+
+def test_the_gaps_in_other_states_are_those_of_the_outside_checks():
+    """Each lowest and highest gap, worked out from the table in section 1 of the document."""
+    document = Path(__file__).parents[2] / wording.OUTSIDE_CHECKS
+    rows = [line.strip("| ").split(" | ") for line in document.read_text().split("## 2.")[0].splitlines()]
+    ratios = {r[0]: [float(x) for x in r[1:5]] for r in rows if r[0] in wording.CHECKED_STATES}
+    assert sorted(ratios) == sorted(wording.CHECKED_STATES)
+    off = [sorted(round(100 * (r - 1)) for r in column) for column in zip(*ratios.values(), strict=True)]
+    home_kwh, home_gas, shop_kwh, shop_gas = ((o[0], o[-1]) for o in off)
+    for text in (wording.GAP_NOT_CHECKED, wording.GAP_TABLE_NOT_CHECKED):
+        assert "Homes use {} to {}% more electricity".format(*home_kwh) in text
+        assert f"from {-home_gas[0]}% too low to {home_gas[1]}% too high" in text
+        assert f"use {-shop_kwh[1]} to {-shop_kwh[0]}% less electricity" in text
+        assert f"{-shop_gas[1]} to {-shop_gas[0]}% less gas" in text
 
 
 def test_the_title_has_the_states_full_name(reports):

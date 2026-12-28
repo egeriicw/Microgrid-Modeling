@@ -4,7 +4,10 @@
         --data-root /path/to/data --by building_use --out stock.csv
 
 The files must have been downloaded with ``python -m microgrid.datasets.oedi``. ``--save-table md.parquet`` keeps the
-stock table, and ``--table md.parquet`` summarises it later without the files. Exits with 2 if anything is refused.
+stock table, and ``--table md.parquet`` summarises it later without the files. Known problems with the data are printed
+before the figures. Exits with 2 if anything is refused.
+
+Of the package, only this command looks into ``microgrid.reference``, for those problems and for the states' codes.
 """
 
 from __future__ import annotations
@@ -17,6 +20,8 @@ from pathlib import Path
 from microgrid.datasets.catalog import DATA_ROOT_ENV, CatalogError, resolve_data_root
 from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.pathsafety import is_inside
+from microgrid.reference import DataWarning, ReferenceDataError, warnings_for
+from microgrid.reference.states import STATE_FIPS
 from microgrid.stock.errors import StockError
 from microgrid.stock.output import check_destination, format_summary, write_summary
 from microgrid.stock.store import DOWNLOADS, check_table_destination, load_stock_table
@@ -83,6 +88,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.table is None and absent:
         ap.error(f"the following arguments are required: {', '.join(absent)} (or --table)")
     try:
+        if args.state is not None and args.state.upper() not in STATE_FIPS:
+            raise StockError(f"{args.state!r} is not a state code; give two letters, such as DC or OH")
         # A saved table needs no data root, but if one is known, nothing is written into it.
         known = args.data_root or os.environ.get(DATA_ROOT_ENV)
         root = resolve_data_root(args.data_root) if args.table is None or known else None
@@ -116,15 +123,23 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.out is not None:
             write_summary(summary, stock.provenance, args.out, overwrite=args.force)
-        print(format_summary(summary, stock.provenance))
+        print(format_summary(summary, stock.provenance, _known_problems(stock)))
         if written := [str(path) for path in (args.out, args.save_table) if path is not None]:
             print("\n" + "\n".join(f"wrote {path}" for path in written))
         return 0
-    except (StockError, CatalogError) as exc:
+    except (StockError, CatalogError, ReferenceDataError) as exc:
         print(f"error: {exc}", file=sys.stderr)
     except (OSError, RuntimeError) as exc:
         print(f"error: filesystem problem: {exc}", file=sys.stderr)
     return 2
+
+
+def _known_problems(stock: StockTable) -> list[DataWarning]:
+    """The registered warnings about the state and about any county that the table has rows of."""
+    counties = stock.table["location_county"]
+    here, unknown = set(counties.dropna().astype(str)), bool(counties.isna().any())
+    found = warnings_for(stock.provenance.product, stock.provenance.state)
+    return [w for w in found if w.county is None or w.county in here or unknown]
 
 
 def _load(args: argparse.Namespace) -> StockTable:

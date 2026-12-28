@@ -139,7 +139,6 @@ def test_defect_the_check_script_notices_a_table_changed_since_download(tmp_path
     assert check_script.main(["--data-root", str(tmp_path), "--state", "MD"]) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="F2: fixed in a later story")
 def test_defect_rounding_in_a_very_large_building_does_not_cost_the_model(tmp_path) -> None:
     """The four steps of ComStock model 89792 (Delaware, 4.97 GWh of gas a year) that begin at 2018-05-14 06:00, as NREL
     publishes them. One hour of 8,760 is 0.000005 kWh over what is allowed for rounding, and the model is refused."""

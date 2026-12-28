@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +14,24 @@ import pandas as pd
 
 from microgrid.stock.design import SAMPLE_DESIGNS
 from microgrid.stock.errors import StockError
+from microgrid.stock.marks import KnownProblem, warning_line, warning_mark, warnings_on
 from microgrid.stock.summary import LEFT_OUT, SAMPLING_ONLY, SHARES, TOO_FEW, TOTAL, UNDEFINED, Summary
 from microgrid.stock.table import Provenance
 
 FORMATS = (".csv", ".json")
+MODELLED = "These figures are modelled, not metered: NREL simulated example buildings. None is a reading from a meter."
+WARNED = (
+    "Warnings about the data. A figure marked with a warning's number has that problem, or part of what it covers has."
+)
+NO_WARNING = "No warning is on file for this data. That does not mean that the data has no problems."
 
 
-def format_summary(summary: Summary, provenance: Provenance) -> str:
-    """Text for a person: one block per figure."""
+def format_summary(summary: Summary, provenance: Provenance, problems: Sequence[KnownProblem] | None = None) -> str:
+    """Text for a person: one block per figure.
+
+    ``problems``: what is known to be wrong with the data of this state or place. Those that touch a figure shown are
+    printed first, and the figures are marked. None if nobody looked; the text then says nothing about them.
+    """
     p, m, t = provenance, summary.method, summary.table
     whole = sum(f.rows for f in p.files)
     used = f"{m['rows']:,} of {whole:,} rows" if m["rows"] != whole and p.files else f"{m['rows']:,} rows"
@@ -31,9 +41,18 @@ def format_summary(summary: Summary, provenance: Provenance) -> str:
         *(f"Filter: {f}" for f in _filters(summary, p)),
         f"Weights count {summary.basis}. Imported through {p.profile} version {p.profile_version}, "
         f"ontology version {p.ontology_version}. Range seed {m['seed']}.",
+        MODELLED,
     ]
     groups = t[list(summary.by)].agg(" / ".join, axis=1) if summary.by else pd.Series(TOTAL, index=t.index)
     everything = " / ".join([TOTAL] * max(1, len(summary.by)))
+    marks = [""] * len(t)
+    if problems is not None:
+        wholes = [name == everything for name in groups]
+        touched = [_touching(row, summary, w, problems) for w, (_, row) in zip(wholes, t.iterrows(), strict=True)]
+        numbers = {i: n for n, i in enumerate(sorted({i for found in touched for i in found}), 1)}
+        marks = [warning_mark([numbers[i] for i in found]) for found in touched]
+        lines += ["", WARNED, *(warning_line(n, problems[i]) for i, n in numbers.items())] if numbers else [NO_WARNING]
+    mark_of = pd.Series(marks, index=t.index, dtype=object)
     for _, block in t.groupby([t["measure"].fillna(""), "figure"], sort=False):
         first = block.iloc[0]
         names = list(groups[block.index])
@@ -44,7 +63,7 @@ def format_summary(summary: Summary, provenance: Provenance) -> str:
         ]
         shown = pd.DataFrame(
             {
-                first["unit"]: [_number(v) for v in block["value"]],
+                first["unit"]: _marked([_number(v) for v in block["value"]], list(mark_of[block.index])),
                 "range (sampling only)": ranges,
                 "models": [f"{n:,}" for n in block["models"]],
                 "models carrying the figure": carrying,
@@ -56,6 +75,21 @@ def format_summary(summary: Summary, provenance: Provenance) -> str:
         lines += ["", title if first["figure"] in ("count", "share_of_count") else f"{first['measure']}: {title}"]
         lines.append(shown.to_string())
     return "\n".join([*lines, "", *_notes(summary, provenance)])
+
+
+def _touching(row: pd.Series, summary: Summary, whole: bool, problems: Sequence[KnownProblem]) -> list[int]:
+    """The positions of the problems that touch a figure."""
+    if row["figure"] in SHARES and whole:
+        return []  # always 1
+    measure = None if pd.isna(row["measure"]) else str(row["measure"])
+    groups = {c: str(row[c]) for c in summary.by}
+    return warnings_on(list(enumerate(problems)), groups, str(row["figure"]), measure)
+
+
+def _marked(numbers: list[str], marks: list[str]) -> list[str]:
+    """Each number with its mark. The column is set flush right, so numbers without one are padded to stay in line."""
+    width = max(map(len, marks))
+    return [number + mark.ljust(width) for number, mark in zip(numbers, marks, strict=True)]
 
 
 def _filters(summary: Summary, provenance: Provenance) -> tuple[str, ...]:

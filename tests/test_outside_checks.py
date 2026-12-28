@@ -155,3 +155,70 @@ def test_missing_data_is_reported_not_traced(tmp_path, capsys):
 
 def test_markdown():
     assert oc.markdown(["a", "b"], [[1, "x"]]) == "| a | b |\n|---|---|\n| 1 | x |"
+
+
+def _census(folder, state="24_MD"):
+    """Block files of a made-up state: tract 000100 in the city, 000200 half, 000300 a quarter; 24003 is elsewhere."""
+    fips, _ = state.split("_")
+    rows = [("001", "000100", "1000", 10), ("001", "000200", "1000", 5), ("001", "000200", "1001", 5)]
+    rows += [("005", "000300", "1000", 5), ("005", "000300", "1001", 15), ("003", "000400", "1000", 7)]
+    places = ["07125", "07125", "", "07125", "", "99999"]
+    head = [f"{c}_{y}" for y in (2010, 2020) for c in ("STATE", "COUNTY", "TRACT", "BLK", "AREALAND")]
+    lines = ["|".join(head)] + ["|".join([fips, *map(str, r)] * 2) for r in rows]
+    folder.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(folder / f"TAB2010_TAB2020_ST{fips}.zip", "w") as archive:
+        archive.writestr("tab.txt", "\n".join(lines), zipfile.ZIP_DEFLATED)
+    for year, sep in ((2010, ","), (2020, "|")):
+        text = [sep.join(("BLOCKID", "PLACEFP"))]
+        text += [sep.join((fips + c + t + b, p)) for (c, t, b, _), p in zip(rows, places, strict=True)]
+        with zipfile.ZipFile(folder / f"baf{year}_BlockAssign_ST{state}.zip", "w") as archive:
+            archive.writestr(f"BlockAssign_ST{state}_INCPLACE_CDP.txt", "\n".join(text))
+
+
+def _write(root, *more):
+    return oc.main(["--data-root", str(root), "--write-tracts", str(root / "t.csv"), *more])
+
+
+def test_the_tract_list_of_any_city_is_written_and_can_be_used(tmp_path, capsys):
+    from microgrid.reference import Place, tracts_for
+
+    _census(tmp_path / "outside/census")
+    assert _write(tmp_path, "--census-place", "2407125") == 0
+    assert "3 tract codes touch place 2407125, 2 are mostly inside" in capsys.readouterr().out
+    got = pd.read_csv(tmp_path / "t.csv", dtype={"tract_geoid": str})
+    assert list(got["tract_geoid"]) == ["24001000100", "24001000200", "24005000300"]  # in two counties
+    assert list(got["land_share_2010"]) == list(got["land_share_2020"]) == [1, 0.5, 0.25]
+    assert list(got["in_place"]) == [True, True, False]
+    city = Place("city", "City, MD", census_place="2407125", tract_file="t.csv")
+    assert tracts_for(city, tmp_path).either == {"24001000100", "24001000200"}
+
+
+@pytest.mark.parametrize(
+    ("name", "url"),
+    [
+        ("TAB2010_TAB2020_ST24.zip", "rel2020/t10t20/TAB2010_TAB2020_ST24.zip"),
+        ("baf2010_BlockAssign_ST24_MD.zip", "data/baf/BlockAssign_ST24_MD.zip"),
+        ("baf2020_BlockAssign_ST24_MD.zip", "data/baf2020/BlockAssign_ST24_MD.zip"),
+    ],
+)
+def test_a_missing_census_file_is_named_with_its_address(tmp_path, capsys, name, url):
+    _census(tmp_path / "outside/census")
+    (tmp_path / "outside/census" / name).unlink()
+    assert _write(tmp_path, "--census-place", "2407125") == 2
+    err = capsys.readouterr().err
+    assert name in err and url in err and not (tmp_path / "t.csv").exists()
+
+
+@pytest.mark.parametrize(
+    ("code", "match"), [("07125", "seven digits"), ("2412345", "check the code"), ("9907125", "no state")]
+)
+def test_a_wrong_place_code_is_refused(tmp_path, capsys, code, match):
+    _census(tmp_path / "outside/census")
+    assert _write(tmp_path, "--census-place", code) == 2
+    assert match in capsys.readouterr().err and not (tmp_path / "t.csv").exists()
+
+
+def test_a_tract_list_needs_a_place(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _write(tmp_path)
+    assert "--census-place" in capsys.readouterr().err

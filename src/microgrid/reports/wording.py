@@ -97,13 +97,23 @@ GAP_CHECKED = _GAP + (
 GAP_TABLE = _GAP + (
     f"The table gives the figures for {{state}}. What is known of the reasons, and what is not, is in {OUTSIDE_CHECKS}."
 )
-GAP_NOT_CHECKED = (
-    "This project has not compared NREL's totals for {state} with what utilities sold. In the five states where it "
-    f"did, they do not match: see {OUTSIDE_CHECKS}, section 1."
+# The lowest and highest ratios of the table in section 1 of OUTSIDE_CHECKS; a test compares them.
+_GAP_ELSEWHERE = (
+    "In the five states where it did (DC, Maryland, Ohio, Pennsylvania and Virginia), the two do not match. Homes use "
+    "12 to 22% more electricity in the model than utilities sold them. Their gas use is anywhere from 29% too low to "
+    "13% too high. Commercial buildings use 20 to 46% less electricity and 47 to 74% less gas. That is mostly because "
+    "ComStock leaves out some kinds of building, except in Maryland. The gaps for {state} may differ. "
+    f"See {OUTSIDE_CHECKS}, section 1."
 )
+GAP_NOT_CHECKED = "This project has not compared NREL's totals for {state} with what utilities sold. " + _GAP_ELSEWHERE
 GAP_TABLE_NOT_CHECKED = (
     "The table sets NREL's totals for {state} beside what utilities sold. This project has not examined the figures "
-    f"for {{state}}. In the five states where it did, the two do not match: see {OUTSIDE_CHECKS}, section 1."
+    "for {state}. " + _GAP_ELSEWHERE
+)
+STRATA = (
+    "A stratum (plural strata) is the pool that a model was chosen from: models of the same group of places with a "
+    "similar climate, building type and size range. For the ranges, each model is exchanged only for one of its own "
+    "stratum."
 )
 NO_PLACE_SALES = (
     "No such comparison exists for {place}, because the sales figures are for whole states. The table is about all of "

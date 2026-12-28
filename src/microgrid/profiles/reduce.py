@@ -329,7 +329,7 @@ class HourlyReducer:
         uses = {s: e for s, e in energy.items() if self._known[s].split(".")[1] == fuel}
         uses = {s: e for s, e in uses.items() if self._known[s].split(".")[2] not in NOT_END_USES}
         published = concept("total")  # can be a trace below zero, like the end uses it is the sum of
-        slack = _rounding(steps, len(uses) + 1, np.abs(published))
+        slack = rounding_allowance(steps, len(uses) + 1, np.abs(published))
         gap = np.abs(np.sum(list(uses.values()), axis=0) - published)
         if (gap > slack).any():
             i = int(np.argmax(gap - slack))
@@ -346,7 +346,7 @@ class HourlyReducer:
             out |= {f"{HOURLY}{fuel}.{u}": e for u, e in parts.items()} | {f"{HOURLY}{fuel}.{OTHER_USES}": rest}
         if fuel in SOLAR:
             net, pv = concept("net"), concept("pv")
-            if (np.abs(published + pv - net) > _rounding(steps, 3, np.abs(published) + np.abs(pv))).any():
+            if (np.abs(published + pv - net) > rounding_allowance(steps, 3, np.abs(published) + np.abs(pv))).any():
                 raise ProfileError(f"{name}: net electricity is not the total plus pv")
             out |= {f"{HOURLY}{fuel}.net": net, f"{HOURLY}{fuel}.pv": pv}
         return out, zeroed
@@ -361,9 +361,20 @@ def _annual(column: str) -> str:
     return ANNUAL + column.removeprefix(HOURLY)
 
 
-def _rounding(steps: int, columns: int, size: np.ndarray) -> np.ndarray:
-    """How far sums over ``columns`` source columns can be apart in one hour by rounding alone."""
-    return steps * columns * HALF_STEP + 2 * FLOAT32 * size
+def rounding_allowance(steps: int, columns: int, size: np.ndarray) -> np.ndarray:
+    """How far a published total can be from the sum of its parts in one hour by rounding alone, in kWh.
+
+    ``columns``: how many source columns are compared, the total included. ``size``: the total. Two kinds of rounding:
+
+    * NREL rounds each value to 0.00001 kWh: half a step per column and time step.
+    * The values are 32-bit numbers, exact to 1 part in 16.8 million (``FLOAT32``). NREL's total is taken to be a sum of
+      n parts made in such numbers: n - 1 additions, each rounded to that precision of at most the total. Storing the
+      parts adds one such rounding of their sum, and storing the total one more. Together n + 1, one per column.
+
+    The second kind matters only in very large buildings. One rounding for all the additions together, as was allowed at
+    first, refused ComStock model 89792 (4.97 GWh of gas a year) for 0.000005 kWh in one hour of 666 kWh.
+    """
+    return columns * (steps * HALF_STEP + FLOAT32 * size)
 
 
 @dataclass(frozen=True)
