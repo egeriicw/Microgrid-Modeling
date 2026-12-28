@@ -1,0 +1,50 @@
+## A. number of candidates, all details known, electricity
+DC resstock K=1: one building typical error drawn 27%, expected value 26% | range holds truth: 5th-95th nan%, lowest-highest nan% | total of 100, draws: nan%
+DC resstock K=5: one building typical error drawn 29%, expected value 23% | range holds truth: 5th-95th 68%, lowest-highest 68% | total of 100, draws: 80%
+DC resstock K=20: one building typical error drawn 30%, expected value 22% | range holds truth: 5th-95th 82%, lowest-highest 92% | total of 100, draws: 85%
+DC resstock K=50: one building typical error drawn 31%, expected value 23% | range holds truth: 5th-95th 89%, lowest-highest 97% | total of 100, draws: 83%
+DC comstock K=1: one building typical error drawn 24%, expected value 24% | range holds truth: 5th-95th nan%, lowest-highest nan% | total of 100, draws: nan%
+DC comstock K=5: one building typical error drawn 25%, expected value 21% | range holds truth: 5th-95th 62%, lowest-highest 68% | total of 100, draws: 68%
+DC comstock K=20: one building typical error drawn 27%, expected value 21% | range holds truth: 5th-95th 82%, lowest-highest 91% | total of 100, draws: 85%
+DC comstock K=50: one building typical error drawn 30%, expected value 22% | range holds truth: 5th-95th 86%, lowest-highest 97% | total of 100, draws: 82%
+Philadelphia resstock K=1: one building typical error drawn 29%, expected value 27% | range holds truth: 5th-95th nan%, lowest-highest nan% | total of 100, draws: nan%
+Philadelphia resstock K=5: one building typical error drawn 30%, expected value 23% | range holds truth: 5th-95th 69%, lowest-highest 69% | total of 100, draws: 83%
+Philadelphia resstock K=20: one building typical error drawn 30%, expected value 22% | range holds truth: 5th-95th 82%, lowest-highest 91% | total of 100, draws: 87%
+Philadelphia resstock K=50: one building typical error drawn 31%, expected value 22% | range holds truth: 5th-95th 88%, lowest-highest 96% | total of 100, draws: 75%
+Philadelphia comstock K=1: one building typical error drawn 23%, expected value 22% | range holds truth: 5th-95th nan%, lowest-highest nan% | total of 100, draws: nan%
+Philadelphia comstock K=5: one building typical error drawn 25%, expected value 21% | range holds truth: 5th-95th 65%, lowest-highest 69% | total of 100, draws: 73%
+Philadelphia comstock K=20: one building typical error drawn 28%, expected value 22% | range holds truth: 5th-95th 81%, lowest-highest 92% | total of 100, draws: 71%
+Philadelphia comstock K=50: one building typical error drawn 31%, expected value 24% | range holds truth: 5th-95th 86%, lowest-highest 97% | total of 100, draws: 67%
+
+## B. scaling by floor area (20 candidates, expected value, electricity): total of all | total of 100 by weight typical error
+DC resstock all details | scaled: all +5.8%, T100 by weight 5.9% (equal chance 5.7%) | not scaled: all -0.9%, T100 by weight 2.8% (equal chance 2.8%)
+DC resstock parcel record | scaled: all +2.0%, T100 by weight 3.9% (equal chance 4.2%) | not scaled: all -0.8%, T100 by weight 3.8% (equal chance 3.8%)
+DC comstock all details | scaled: all -0.2%, T100 by weight 4.1% (equal chance 3.2%) | not scaled: all -3.0%, T100 by weight 7.8% (equal chance 13.5%)
+DC comstock parcel record | scaled: all -1.4%, T100 by weight 5.3% (equal chance 3.7%) | not scaled: all -5.3%, T100 by weight 6.5% (equal chance 9.9%)
+Philadelphia resstock all details | scaled: all +3.8%, T100 by weight 3.8% (equal chance 4.0%) | not scaled: all -1.1%, T100 by weight 2.7% (equal chance 2.6%)
+Philadelphia resstock parcel record | scaled: all +0.7%, T100 by weight 4.1% (equal chance 3.9%) | not scaled: all -0.8%, T100 by weight 4.1% (equal chance 3.8%)
+Philadelphia comstock all details | scaled: all +2.7%, T100 by weight 7.0% (equal chance 5.2%) | not scaled: all -4.2%, T100 by weight 7.9% (equal chance 14.9%)
+Philadelphia comstock parcel record | scaled: all +0.6%, T100 by weight 7.4% (equal chance 4.1%) | not scaled: all -3.1%, T100 by weight 8.0% (equal chance 10.9%)
+
+## C. Philadelphia homes: where the models come from (20 candidates, expected value). Total of all homes, electricity / gas / all fuels; one building typical error, electricity
+matched to Philadelphia's own (2416 models), all details: total -1.1% / +2.7% / +0.3%; one building 22%
+matched to Philadelphia's own (2416 models), parcel record: total -0.8% / +1.9% / +1.0%; one building 33%
+matched to Philadelphia's own (2416 models), use only: total -0.0% / +0.3% / -0.0%; one building 36%
+matched to the rest of Pennsylvania (17949 models), all details: total -5.4% / +11.3% / +4.7%; one building 22%
+matched to the rest of Pennsylvania (17949 models), parcel record: total +3.4% / -15.4% / +2.7%; one building 34%
+matched to the rest of Pennsylvania (17949 models), use only: total +12.8% / -23.7% / -2.8%; one building 43%
+matched to all of Pennsylvania (20365 models), all details: total -2.5% / +8.6% / +4.1%; one building 21%
+matched to all of Pennsylvania (20365 models), parcel record: total +3.6% / -9.2% / +2.6%; one building 33%
+matched to all of Pennsylvania (20365 models), use only: total +9.1% / -16.8% / -1.6%; one building 41%
+
+## D. weights (20 candidates, all details / parcel record): one building drawn, expected value; total of 100 by weight, expected value. Electricity
+DC resstock from data: 30%, 22%; 2.8% / 40%, 32%; 3.8%
+DC resstock all equal: 31%, 22%; 2.8% / 39%, 33%; 4.0%
+DC comstock from data: 27%, 21%; 4.1% / 29%, 22%; 5.3%
+DC comstock all equal: 32%, 25%; 5.0% / 31%, 23%; 5.2%
+DC comstock same use, then nearest floor area: 30%, 22%; 5.1% / 30%, 22%; 5.1%
+Philadelphia resstock from data: 30%, 22%; 2.7% / 41%, 33%; 4.1%
+Philadelphia resstock all equal: 31%, 22%; 2.9% / 41%, 34%; 4.1%
+Philadelphia comstock from data: 28%, 22%; 7.0% / 30%, 24%; 7.4%
+Philadelphia comstock all equal: 33%, 26%; 10.1% / 32%, 24%; 7.1%
+Philadelphia comstock same use, then nearest floor area: 32%, 24%; 7.3% / 32%, 24%; 7.3%

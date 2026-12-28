@@ -1,0 +1,12 @@
+DC resstock all details: candidates (median) 20 | 5th-95th: -39% to +47%, holds truth 82% | lowest-highest: -46% to +70%, holds truth 92%
+DC resstock parcel record: candidates (median) 21 | 5th-95th: -51% to +68%, holds truth 83% | lowest-highest: -59% to +107%, holds truth 91%
+DC resstock use only: candidates (median) 604 | 5th-95th: -58% to +85%, holds truth 90% | lowest-highest: -71% to +184%, holds truth 99%
+DC comstock all details: candidates (median) 20 | 5th-95th: -36% to +44%, holds truth 82% | lowest-highest: -44% to +58%, holds truth 91%
+DC comstock parcel record: candidates (median) 21 | 5th-95th: -40% to +56%, holds truth 82% | lowest-highest: -48% to +74%, holds truth 91%
+DC comstock use only: candidates (median) 261 | 5th-95th: -81% to +218%, holds truth 78% | lowest-highest: -89% to +1519%, holds truth 99%
+Philadelphia resstock all details: candidates (median) 20 | 5th-95th: -41% to +50%, holds truth 82% | lowest-highest: -49% to +73%, holds truth 91%
+Philadelphia resstock parcel record: candidates (median) 22 | 5th-95th: -54% to +87%, holds truth 83% | lowest-highest: -60% to +131%, holds truth 92%
+Philadelphia resstock use only: candidates (median) 1421 | 5th-95th: -60% to +113%, holds truth 90% | lowest-highest: -79% to +515%, holds truth 100%
+Philadelphia comstock all details: candidates (median) 20 | 5th-95th: -37% to +54%, holds truth 81% | lowest-highest: -46% to +67%, holds truth 92%
+Philadelphia comstock parcel record: candidates (median) 21 | 5th-95th: -39% to +58%, holds truth 80% | lowest-highest: -48% to +78%, holds truth 91%
+Philadelphia comstock use only: candidates (median) 195 | 5th-95th: -89% to +359%, holds truth 73% | lowest-highest: -93% to +3913%, holds truth 99%

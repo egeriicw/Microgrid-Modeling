@@ -1,0 +1,12 @@
+resstock DC N=40: by group as drafted 48% (+-4.5%) | by group + per-building part 82% (+-13.9%) | building by building 90% (+-13.8%) | typical error of the total 4.7%, mean -2.0%
+resstock DC N=100: by group as drafted 48% (+-4.1%) | by group + per-building part 83% (+-9.3%) | building by building 82% (+-9.3%) | typical error of the total 4.5%, mean -2.7%
+resstock DC N=300: by group as drafted 50% (+-3.9%) | by group + per-building part 78% (+-6.3%) | building by building 80% (+-6.5%) | typical error of the total 3.8%, mean -2.6%
+resstock Philadelphia N=40: by group as drafted 40% (+-3.9%) | by group + per-building part 90% (+-13.9%) | building by building 87% (+-13.4%) | typical error of the total 5.0%, mean -0.8%
+resstock Philadelphia N=100: by group as drafted 57% (+-3.3%) | by group + per-building part 90% (+-9.1%) | building by building 87% (+-8.9%) | typical error of the total 2.9%, mean -0.7%
+resstock Philadelphia N=300: by group as drafted 58% (+-2.9%) | by group + per-building part 85% (+-5.6%) | building by building 87% (+-5.6%) | typical error of the total 2.3%, mean -0.7%
+comstock DC N=40: by group as drafted 38% (+-5.6%) | by group + per-building part 85% (+-17.2%) | building by building 82% (+-17.0%) | typical error of the total 7.8%, mean -0.4%
+comstock DC N=100: by group as drafted 47% (+-5.1%) | by group + per-building part 80% (+-11.2%) | building by building 80% (+-12.0%) | typical error of the total 5.9%, mean -1.1%
+comstock DC N=300: by group as drafted 52% (+-4.8%) | by group + per-building part 80% (+-7.7%) | building by building 82% (+-7.9%) | typical error of the total 4.3%, mean -1.2%
+comstock Philadelphia N=40: by group as drafted 37% (+-8.0%) | by group + per-building part 85% (+-20.9%) | building by building 85% (+-21.8%) | typical error of the total 11.4%, mean -1.0%
+comstock Philadelphia N=100: by group as drafted 40% (+-6.7%) | by group + per-building part 85% (+-15.6%) | building by building 85% (+-16.2%) | typical error of the total 9.5%, mean -0.0%
+comstock Philadelphia N=300: by group as drafted 63% (+-6.2%) | by group + per-building part 78% (+-10.7%) | building by building 82% (+-10.9%) | typical error of the total 5.0%, mean +0.7%
