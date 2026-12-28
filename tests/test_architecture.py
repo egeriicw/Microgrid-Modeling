@@ -11,7 +11,7 @@
     reference -> datasets, ontology  (census home counts, places and their tracts, data warnings)
     stock -> mapping, ontology, datasets  (stock table of a state and its weighted summaries; nothing below imports it)
     profiles -> mapping, ontology, datasets  (hourly energy of single models: reduction, store and reader)
-    reports -> stock, reference, ontology, datasets  (joins and formats their results; nothing imports it)
+    reports -> stock, profiles, reference, ontology, datasets  (joins and formats their results; nothing imports it)
 
 `geo` and `community_load` are parallel siblings: load profiling reads geography,
 never the reverse. The SNLG engine (`synthetic`) knows nothing about geography.
@@ -45,7 +45,7 @@ FORBIDDEN = {
     "microgrid.reference": _ban("reference", "ontology", "datasets"),
     "microgrid.stock": _ban("stock", "mapping", "ontology", "datasets"),
     "microgrid.profiles": _ban("profiles", "mapping", "ontology", "datasets"),
-    "microgrid.reports": _ban("reports", "stock", "reference", "ontology", "datasets"),
+    "microgrid.reports": _ban("reports", "stock", "profiles", "reference", "ontology", "datasets"),
     "microgrid.community_load": _ban("core", "geo", "community_load", "datasets"),
     "microgrid.community_load.synthetic": _ban("community_load")
     + [

@@ -5,6 +5,11 @@
 
 Writes the report and, beside it, a .json file of the same name with every figure unrounded. Exits with 2 if anything
 is refused.
+
+    python -m microgrid.reports site --all-places --census-vintage 2015-2019 --data-root /path/to/data --out site
+    python -m microgrid.reports serve --dir site
+
+The first writes a website of the results of many places, the second shows it in a browser on this computer.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from microgrid.datasets.catalog import CatalogError, resolve_data_root
 from microgrid.reference import ReferenceDataError
 from microgrid.reports.errors import ReportError
 from microgrid.reports.output import check_output, write_report
+from microgrid.reports.site import build_site, make_server
 from microgrid.reports.stock_report import build_stock_report
 from microgrid.stock import DEFAULT_SEED, StockError
 
@@ -30,9 +36,20 @@ def _vintage(value: str) -> int:
     return int(years[2])
 
 
+def _serve(folder: Path, port: int) -> int:
+    with make_server(folder, port) as server:
+        print(f"open http://127.0.0.1:{server.server_port}/ in a browser on this computer; Ctrl+C stops", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("stopped")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m microgrid.reports", description="Reports on a place.")
-    stock = ap.add_subparsers(dest="report", required=True).add_parser(
+    commands = ap.add_subparsers(dest="report", required=True)
+    stock = commands.add_parser(
         "stock", help="the homes and commercial buildings of a place, and the electricity and gas they use"
     )
     where = stock.add_mutually_exclusive_group(required=True)
@@ -50,9 +67,42 @@ def main(argv: list[str] | None = None) -> int:
         help="multiply the energy totals of homes by the census count of homes over NREL's",
     )
     stock.add_argument("--force", action="store_true", help="replace an earlier report")
+    site = commands.add_parser("site", help="a website of the reports of many places, with hourly electricity")
+    several = site.add_mutually_exclusive_group()
+    several.add_argument("--place", nargs="+", action="extend", default=[], help="keys in outside/places.yaml")
+    several.add_argument("--all-places", action="store_true", help="every place in outside/places.yaml")
+    site.add_argument("--state", nargs="+", action="extend", default=[], help="two-letter codes, for whole states")
+    site.add_argument("--data-root", default=None, help="data root (else env MICROGRID_DATA_DIR)")
+    site.add_argument(
+        "--census-vintage", required=True, type=_vintage, help="years of the census survey, such as 2015-2019"
+    )
+    site.add_argument("--out", required=True, type=Path, help="the folder to write")
+    site.add_argument("--seed", type=int, default=DEFAULT_SEED, help="for the ranges (default %(default)s)")
+    site.add_argument("--force", action="store_true", help="replace an earlier site")
+    serve = commands.add_parser("serve", help="show a site in a browser, on this computer only")
+    serve.add_argument("--dir", required=True, type=Path, help="the folder of the site")
+    serve.add_argument("--port", type=int, default=8000, help="(default %(default)s)")
     args = ap.parse_args(argv)
+    if args.report == "site" and not (args.place or args.all_places or args.state):
+        site.error("give --place, --all-places or --state")
     try:
+        if args.report == "serve":
+            return _serve(args.dir, args.port)
         root = resolve_data_root(args.data_root)
+        if args.report == "site":
+            files = build_site(
+                root,
+                args.out,
+                places=args.place,
+                all_places=args.all_places,
+                states=args.state,
+                census_vintage=args.census_vintage,
+                seed=args.seed,
+                overwrite=args.force,
+                say=lambda message: print(message, flush=True),
+            )
+            print(f"wrote {len(files)} files; to see them: python -m microgrid.reports serve --dir {args.out}")
+            return 0
         check_output(args.out, root, overwrite=args.force)  # before the work, not after it
         report = build_stock_report(
             root,
