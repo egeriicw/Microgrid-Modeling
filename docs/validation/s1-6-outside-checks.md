@@ -338,7 +338,7 @@ in section 10, then run:
 
 ```bash
 uv run python scripts/outside_checks.py --data-root /home/user/microgrid-data \
-    --write-tracts /home/user/microgrid-data/outside/cleveland_tracts.csv
+    --write-tracts /home/user/microgrid-data/outside/cleveland_tracts.csv --census-place 3916000
 ```
 
 It adds up the land area of each tract's blocks inside the city and keeps tracts at least half inside.
@@ -637,3 +637,5 @@ and the State Energy Data System's technical notes.
 | `eia/recs2020_ce2.1.xlsx` | <https://www.eia.gov/consumption/residential/data/2020/c%26e/xls/ce2.1.xlsx> | `14c8a8c29b419eae27a477347cf70569720544ce51d441e391f4e97d540ef7ff` |
 | `eia/recs2020_state_ce2.1.xlsx` | <https://www.eia.gov/consumption/residential/data/2020/state/xls/ce2.1.st.xlsx> | `c896d660cc99ee8f42e2446675cb0d5f490b3a9b87fcb9f609c5c5d74caaf9eb` |
 | `eia/sales_annual_a.xlsx` | <https://www.eia.gov/electricity/data/state/sales_annual_a.xlsx> | `9b8c4dd49ec3f869ecd1a96dc6837b151d626136e32b8ebe5f49da484556b637` |
+
+Correction, 2026-12-28: the tract-list command now needs `--census-place` and names its last column `in_place`, not `in_cleveland`. A list made again has the same rows as the one recorded above, but not the same checksum.
