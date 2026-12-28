@@ -1,0 +1,75 @@
+1. Counts with uploads: 100 shops modelled, 20 with uploads, 120 known
+   a = {'retail': 1.25}; k = {}; totals after: el 6200; counts after: retail 120; uploads unchanged: True
+2. Energy with uploads: the same shops, known electricity 5,000
+   a = {}; k = {('el', 'community'): 0.95}; totals after: el 5000; uploads unchanged: True
+   - el community: k = 0.95; your total is inside the model's range after counts (5200 modelled)
+3. Both together
+   a = {'retail': 1.25}; k = {('el', 'community'): 0.76}; totals after: el 5000; counts after: retail 120; uploads unchanged: True
+   - el community: k = 0.76; your total is OUTSIDE the model's range after counts (6200 modelled)
+4a. Uploads above the total: known 1,000, uploads 1,200
+   REFUSED: el community: uploads add up to 1200, the known total is 1000; nothing positive is left for the 80 buildings without uploads
+4b. Known 1,300: defined, stopped by the limit
+   a = {}; k = {}; totals after: el 5200; uploads unchanged: True
+   - el community: factor 0.025 is outside 0.5 to 2.0; NOT APPLIED (counts and other totals still are)
+5. Two sectors, two fuels: 300 rowhouses (30 uploads) + 40 shops (3 uploads); 330 rowhouses; electricity 6,500 community and 2,400 homes; gas 1,500 shops
+   a = {'rowhouse': 1.1111}; k = {('el', 'com'): 0.9291, ('el', 'res'): 0.8263, ('gas', 'com'): 1.0622}; totals after: el 6500, gas 6457.33; counts after: rowhouse 330; uploads unchanged: True
+   - el: com total taken as the difference, 4100
+   - el com: k = 0.9291; your total is OUTSIDE the model's range after counts (4390.16 modelled)
+   - el res: k = 0.8263; your total is OUTSIDE the model's range after counts (2847.62 modelled)
+   - gas com: k = 1.062; your total is OUTSIDE the model's range after counts (1413.9 modelled)
+   electricity homes 2400.000000, shops 4100.000000; gas shops 1500.000000
+6. Order: 50 shuffles of the buildings x every order of the three totals (300 runs): every building's figures the same to 9 digits: True
+7. Totals that disagree: example 5 plus shops' electricity 5,000
+   REFUSED: el: the sector totals add up to 7400, the community total is 6500
+
+-- cases added after the second review --
+8. An upload for gas only, with a count: 20 shops with gas uploads, 120 known, electricity 5,000. An uploaded building counts as itself; its electricity is still scaled
+   a = {'retail': 1.25}; k = {('el', 'community'): 0.8333}; totals after: el 5000, gas 640; counts after: retail 120; uploads unchanged: True
+   - el community: k = 0.8333; your total is OUTSIDE the model's range after counts (6000 modelled)
+9. A sector that is all uploads: homes 1,000 known, community 2,200, all 20 shops uploaded (1,200)
+   a = {}; k = {('el', 'res'): 1.0}; totals after: el 2200; uploads unchanged: True
+   - el: com total taken as the difference, 1200
+   - el com: every figure is uploaded data; they add up to 1200, your total is 1200; nothing to scale
+   - el res: k = 1; your total is inside the model's range after counts (1000 modelled)
+9b. The same, community 2,300: the shops' share (1,300) cannot be met, their uploads say 1,200
+   REFUSED: el com: there is nothing to scale. No building in this set without uploaded data is modelled with el; uploads add up to 1200, your total is 1300
+10. Nothing to scale: gas total 500 for homes none of which is modelled with gas
+   REFUSED: gas res: there is nothing to scale. No building in this set without uploaded data is modelled with gas; uploads add up to 0, your total is 500
+11. A community total with one sector absent: community 1,300, homes 1,000, no shops in the community
+   REFUSED: el: the sector totals add up to 1000, the community total is 1300
+12a. A count equal to the uploads: 20 of 40 shops uploaded, 20 known, shops' electricity 1,500
+   a = {}; k = {}; totals after: el 2200; counts after: retail 40; uploads unchanged: True
+   - count for retail: factor 0 is outside 0.5 to 2.0; NOT APPLIED (the other held values still are)
+   - el com: factor 0.3 is outside 0.5 to 2.0; NOT APPLIED (counts and other totals still are)
+12b. The same, the user insists on the count: the other 20 count for nothing; no division by zero
+   REFUSED: el com: there is nothing to scale. No building in this set without uploaded data is modelled with el; uploads add up to 1200, your total is 1500
+13. The range test comes after counts: 100 shops (5,200 modelled), 120 known (6,200 after counts), total 6,200
+   a = {'retail': 1.25}; k = {('el', 'community'): 1.0}; totals after: el 6200; counts after: retail 120; uploads unchanged: True
+   - el community: k = 1; your total is inside the model's range after counts (6200 modelled)
+14. The state-sales switch with uploads: 100 homes at 10, 30 uploads of 12, ratio 0.88: 360 + 0.88 x 700
+   a = {}; k = {}; totals after: el 976; uploads unchanged: True
+   - el res: state-wide ratio 0.88 applied to every building without uploaded el data; the total keeps its range
+15. The switch on and the user's own total for homes (900)
+   a = {}; k = {('el', 'res'): 0.7714}; totals after: el 900; uploads unchanged: True
+   - el res: your own total is used; the state-wide ratio 0.88 is set aside
+   - el res: k = 0.7714; your total is OUTSIDE the model's range after counts (1060 modelled)
+16. Occupied or all homes. 100 homes, 10% empty, an empty home uses 30%: lived-in model 8.0, times the vacancy factor 0.93 = 7.44 each; true total 90 x 8 + 10 x 2.4 = 744
+16a. The user enters 90, meaning occupied homes, as the count of homes: energy is lowered twice
+   a = {'rowhouse': 0.9}; k = {}; totals after: el 669.6; counts after: rowhouse 90; uploads unchanged: True
+16b. Entered as households: 90 / (1 - 0.10) = 100 homes
+   a = {'rowhouse': 1.0}; k = {}; totals after: el 744; counts after: rowhouse 100; uploads unchanged: True
+17. One factor outside the limits: example 5 with electricity for the community 20,000. Counts and gas are still applied
+   a = {'rowhouse': 1.1111}; k = {('gas', 'com'): 1.0622}; totals after: el 7237.78, gas 6457.33; counts after: rowhouse 330; uploads unchanged: True
+   - el community: factor 2.91 is outside 0.5 to 2.0; NOT APPLIED (counts and other totals still are)
+   - gas com: k = 1.062; your total is OUTSIDE the model's range after counts (1413.9 modelled)
+18. Two factors inside the limits that multiply beyond them: 100 shops, 190 known, electricity 3.61 times the model
+   a = {'retail': 1.9}; k = {('el', 'community'): 1.9}; totals after: el 18050; counts after: retail 190; uploads unchanged: True
+   - el community: k = 1.9; your total is OUTSIDE the model's range after counts (9500 modelled)
+   - el community: WARNING, count and energy factors together multiply the energy of each retail by 3.61
+19. Totals that agree within 0.5% but not exactly: homes 1,000, shops 1,005, community 2,000
+   a = {}; k = {('el', 'com'): 1.005, ('el', 'res'): 1.0}; totals after: el 2005; uploads unchanged: True
+   - el: sector totals (2005) and community total (2000) agree within 0.5%; the result closes on the SECTOR totals
+   - el com: k = 1.005; your total is inside the model's range after counts (1000 modelled)
+   - el res: k = 1; your total is inside the model's range after counts (1000 modelled)
+20. A known total of zero
+   REFUSED: el res: uploads add up to 0, the known total is 0; nothing positive is left for the 100 buildings without uploads
