@@ -135,12 +135,15 @@ def test_categories_that_do_not_occur_and_their_order_are_kept(root, tmp_path):
 # --- versions -----------------------------------------------------------------------------------------------------------
 
 
-def rewrite(path, change):
-    """The file with its description changed."""
+def rewrite(path, change, *, seal=True):
+    """The file with its description changed, and with ``seal`` a digest that fits, as if it had been saved so."""
     table = pq.read_table(path)
     about = json.loads(table.schema.metadata[KEY])
     change(about)
-    pq.write_table(table.replace_schema_metadata({**table.schema.metadata, KEY: json.dumps(about)}), path)
+    metadata = {**table.schema.metadata, KEY: json.dumps(about).encode()}
+    if seal:
+        metadata[module._DIGEST_KEY] = module.description_digest(metadata).encode()
+    pq.write_table(table.replace_schema_metadata(metadata), path)
 
 
 @pytest.mark.parametrize(
@@ -157,13 +160,13 @@ def test_a_table_of_another_version_is_refused_unless_accepted(root, tmp_path, k
     assert getattr(loaded.provenance, key) == 7  # and every output says so
 
 
-def test_a_profile_that_is_no_longer_there_is_another_version(root, tmp_path):
+def test_a_profile_that_is_no_longer_there_is_refused_in_any_case(root, tmp_path):
     path = tmp_path / "old.parquet"
     build(root, "comstock").save(path)
     rewrite(path, lambda about: about["provenance"].update(profile="gone"))
-    with pytest.raises(StockError, match="gone"):
-        load_stock_table(path)
-    assert load_stock_table(path, accept_other_versions=True).provenance.profile == "gone"
+    for accept in (False, True):
+        with pytest.raises(StockError, match="gone"):
+            load_stock_table(path, accept_other_versions=accept)
 
 
 # --- files that are not a saved table -------------------------------------------------------------------------------------
@@ -303,7 +306,8 @@ def test_the_command_saves_a_table_and_summarises_it_later(go, tmp_path, monkeyp
     code, built, err = go("--county", "24003", "--save-table", path, *options)
     assert (code, err) == (0, "") and f"wrote {path}" in built
     code, loaded, err = go("--table", path, *options, source=[])
-    assert (code, err) == (0, "") and loaded.strip() == built.rpartition("\nwrote")[0].strip()
+    assert (code, err) == (0, "") and loaded.count(module.NOT_COMPARED + "\n") == 1
+    assert loaded.replace(module.NOT_COMPARED + "\n", "").strip() == built.rpartition("\nwrote")[0].strip()
     assert go("--table", path, "--state", "MD", source=[])[0] == 0
     code, _, err = go("--table", path, "--state", "VA", source=[])
     assert code == 2 and "MD" in err and "VA" in err

@@ -128,15 +128,14 @@ def test_together_has_the_warnings_of_both_parts_once():
 
 
 def test_the_three_cautions_stand_between_the_headline_and_the_figures(panel):
-    first = panel.one("div", cls="beside-grid").children[0]
-    lead, box = first.children[:2]
+    lead, box = panel.one("div", cls="headline").children
     assert lead.attrs["class"] == "lead" and lead.text.startswith("In NREL's models, ")
     clock, missing, peak = [li.text for li in box.all("li")]
     assert "about 2.5 hours" in clock and "Pepco" in clock and "not confirmed for this one" in clock
     assert wording.COMSTOCK_COVERAGE in missing and "more electricity in the model than utilities sold" in missing
     assert "No range has been worked out" in peak
     nodes = [id(n) for n in panel.all()]
-    after = [panel.all("table")[0], panel.all("figure")[0]]
+    after = [panel.one("aside"), panel.all("table")[0], panel.all("figure")[0]]
     assert all(nodes.index(id(box)) < nodes.index(id(n)) for n in after)
 
 

@@ -197,7 +197,8 @@ def test_a_county_warning_appears_only_for_its_county(root, monkeypatch):
         module, "warnings_for", lambda product, state, county=None: asked.append((product, county)) or []
     )
     report = build_stock_report(root, place="bethesda", **FAST)
-    assert asked == [("resstock", "24031"), ("comstock", "24031")]  # the city's county, from its tracts
+    # The city's county, from its tracts; then the state, for the state's totals beside the utility sales.
+    assert asked == [("resstock", "24031"), ("comstock", "24031"), ("resstock", None), ("comstock", None)]
     assert report.data["warnings"] == [] and "No warning is on file" in report.markdown
     asked.clear()
     build_stock_report(root, state="MD", **FAST)

@@ -157,3 +157,21 @@ def test_without_nrel_s_fields_a_breakdown_by_place_has_figures_but_no_ranges():
     t = whole().table.drop(columns="in.size_bin_id")
     s = summarize(t, [COUNTY], **OPTIONS)
     assert s.table["low"].isna().all() and s.table["value"].notna().all()
+
+
+# --- notes on ranges by place (final review of stage 1, D2) -----------------------------------------------------------------
+
+
+def test_homes_by_place_point_to_the_narrower_range_and_other_breakdowns_do_not():
+    homes = homes_in(["24001", "24003"] * 30)
+    (note,) = [n for n in summarize(homes, [COUNTY], [ELEC], resamples=200).notes if "wider than for the place" in n]
+    assert "counts and totals" in note and "--county" in note
+    assert not any("wider than" in n for n in summarize(homes, [], [ELEC], resamples=200).notes)
+
+
+def test_commercial_shares_by_county_have_a_note_on_their_width():
+    def notes(by):
+        return [n for n in summarize(whole(), by, [ELEC], min_models=1, resamples=200).notes if "twice too wide" in n]
+
+    assert "s1-final-round-review.md" in notes([COUNTY])[0]
+    assert notes([]) == notes(["location_tract"]) == notes(["building_use"]) == []

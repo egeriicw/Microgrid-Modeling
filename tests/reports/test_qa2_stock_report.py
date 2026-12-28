@@ -44,9 +44,16 @@ def test_the_name_of_one_city_with_the_tracts_of_another_is_not_explained_away(r
 def test_marylands_energy_per_square_foot_is_not_marked_as_doubtful(state) -> None:
     """DEFECT: s1-6-outside-checks.md, section 7, finds that Maryland's low total "does not come from low energy per
     square foot" (0.91 and 1.08 of the survey's). Yet every such figure of a Maryland report carries the warning.
+
+    Narrowed by the lead on 2026-12-28 after the final-round review (D4): only electricity per square foot was
+    compared and found normal, so only that is left unmarked; gas per square foot is marked.
     """
-    marked = {key: numbers for key, numbers in flags(state).items() if key[3] == INTENSITY}
-    assert len(marked) > 10
+    marked = {
+        key: numbers
+        for key, numbers in flags(state).items()
+        if key[3] == INTENSITY and key[4] == "annual_energy.electricity.total"
+    }
+    assert len(marked) > 5
     assert not any(marked.values())
 
 
