@@ -14,11 +14,12 @@ from typing import Any
 import pandas as pd
 
 from microgrid.reports import wording
-from microgrid.reports.figures import round_together, warning_words
+from microgrid.reports.figures import round_together
 from microgrid.reports.site import charts, html
 from microgrid.reports.site.charts import Line
 from microgrid.reports.site.hourly import MONTHS, HourlyLoad, NoHourly
 from microgrid.stock import TOTAL
+from microgrid.stock.marks import warning_words
 
 SITE = "Community Energy Profiler"
 ELECTRICITY, GAS = "annual_energy.electricity.total", "annual_energy.natural_gas.total"
