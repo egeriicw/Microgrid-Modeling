@@ -5,7 +5,18 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
-### Added (stage 1: building stock layer, 2026-12-24)
+### Added (stage 1: building stock layer, 2026-12-24 to 2026-12-27)
+Summary, commands and known limits: `docs/stage-1-closeout.md`.
+- Stock table and weighted summaries with sampling ranges, `python -m microgrid.stock` (`docs/reference/stock-ranges.md`). Commercial ranges redraw models within NREL's allocation and hold floor area fixed.
+- City or town concept `location_place` (homes only).
+- Reference data: census home counts, places and census tracts, utility sales, coverage benchmark, data warnings (`docs/reference/reference-data.md`).
+- Building stock report for a place or state, `python -m microgrid.reports stock`, with warnings beside figures and NREL's totals against utility sales (`docs/runbooks/make-a-stock-report.md`).
+- Hourly energy per modelled building, `python -m microgrid.profiles`, and `scripts/check_hourly_profiles.py` (`docs/reference/hourly-profiles.md`).
+- Outside checks of the stock tables, `scripts/outside_checks.py` (`docs/validation/s1-6-outside-checks.md`).
+
+### Known limits (stage 1)
+- Home electricity is 12 to 22% above 2018 utility sales; commercial totals cover only part of the stock; warnings for Richmond, Pennsylvania and Maryland; commercial hourly load peaks too early. Full list in `docs/stage-1-closeout.md`.
+
 - Ontology version 1: one common vocabulary of building concepts, with a strict loader (`docs/reference/ontology.md`).
 - Import engine with mapping profiles: loads CSV or Parquet into the ontology and returns an import report (`docs/reference/mapping-profiles.md`).
 - NREL downloader: baseline ResStock and ComStock tables for one state, with a manifest and verification (`docs/runbooks/download-nrel-data.md`).
@@ -34,7 +45,7 @@ marked **[numbers change]**.
 - Engine: fixed-count runs report convergence as "not checked" (`converged: null`, was `true`). Results schema 1.2. No load number changed.
 - Engine: refuses fixed counts above `total_buildings`, all-fixed counts that do not equal it, and counts that are not whole numbers (a text `total_buildings` such as "4" was silently accepted before); a config built in code is validated like a dict; a run with no categories is refused up front. A demo-compositions file with bad counts now stops the API at start-up instead of failing per request.
 ### Known, not fixed
-- Real ResStock files stamp each interval at its end; the engine sums by clock hour and so shifts 15 minutes of load between hours and produces 8,761 hours. Pinned by strict expected-failure tests (`tests/test_loader_timestamps.py`); the fix changes real-data numbers and waits for the owner.
+- Real ResStock files stamp each interval at its end; the engine sums by clock hour and so shifts 15 minutes of load between hours and produces 8,761 hours. Pinned by strict expected-failure tests (`tests/test_loader_timestamps.py`); the fix changes real-data numbers and waits for the owner. (2026-12-28: the owner approved the fix on 2026-12-24 and it is recorded as done by another session on branch `claude/nice-cori-evszjp`; it is not in this branch and not verified here.)
 - (2026-11-19) Cut from the MVP: map viewer, admin console screen. Deferred: characteristics table in the database, meter entity, public live demo, compact profile library.
 
 ### Added (Wave 1 batch 2, 2026-11-19)

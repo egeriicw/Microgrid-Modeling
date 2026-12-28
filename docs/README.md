@@ -12,8 +12,10 @@ Superseded v1 documents are in [`archive/`](./archive/README.md) and are history
 | 3 | [`architecture-and-stack.md`](./architecture-and-stack.md) | Technology choices and system structure. |
 | 4 | [`sprint-plan.md`](./sprint-plan.md) | The 30-day MVP plan. |
 | 5 | [`engine-reference.md`](./engine-reference.md) | How the load engine (`src/microgrid/community_load/synthetic/`) works, module by module. Written early; check the code for current details. |
-| 6 | [`stage-1-design.md`](./stage-1-design.md) | Approved 2026-12-24: the building stock layer, first of four stages of the community energy model. |
-| 7 | [`stage-2-design.md`](./stage-2-design.md) | DRAFT: from a file or a description to a community. Records the owner's decisions and the rule for user edits and uploads; open points listed. |
+| 6 | [`stage-1-design.md`](./stage-1-design.md) | Approved 2026-12-24: the building stock layer, first of four stages of the community energy model. Status of each work package in section 13. |
+| 7 | [`stage-2-design.md`](./stage-2-design.md) | DRAFT, on hold until stage 1 is finished: from a file or a description to a community. Owner decisions pending are on its front page. |
+
+For what stage 1 does, how to use it and its limits, start with [`stage-1-closeout.md`](./stage-1-closeout.md).
 
 ## Running and checking things
 
@@ -27,6 +29,11 @@ Superseded v1 documents are in [`archive/`](./archive/README.md) and are history
 | [`reference/ontology.md`](./reference/ontology.md) | The common vocabulary of building concepts, and warnings about the NREL numbers. |
 | [`reference/mapping-profiles.md`](./reference/mapping-profiles.md) | How to write a mapping profile to load a new data source. |
 | [`runbooks/download-nrel-data.md`](./runbooks/download-nrel-data.md) | Downloading and checking the public NREL building tables. |
+| [`runbooks/make-a-stock-report.md`](./runbooks/make-a-stock-report.md) | Making a building stock report for a city, county or state. |
+| [`runbooks/download-hourly-profiles.md`](./runbooks/download-hourly-profiles.md) | Getting and checking hourly energy figures for each modelled building. |
+| [`reference/stock-ranges.md`](./reference/stock-ranges.md) | What the ranges on stock figures mean. |
+| [`reference/reference-data.md`](./reference/reference-data.md) | Census home counts, utility sales, places and data warnings. |
+| [`reference/hourly-profiles.md`](./reference/hourly-profiles.md) | What the hourly figures hold, their clock, and what to be careful with. |
 
 ## Project records
 
@@ -37,6 +44,18 @@ Superseded v1 documents are in [`archive/`](./archive/README.md) and are history
 | [`sprints/`](./sprints/) | Sprint backlogs and progress logs. |
 | [`handoff/session-handoff.md`](./handoff/session-handoff.md) | Where the project is right now and what comes next (source of truth for status). |
 | [`agent-team.md`](./agent-team.md), [`agent-deployment-plan.md`](./agent-deployment-plan.md) | How the agent team works and how it is deployed. |
+
+## Reviews and checks
+
+| Doc | Read it for |
+|---|---|
+| [`validation/s1-5-uncertainty-review.md`](./validation/s1-5-uncertainty-review.md) | Do the ranges mean what a reader thinks? |
+| [`validation/s1-5b-strata-review.md`](./validation/s1-5b-strata-review.md) | Review of the commercial range method. |
+| [`validation/s1-6-outside-checks.md`](./validation/s1-6-outside-checks.md) | NREL's totals against utility sales, census and federal surveys. |
+| [`validation/s1-7-report-review.md`](./validation/s1-7-report-review.md) | Review of the stock report. |
+| [`validation/s1-8-hourly-review.md`](./validation/s1-8-hourly-review.md) | Review of the hourly figures. |
+
+The `s2-` files in the same folder belong to the stage 2 design.
 
 ## Research and background
 

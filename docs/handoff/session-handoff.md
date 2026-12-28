@@ -5,21 +5,34 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
-## 0b. State at 2026-12-24 (end of the first build wave)
+## 0b. State at 2026-12-28 (stage 1 close-out)
 
-Branch `claude/intelligent-curie-nk1lb4`, 2,676 tests passing, ruff and mypy clean.
+Branch `claude/intelligent-curie-nk1lb4`. This section was checked at `2d6fd5e`: 3,284 tests passed, 29 skipped,
+4 expected failures; ruff, format and mypy clean. It replaces the 2026-12-24 and 2026-12-27 notes, and section 0a below
+is history (stage 1 has since been approved and built).
 
-- Built, reviewed and merged: ontology (with `location_place`), import engine (two reviews), downloader with a completeness record, shipped ResStock and ComStock profiles, stock table and summaries (`python -m microgrid.stock`, two reviews; the fix pass itself has not had a further review), outside checks (`docs/validation/s1-6-outside-checks.md`, `scripts/outside_checks.py`).
-- Data root for cloud sessions: `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under `outside/`, including `cleveland_tracts.csv`). It is not in the repository and is lost when the session's machine is reclaimed; rebuild with `docs/runbooks/download-nrel-data.md` and `scripts/outside_checks.py`'s source list.
-- Test places: DC, Maryland, Philadelphia, Richmond, Alexandria, Cleveland.
-- Waiting on the owner: replacement range method for ComStock totals; warnings for Richmond commercial counts and Pennsylvania hospitals; whether city home counts come from the census; the close/fair/loose match thresholds (stage 2).
-- Since then (same day): reference data (`src/microgrid/reference/`), ComStock ranges within NREL's allocation with an independent review and its fixes, stock reports (`python -m microgrid.reports stock`, runbook `docs/runbooks/make-a-stock-report.md`; report code not yet independently reviewed). 2,974 tests.
-- Other session: `claude/nice-cori-evszjp` holds this branch plus the time-stamp fix (D1), shapefile footprints, an ACS import, tariffs, cash flows and dispatch. Merge it before touching `community_load/synthetic`, `geo`, `economics` or `dispatch`. Its ACS import and `reference.housing_units` overlap and need reconciling.
-- Next here: review of the reports package; utility-sales ratios as data in `reference`; online completeness check of downloads; then stage 2 design (score, thresholds, work packages).
-- 2026-12-27: stock reports reviewed and fixed (warnings beside figures, all fuels, utility-sales table); downloads recorded complete; hourly profiles built, reviewed and fixed (`src/microgrid/profiles/`, `python -m microgrid.profiles`, `scripts/check_hourly_profiles.py`), stored for DC, Philadelphia, Richmond, Alexandria and Cuyahoga under the data root `hourly/` (2.0 GB). 3,284 tests. Fix passes for reports and hourly profiles have not had a second review.
-- Open with the owner: trace limit 2 kWh for three Cuyahoga homes; whether to correct ComStock's early commercial peak; ontology needs a `hourly_energy` family.
-- Not started: stage 2 build. Stage 2 design draft: `docs/stage-2-design.md`. Screen drafts are on the owner's design canvas, not in the repository.
-- Known gaps: `docs/reference/` documents were written from the code and their commands have not been run by the writer; the downloader's completeness record has only been tested against a fake store; ComStock tract codes mix 2010 and 2020 census years.
+- **Owner's instruction (2026-12-28, decision log):** finish stage 1 before any stage 2 build. The stage 2 design
+  (`docs/stage-2-design.md`, third draft, reviewed twice) is on hold awaiting the owner's decisions.
+- **Stage 1:** all work packages built and merged. What it does, commands and limits: `docs/stage-1-closeout.md`. Review
+  status of each package: `docs/stage-1-design.md` section 13.
+- **Reviews pending:** fix passes of the stock table, ranges (S1-5c), report (S1-7c), hourly profiles (S1-8b) and the
+  second import fix have had no further review; S1-4b, S1-6 and S1-7b have had none.
+- **Open with the owner:** trace limit 2 kWh for three Cuyahoga homes; whether to correct ComStock's early commercial
+  peak; borrowed weather and Central-time models (accept and state, or shift); narrowing ComStock heating-fuel ranges;
+  whether the ontology gets an `hourly_energy` family. (The ComStock range method, warnings and census home counts,
+  listed here before, are decided.)
+- **Data root for cloud sessions:** `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under
+  `outside/`; hourly profiles under `hourly/` for DC, Philadelphia, Richmond, Alexandria, Cuyahoga). Not in the
+  repository; lost when the machine is reclaimed. Rebuild with the two download runbooks and the source list in
+  `docs/validation/s1-6-outside-checks.md` section 10.
+- **Test places:** DC, Maryland, Philadelphia, Richmond, Alexandria, Cuyahoga County and Cleveland.
+- **Time-stamp fix (launch plan D1):** done by another session on `claude/nice-cori-evszjp`, not here. This machine's
+  copy of that branch (`8365545`, 2026-12-10) does not contain it, so it is not verified. That branch is also recorded
+  as holding shapefile footprints, an ACS import, tariffs, cash flows and dispatch: merge it before touching
+  `community_load/synthetic`, `geo`, `economics` or `dispatch`. Its ACS import overlaps `reference.housing_units`.
+- **Next:** the pending reviews; the owner's answers above; then stage 2 decisions.
+- **Known gaps:** the downloader's completeness record was tested against a fake store; ComStock tract codes mix 2010
+  and 2020 census years; utility-sales ratios in the report are for whole states only.
 
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.
