@@ -28,7 +28,11 @@ class KnownProblem(Protocol):
     @property
     def evidence(self) -> Evidence: ...
     def touches(
-        self, building_use: str | None = None, measure: str | None = None, ratio: str | None = None
+        self,
+        building_use: str | None = None,
+        measure: str | None = None,
+        ratio: str | None = None,
+        ratio_of: str | None = None,
     ) -> bool: ...
 
 
@@ -37,8 +41,11 @@ def measures_behind(figure: str, measure: str | None) -> set[str]:
     if figure in ("count", "share_of_count"):
         return {"weight"}
     assert measure is not None
-    own = "annual_energy" if measure.startswith("annual_energy.all_fuels.") else measure  # the sum of every fuel
-    return {own} | {"mean": {"weight"}, "per_floor_area": {"floor_area"}}.get(figure, set())
+    return {_own(measure)} | {"mean": {"weight"}, "per_floor_area": {"floor_area"}}.get(figure, set())
+
+
+def _own(measure: str) -> str:
+    return "annual_energy" if measure.startswith("annual_energy.all_fuels.") else measure  # the sum of every fuel
 
 
 def ratio_of(figure: str) -> str | None:
@@ -57,10 +64,11 @@ def warnings_on(
     known = {} if figure in SHARES else {c: g for c, g in groups.items() if g not in (TOTAL, MISSING)}
     use, county = known.get("building_use"), known.get("location_county", known.get("location_tract", "")[:5])
     behind, ratio = measures_behind(figure, measure), ratio_of(figure)
+    divided = None if ratio is None or measure is None else _own(measure)
     return [
         n
         for n, p in problems
-        if (not county or p.county in (None, county)) and any(p.touches(use, m, ratio) for m in behind)
+        if (not county or p.county in (None, county)) and any(p.touches(use, m, ratio, divided) for m in behind)
     ]
 
 

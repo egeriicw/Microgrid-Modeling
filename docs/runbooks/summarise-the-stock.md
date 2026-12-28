@@ -62,8 +62,14 @@ Cuyahoga County's home electricity, 5,673 GWh:
 | `--county 39035` | 5,526 to 5,827 (about 2.6% either way) |
 | `--by location_county` | 5,443 to 5,906 (about 4.1% either way) |
 
-Neither is wrong; they answer different questions. The reason, and which to use, is in
+**For a county's count or total, use the narrower range, from `--county`.** The wider one also lets the number of homes in
+the county vary, and NREL did not leave that number to chance: over Ohio's 88 counties it varies 0.03 times as much as chance
+would make it ([review](../validation/s1-final-round-review.md), section 1). The command prints a note that says so. For
+averages, such as electricity per home, the two ranges are nearly the same. More in
 [`stock-ranges.md`](../reference/stock-ranges.md#a-breakdown-by-place).
+
+**Commercial shares by county:** for a county with a large part of the state's total, the range of its share can be up to about
+twice too wide (same review). It errs on the cautious side. The command prints a note.
 
 ## 4. Keep the table and use it again
 
@@ -79,9 +85,16 @@ uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet -
 
 - With the same options, the figures and ranges are exactly those of the table it was made from.
 - With `--county`, only that part is saved. Leave it out if you may want other counties later.
-- **A table whose rows were changed after it was saved is refused.** This finds accidents and careless edits. It does not
-  stop a determined forger, and it does not cover the texts beside the rows, such as where the data came from. Use only
-  tables whose origin you know.
+- **A loaded table is not compared with the downloads again.** The output says so. If you download the state anew, build the
+  table again.
+- **A table that was changed after it was saved is refused.** That covers its rows and the texts beside them: the state, the
+  product and release, the names of categories, and what was selected. It finds accidents and careless edits. It does not
+  stop a determined forger, so use only tables whose origin you know.
+- **A table from another version** of the ontology or the mapping profile is refused, because its columns may mean something else.
+  With `--accept-other-versions` it is read, and the output starts with a CAUTION that says exactly what differs. A
+  mapping profile that this program does not have is refused in any case.
+- A file over 1 GB, over 5 million rows, or over 4 GB when unpacked is refused before it is read. Ohio's commercial buildings
+  have 310,594 rows in 27 MB.
 - A table saved before 28 December 2026 has nothing to check its rows against, and is refused. Build it again, or add
   `--accept-other-versions`.
 - More on what the file holds and when it is refused: [`download-nrel-data.md`](./download-nrel-data.md), section 5.

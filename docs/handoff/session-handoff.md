@@ -5,34 +5,47 @@
 **Operating plan:** `docs/launch-plan.md` (what to build, in which wave, and the owner decisions). The team rules in
 `docs/agent-deployment-plan.md` sections 4 and 5 still bind; its schedule (section 6) is superseded.
 
-## 0b. State at 2026-12-28 (stage 1 close-out)
+## 0b. State at 2026-12-28 (stage 1 close-out, after S1-16)
 
-Branch `claude/intelligent-curie-nk1lb4`. This section was checked at `2d6fd5e`: 3,284 tests passed, 29 skipped,
-4 expected failures; ruff, format and mypy clean. It replaces the 2026-12-24 and 2026-12-27 notes, and section 0a below
-is history (stage 1 has since been approved and built).
+Branch `claude/intelligent-curie-nk1lb4`; S1-16 is committed and merged. Checked after S1-16: 3,894 tests passed, none failed, 29 skipped, 4 expected failures;
+ruff, format and mypy clean. Section 0a below is history (stage 1 has since been approved and built).
 
-- **Owner's instruction (2026-12-28, decision log):** finish stage 1 before any stage 2 build. The stage 2 design
-  (`docs/stage-2-design.md`, third draft, reviewed twice) is on hold awaiting the owner's decisions.
-- **Stage 1:** all work packages built and merged. What it does, commands and limits: `docs/stage-1-closeout.md`. Review
-  status of each package: `docs/stage-1-design.md` section 13.
-- **Reviews pending:** fix passes of the stock table, ranges (S1-5c), report (S1-7c), hourly profiles (S1-8b) and the
-  second import fix have had no further review; S1-4b, S1-6 and S1-7b have had none.
-- **Open with the owner:** trace limit 2 kWh for three Cuyahoga homes; whether to correct ComStock's early commercial
-  peak; borrowed weather and Central-time models (accept and state, or shift); narrowing ComStock heating-fuel ranges;
-  whether the ontology gets an `hourly_energy` family. (The ComStock range method, warnings and census home counts,
-  listed here before, are decided.)
+- **Owner's instruction (2026-12-28, decision log):** finish stage 1 before any stage 2 build. Stage 2 stays on hold; its
+  design (`docs/stage-2-design.md`, third draft, reviewed twice) awaits the owner's decisions.
+- **Stage 1:** S1-1 to S1-16 built. What it does, commands, limits: `docs/stage-1-closeout.md`. Review status of each
+  package: `docs/stage-1-design.md` section 13.
+- **Reviews of 2026-12-28:** second review of the fixes (7 defects, fixed in S1-11), end-to-end check on Delaware (10 findings, fixed in
+  S1-11 to S1-13 but for Delaware's missing warning and `README.md`), viewer (13, fixed in S1-14), security (11, fixed in S1-15 and S1-16; what a
+  digest or a size check cannot prove is stated), final review (8, fixed in S1-16). No wrong figure was found in a report or a page.
+  S1-15 and S1-16 have had no review.
+- **Open with the owner:**
+
+  1. **An automatic warning when a state's commercial total is far below utility sales?** Warnings are written by hand, for
+     Maryland, Pennsylvania and Virginia. Delaware shows the gap: ComStock covers 26% of commercial electricity sales
+     against 68% expected, and its report has no warning.
+  2. **Raise the negative-trace limit from 1 to 2 kWh a year, and fetch the three Cuyahoga homes** it now refuses?
+  3. **Commit the seven stock reports** to the repository?
+  4. **Update `CLAUDE.md`:** public data may be downloaded in cloud sessions, and the stage 1 packages listed. A proposed text
+     is ready; it has not been applied.
+  5. **Ranges for the hourly peaks: now, or in stage 2?** The pages say that there are none.
+  6. **Homes by county: print the narrower range in a breakdown?** That changes the method. For now a note points to `--county`.
+
+  The proposed text for item 4 lies outside the repository, in the scratch folder of the session that wrote it
+  (`s1-11/CLAUDE.md.proposed.patch`). It is lost with that machine.
 - **Data root for cloud sessions:** `/home/user/microgrid-data` (NREL tables for DC, MD, PA, VA, OH; outside data under
   `outside/`; hourly profiles under `hourly/` for DC, Philadelphia, Richmond, Alexandria, Cuyahoga). Not in the
   repository; lost when the machine is reclaimed. Rebuild with the two download runbooks and the source list in
   `docs/validation/s1-6-outside-checks.md` section 10.
 - **Test places:** DC, Maryland, Philadelphia, Richmond, Alexandria, Cuyahoga County and Cleveland.
+- **Results** go outside the repository, or into `private/` with `--allow-in-repository`.
 - **Time-stamp fix (launch plan D1):** done by another session on `claude/nice-cori-evszjp`, not here. This machine's
   copy of that branch (`8365545`, 2026-12-10) does not contain it, so it is not verified. That branch is also recorded
   as holding shapefile footprints, an ACS import, tariffs, cash flows and dispatch: merge it before touching
   `community_load/synthetic`, `geo`, `economics` or `dispatch`. Its ACS import overlaps `reference.housing_units`.
-- **Next:** the pending reviews; the owner's answers above; then stage 2 decisions.
-- **Known gaps:** the downloader's completeness record was tested against a fake store; ComStock tract codes mix 2010
-  and 2020 census years; utility-sales ratios in the report are for whole states only.
+- **Settled by the lead:** two reviewers' tests that contradicted S1-16 were narrowed (design, section 13). Open: Richmond's gas per ft2 is unmarked although only electricity was compared there, as in Maryland; the owner has been asked.
+- **Next:** the owner's answers above; then the stage 2 decisions.
+- **Known gaps:** ComStock tract codes mix 2010 and 2020 census years; utility-sales ratios are for whole states only; two
+  cities in one county are not told apart; file locks were not tried on network drives, nor any of it on macOS.
 
 ## 0a. Direction change (2026-12-23)
 The owner asked to step back from the web app and build an underlying community energy model in four stages.

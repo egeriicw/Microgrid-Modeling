@@ -72,8 +72,8 @@ count as evidence: `api/tests/test_runs_api.py`, `test_configs_api.py`, `test_sc
 
 ## Stage 1 work packages (building stock layer)
 
-Requirements come from `docs/stage-1-design.md`, not the PRD. Checked 2026-12-28 at `2d6fd5e`: the full root suite ran
-(3,284 passed, 29 skipped, 4 expected failures). "Done" means built, tested and documented; the review column in the
+Requirements come from `docs/stage-1-design.md`, not the PRD. Checked 2026-12-28 after S1-16: the full root suite ran
+(3,894 tests passed, none failed, 29 skipped, 4 expected failures). "Done" means built, tested and documented; the review column in the
 design's section 13 says what was independently reviewed. Real-data runs are those named in the validation reports and
 the runbooks.
 
@@ -87,5 +87,11 @@ the runbooks.
 | S1-6 | Outside checks | tests/test_outside_checks.py | scripts/outside_checks.py | docs/validation/s1-6-outside-checks.md | Done (not independently reviewed) |
 | S1-7a, S1-7b | Reference data and utility sales | tests/reference/ | src/microgrid/reference/ | docs/reference/reference-data.md | Done (S1-7b not independently reviewed) |
 | S1-7, S1-7c | Stock report | tests/reports/ | src/microgrid/reports/ | docs/runbooks/make-a-stock-report.md | Done |
-| S1-8, S1-8b | Hourly profiles | tests/profiles/, tests/test_datasets_timeseries.py, tests/test_qa_datasets_timeseries.py, tests/test_check_hourly_profiles.py | src/microgrid/profiles/, src/microgrid/datasets/timeseries.py, scripts/check_hourly_profiles.py | docs/reference/hourly-profiles.md | Done for DC and four places (3 Cuyahoga homes refused; hourly names not in the ontology) |
+| S1-8, S1-8b | Hourly profiles | tests/profiles/, tests/test_datasets_timeseries.py, tests/test_qa_datasets_timeseries.py, tests/test_check_hourly_profiles.py | src/microgrid/profiles/, src/microgrid/datasets/timeseries.py, scripts/check_hourly_profiles.py | docs/reference/hourly-profiles.md | Done for DC and four places (3 Cuyahoga homes refused; hourly names in the ontology since S1-9) |
+| S1-9 | Hourly concepts, saved stock table, summaries by place | tests/ontology/, tests/stock/test_saved_table.py, test_by_place.py | src/microgrid/ontology/, src/microgrid/stock/store.py, summary.py | docs/runbooks/summarise-the-stock.md, docs/reference/stock-ranges.md | Done |
+| S1-10, S1-14 | Results pages and local server | tests/reports/test_site.py, test_site_server.py, test_site_fixes.py, test_qa_site.py, test_qa_site_charts.py, test_qa3_site.py | src/microgrid/reports/site/, scripts/check_site_in_browser.js | docs/runbooks/view-stage-1-results.md | Done (no ranges for hourly peaks: owner) |
+| S1-11 | Fixes from the second review | tests/reports/test_review_fixes.py, test_qa2_stock_report.py, tests/reference/test_qa2_reference.py, tests/profiles/test_qa2_profiles.py | src/microgrid/reference/, src/microgrid/profiles/clock.py | docs/reference/reference-data.md | Done |
+| S1-12, S1-13 | Fixes from the end-to-end check | tests/test_qa_stage1_e2e.py, tests/test_check_nrel_profiles.py, tests/stock/test_known_problems.py | src/microgrid/datasets/, src/microgrid/profiles/reduce.py, src/microgrid/stock/marks.py, scripts/ | docs/validation/s1-end-to-end-qc.md | Done (open: Delaware has no warning, owner) |
+| S1-15 | Security fixes | tests/test_sec_stage1_datasets.py, tests/stock/test_sec_stock.py, test_safe_output.py, tests/reports/test_sec_reports.py, test_safe_reports.py | src/microgrid/datasets/, src/microgrid/stock/, src/microgrid/reports/, .gitignore, private/ | docs/security/s1-security-review.md | Done (not re-reviewed) |
+| S1-16 | Fixes from the final review | tests/reports/test_places_that_fit.py, test_state_warnings.py, test_qa3_places.py, tests/stock/test_table_seal.py, test_qa3_stock.py, tests/reference/test_name_and_state.py | src/microgrid/reference/, src/microgrid/stock/, src/microgrid/reports/, src/microgrid/mapping/importer.py | docs/validation/s1-final-round-review.md, docs/decision-log.md | Done (not reviewed) |
 

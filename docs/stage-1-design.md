@@ -274,14 +274,14 @@ Added to the ontology beyond section 4: `model_id`; `vintage` separate from `yea
 
 ## 13. Status (2026-12-28)
 
-From the validation reports and the git log at `2d6fd5e`. "Reviewed" means an independent review: a second agent that
+From the validation reports and the git log, after S1-16. "Reviewed" means an independent review: a second agent that
 did not build the work. "Fix pass not re-reviewed" means the changes made after that review have only their tests.
 Plain summary for the owner: [`stage-1-closeout.md`](./stage-1-closeout.md).
 
 | # | Work package | Built | Independent reviews | Review conditions |
 |---|---|---|---|---|
 | S1-1 | Ontology v1 and strict loader | Yes, merged | 1 | Fixed. Lead later edited four of the reviewer's tests; fix pass not re-reviewed |
-| S1-2 | Mapping profiles, functions, import step and report | Yes, merged | 2 | Fixed (19 then 18 defects pinned). Second fix pass not re-reviewed |
+| S1-2 | Mapping profiles, functions, import step and report | Yes, merged | 2 | Fixed (19 then 18 defects pinned). Second fix pass not re-reviewed; two more defects fixed in S1-9 |
 | S1-3 | Downloader | Yes, merged; DC and MD (later PA, VA, OH) downloaded and verified | 1 | Fixed; fix pass not re-reviewed |
 | S1-4 | ResStock and ComStock profiles, `scripts/check_nrel_profiles.py` | Yes, merged | 1 (no wrong translation; check script strengthened) | Fixed; fix pass not re-reviewed |
 | S1-4b | City or town concept (`location_place`, ResStock only) | Yes, merged | **None** | Not applicable |
@@ -290,15 +290,27 @@ Plain summary for the owner: [`stage-1-closeout.md`](./stage-1-closeout.md).
 | S1-5c | Fixes to S1-5b | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests now pass |
 | S1-6 | [Outside checks](./validation/s1-6-outside-checks.md), `scripts/outside_checks.py` | Yes, merged | **None** | Not applicable. Findings became report warnings |
 | S1-7a | Reference data: census home counts, places, tracts, warnings | Yes, merged | 1, together with S1-7 | See S1-7 |
-| S1-7 | Stock report (`python -m microgrid.reports stock`) | Yes, merged | 1, [pass with conditions](./validation/s1-7-report-review.md) | D1 to D6 fixed in S1-7c |
-| S1-7b | Utility sales beside NREL's totals | Yes, merged | **None** (built after the S1-7 review's commit) | Not applicable |
-| S1-7c | Fixes to S1-7 | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests now pass |
-| S1-8 | Hourly profiles per model (`python -m microgrid.profiles`); added to stage 1, see section 8 | Yes, merged; stored for DC, Philadelphia, Richmond, Alexandria, Cuyahoga | 1, [pass with conditions](./validation/s1-8-hourly-review.md) | D1 to D6 addressed in S1-8b. Open: 3 Cuyahoga homes still refused at the 1 kWh limit; commercial shape and borrowed weather or time zones are the owner's |
-| S1-8b | Fixes to S1-8 | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests pass (one older refusal test was replaced by the lead) |
+| S1-7 | Stock report (`python -m microgrid.reports stock`) | Yes, merged | 1, [pass with conditions](./validation/s1-7-report-review.md) | D1 to D6 fixed in S1-7c; see S1-11 |
+| S1-7b | Utility sales beside NREL's totals | Yes, merged | None of its own; its table was read in the later reviews | Marks fixed in S1-16 |
+| S1-7c | Fixes to S1-7 | Yes, merged | 1, [second review](./validation/s1-fix-passes-review-2.md) | A1 to A4 fixed in S1-11 |
+| S1-8 | Hourly profiles per model (`python -m microgrid.profiles`); added to stage 1, see section 8 | Yes, merged; stored for DC, Philadelphia, Richmond, Alexandria, Cuyahoga | 1, [pass with conditions](./validation/s1-8-hourly-review.md) | D1 to D6 addressed in S1-8b. Open: 3 Cuyahoga homes still refused at the 1 kWh limit. Commercial shape and borrowed weather are published with a warning |
+| S1-8b | Fixes to S1-8 | Yes, merged | 1, [second review](./validation/s1-fix-passes-review-2.md) | B1 to B3 fixed in S1-11 |
+| S1-9 | `hourly_energy` in the ontology; saved stock table; summaries by county, city, microdata area or tract | Yes, merged | 1, [final review](./validation/s1-final-round-review.md) | D2, D5, D6 and D7 fixed in S1-16 |
+| S1-10 | Read-only results pages (`python -m microgrid.reports site`, `serve`) | Yes, merged | 1, [pass with conditions](./validation/s1-10-viewer-review.md) | Fixed in S1-14 |
+| S1-11 | Fixes from the second review: warning scopes for ratios, name and tract list must fit, clock limits, summary runbook | Yes, merged | 1, final review | D1, D3, D4 and D8 fixed in S1-16 |
+| S1-12 | Killed downloads; `check_nrel_profiles.py` refuses damaged data (from the [end-to-end check](./validation/s1-end-to-end-qc.md)) | Yes, merged | 1, final review | Sound |
+| S1-13 | Rounding allowance; warnings in the summary command; wording for states not examined; tract lists for any city | Yes, merged | 1, final review | Sound |
+| S1-14 | Fixes from the viewer review | Yes, merged | 1, final review | Sound; on a phone the headline comes first since S1-16 |
+| S1-15 | Fixes from the [security review](./security/s1-security-review.md) | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests passed, one of them corrected by the lead. See S1-16 for one |
+| S1-16 | Fixes from the final review; size limits; records | Built, not merged | **None** | The reviewer's failing tests pass. Two older tests assert what S1-16 was asked to change; the lead decides (see below) |
 | Documentation | Reference pages and runbooks | Written | S1-6 to S1-8 reviews read some pages | Commands run 2026-12-28, offline where possible |
 | Map trial | Stage 2 question, not stage 1 | Done: [`research/map-selection-spike.md`](./research/map-selection-spike.md) | None (throwaway) | Not applicable |
 
-Checks run on 2026-12-28 at `2d6fd5e`: 3,284 tests passed, 29 skipped, 4 expected failures; ruff, format and mypy clean.
+Checks run on 2026-12-28 after S1-16: 3,894 tests passed, none failed, 29 skipped, 4 expected failures; ruff, format and mypy clean.
+Two reviewers' tests contradicted later decisions and were narrowed by the lead on 2026-12-28:
+`test_marylands_energy_per_square_foot_is_not_marked_as_doubtful` now covers electricity only, and
+`test_a_saved_table_cannot_send_control_codes_to_the_terminal` now expects the edited table to be refused.
+Open decisions of the owner: six, listed in the close-out.
 Section 2 lists hourly profiles for the whole stock as out of scope: S1-8 added them for the places above only.
 
 Real tables (baseline): ResStock DC 1,259 rows, MD 9,940; ComStock DC 19,216 rows, MD 134,266. Sums of weights: DC

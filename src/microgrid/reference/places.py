@@ -18,8 +18,8 @@ import pandas as pd
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.reference.errors import ReferenceDataError
 from microgrid.reference.files import need
-from microgrid.reference.states import state_name, state_of
-from microgrid.reference.strict import identifier, mapping, read_entries, text
+from microgrid.reference.states import STATE_FIPS, state_name, state_of
+from microgrid.reference.strict import identifier, mapping, read_entries, shorten, text
 from microgrid.reference.tracts import TractLists, all_tract_codes, check_tract_codes
 
 PLACES_FILE = "outside/places.yaml"
@@ -30,13 +30,17 @@ _SHARES = ("land_share_2010", "land_share_2020")
 
 @dataclass(frozen=True)
 class Place:
-    """Either ``counties`` (five-digit codes), or ``census_place`` (seven digits) with ``tract_file``."""
+    """Either ``counties`` (five-digit codes), or ``census_place`` (seven digits) with ``tract_file``.
+
+    ``whole_counties`` states that the place is all of its counties, although its name does not say so.
+    """
 
     key: str
     name: str
     counties: tuple[str, ...] = ()
     census_place: str | None = None
     tract_file: str | None = None  # relative to the data root
+    whole_counties: bool = False
 
 
 def load_places(data_root: Path, path: Path | None = None) -> dict[str, Place]:
@@ -51,8 +55,13 @@ def load_places(data_root: Path, path: Path | None = None) -> dict[str, Place]:
 
 
 def _place(raw: Any, where: str, data_root: Path, seen: set[str]) -> Place:
-    entry = mapping(raw, where, ("key", "name"), ("counties", "census_place", "tract_file"))
+    entry = mapping(raw, where, ("key", "name"), ("counties", "census_place", "tract_file", "whole_counties"))
     key, name = identifier(entry["key"], f"{where}: key", seen), text(entry["name"], f"{where}: name")
+    whole = entry.get("whole_counties", False)
+    if "whole_counties" in entry and whole is not True:
+        raise ReferenceDataError(f"{where}: whole_counties must be true, or be left out, got {shorten(whole)}")
+    if whole and "counties" not in entry:
+        raise ReferenceDataError(f"{where}: whole_counties goes with counties")
     if "counties" in entry:
         if "census_place" in entry:
             raise ReferenceDataError(f"{where}: give counties or census_place, not both")
@@ -63,18 +72,18 @@ def _place(raw: Any, where: str, data_root: Path, seen: set[str]) -> Place:
         counties = tuple(_code(c, 5, "five digits", f"{where}: counties") for c in entry["counties"])
         if len(set(counties)) < len(counties):
             raise ReferenceDataError(f"{where}: counties has a code twice")
-        return Place(key, name, counties=counties)
+        return Place(key, name, counties=counties, whole_counties=whole)
     if "census_place" not in entry or "tract_file" not in entry:
         raise ReferenceDataError(f"{where}: needs counties, or census_place together with tract_file")
     file = text(entry["tract_file"], f"{where}: tract_file")
     if Path(file).is_absolute() or not is_inside(data_root, data_root / file):
-        raise ReferenceDataError(f"{where}: tract_file must be a path inside the data root, got {file!r}")
+        raise ReferenceDataError(f"{where}: tract_file must be a path inside the data root, got {shorten(file)}")
     return Place(key, name, census_place=_code(entry["census_place"], 7, "seven digits", where), tract_file=file)
 
 
 def _code(raw: Any, digits: int, words: str, where: str) -> str:
     if not isinstance(raw, str) or not re.fullmatch(rf"[0-9]{{{digits}}}", raw):
-        raise ReferenceDataError(f"{where}: a code must be {words} in quotes, got {raw!r}")
+        raise ReferenceDataError(f"{where}: a code must be {words} in quotes, got {shorten(raw)}")
     state_of(raw)
     return raw
 
@@ -97,10 +106,56 @@ def find_place_name(name: str, state: str, known: Iterable[str]) -> str | None:
     for form in (_plain(name), bare, re.sub(r"^(city|town|village) of | (city|town|village|cdp)$", "", bare)):
         found = by_plain.get(form, [])
         if len(found) > 1:
-            raise ReferenceDataError(f"{name!r} could be any of {found}; write it in {PLACES_FILE} as one of them")
+            raise ReferenceDataError(
+                f"{shorten(name)} could be any of {found}; write it in {PLACES_FILE} as one of them"
+            )
         if found:
             return found[0]
     return None
+
+
+_COUNTY_WORDS = "county|counties|parish|parishes|borough|municipality"
+_SAYS_COUNTY = re.compile(rf"\b({_COUNTY_WORDS})\b")
+
+
+def state_in_name(name: str) -> str | None:
+    """The state that a place's name gives: "OH" for "Cleveland, OH", "OH, Cleveland" and "Cleveland Ohio". None if it
+    gives none.
+
+    "Port Washington" and "Kansas City" name no state here. Without a comma, a state counts only as two capitals at the
+    end, or spelled out after the word county.
+    """
+    codes = {_plain(code): code for code in STATE_FIPS}
+    states = codes | {_plain(state_name(code)): code for code in STATE_FIPS}
+    parts = [_plain(part) for part in name.split(",")]
+    if len(parts) > 1:
+        return states.get(parts[-1]) or codes.get(parts[0])
+    last = name.split()[-1] if len(name.split()) > 1 else ""
+    if last.replace(".", "") in STATE_FIPS:
+        return last.replace(".", "")
+    spelled = re.search(rf"\b(?:{_COUNTY_WORDS}) (.+)$", parts[0])
+    return states.get(spelled[1]) if spelled else None
+
+
+def says_county(name: str) -> bool:
+    """Whether the name has the word county in it, or what a state has instead of counties."""
+    return _SAYS_COUNTY.search(_plain(name)) is not None
+
+
+def city_in_name(name: str, state: str) -> str | None:
+    """What of a place's name can be a city: "Cleveland" for "Cleveland, Cuyahoga County, OH". None for a county by its
+    name ("Cuyahoga County, OH"), for the state itself, and for a name that is not in the form of a city's."""
+    parts = [part.strip() for part in re.split(r"[,;/()]", name) if part.strip()]
+    of_state = {_plain(state), _plain(state_name(state))}
+    if len(parts) > 1 and _plain(parts[-1]) in of_state:
+        parts.pop()
+    elif len(parts) > 1 and _plain(parts[0]) in of_state:
+        parts.pop(0)
+    parts = [part for part in parts if not says_county(part)]
+    city = ", ".join(parts)
+    if not city or _plain(city) == _plain(state_name(state)):
+        return None
+    return city if all(c.isalpha() or c in " .,'\u2019-" for c in unicodedata.normalize("NFC", city)) else None
 
 
 def close_place_names(name: str, state: str, known: Iterable[str]) -> list[str]:

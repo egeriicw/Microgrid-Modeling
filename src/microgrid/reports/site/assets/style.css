@@ -110,9 +110,10 @@ svg text.name, svg text.value { paint-order: stroke; stroke: var(--surface); str
 .hourly-grid { display: grid; gap: 0 24px; grid-template-columns: minmax(0, 1fr); }
 
 @media (min-width: 1100px) {
-  .hourly-grid { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
-  .hourly-grid aside { grid-column: 2; grid-row: 1; }
-  .hourly-grid .beside-grid { grid-column: 1; grid-row: 1; }
+  .hourly-grid { grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto 1fr; align-items: start; }
+  .hourly-grid .headline { grid-column: 1; grid-row: 1; }
+  .hourly-grid aside { grid-column: 2; grid-row: 1 / span 2; }
+  .hourly-grid .beside-grid { grid-column: 1; grid-row: 2; }
   aside { font-size: 14px; }
 }
 @media (max-width: 600px) {

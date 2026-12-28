@@ -10,6 +10,7 @@ from typing import Any
 from microgrid.ontology import Ontology
 from microgrid.reference import (
     CoverageBenchmark,
+    DataWarning,
     MissingFileError,
     UtilitySales,
     commercial_coverage,
@@ -20,6 +21,7 @@ from microgrid.reports import wording
 from microgrid.reports.document import Block, table, text
 from microgrid.reports.figures import figure_cell, mark_warnings, round_together
 from microgrid.stock import StockTable, summarize
+from microgrid.stock.marks import warning_words, warnings_on
 from microgrid.stock.summary import MIN_RESAMPLES
 
 YEAR = 2018  # of the weather in NREL's tables, and of the benchmark
@@ -38,20 +40,37 @@ class SalesComparison:
     unavailable: str | None
     rows: tuple[dict[str, Any], ...] = ()
     benchmarks: tuple[CoverageBenchmark, ...] = ()
+    elsewhere: tuple[DataWarning, ...] = ()  # on a county of the state that the report's place is not in
 
     def data(self) -> dict[str, Any]:
         """For the JSON file, at full precision."""
         out: dict[str, Any] = {"state": self.state, "state_name": state_name(self.state), "year": YEAR}
         out |= {"unavailable": self.unavailable, "rows": list(self.rows), "sources": self.files()}
+        out["state_warnings"] = [asdict(w) | {"added": w.added.isoformat()} for w in self.elsewhere]
         out["benchmarks"] = [asdict(b) | {"added": b.added.isoformat()} for b in self.benchmarks]
         return out
+
+    def touched_beyond(self, row: int) -> list[DataWarning]:
+        """The warnings on other places that touch the state's total in a row."""
+        r = self.rows[row]
+        product = {"residential": "resstock", "commercial": "comstock"}[r["sector"]]
+        numbered = [(i, w) for i, w in enumerate(self.elsewhere) if w.product == product]
+        measure = f"annual_energy.{r['fuel']}.total"
+        return [self.elsewhere[i] for i in warnings_on(numbered, {}, "total", measure)]
 
     def files(self) -> list[dict[str, str]]:
         return [asdict(s.source) for s in self.sales.sales] if self.sales else []
 
 
-def compare_with_sales(root: Path, state: str, tables: dict[str, StockTable], ontology: Ontology) -> SalesComparison:
-    """``tables`` are the state's whole tables, whatever place the report is on: there are no sales for a place."""
+def compare_with_sales(
+    root: Path,
+    state: str,
+    tables: dict[str, StockTable],
+    ontology: Ontology,
+    elsewhere: Sequence[DataWarning] = (),
+) -> SalesComparison:
+    """``tables`` are the state's whole tables, whatever place the report is on: there are no sales for a place.
+    ``elsewhere``: warnings on parts of the state that the place is not in, which the state's totals include."""
     try:
         sales = utility_sales(state, YEAR, root)
     except MissingFileError as error:
@@ -74,7 +93,7 @@ def compare_with_sales(root: Path, state: str, tables: dict[str, StockTable], on
             | {"model_over_sales": model / sale.kwh}
             | {"expected_model_over_sales": expected.expected_share if expected else None}
         )
-    return SalesComparison(state, sales, None, tuple(rows), tuple(benchmarks.values()))
+    return SalesComparison(state, sales, None, tuple(rows), tuple(benchmarks.values()), tuple(elsewhere))
 
 
 def sales_blocks(
@@ -85,9 +104,12 @@ def sales_blocks(
     whole: bool,
     scaled: bool,
     warned: Callable[[str, str], Sequence[int]] = lambda part, measure: (),
+    warnings: Sequence[DataWarning] = (),
+    county_name: Callable[[str], str] = "census county {}".format,
 ) -> list[Block]:
     """What section 2 says about the gap. ``place``: not a state report. ``whole``: the place is all of the state.
-    ``warned``: the numbers of the report's data warnings about the total of a measure."""
+    ``warned``: the numbers of the report's data warnings about the total of a measure, ``warnings``: these
+    warnings, the first being number 1. ``county_name``: what to call a county, by its code."""
     state = state_name(found.state)
     checked = found.state in wording.CHECKED_STATES
     if found.sales is None:
@@ -110,20 +132,37 @@ def sales_blocks(
     notes = [wording.SALES_DIVISION, wording.SALES_EXPECTED.format(noise=noise, evidence=evidence)]
     if scaled:
         notes.append(wording.SALES_NOT_SCALED)
-    rows = [
-        _row(i, r, warned(PARTS[r["sector"]], f"annual_energy.{r['fuel']}.total")) for i, r in enumerate(found.rows)
-    ]
+    rows = []
+    touched: dict[tuple[str, str], str] = {}  # (a warning on one county, the sector) -> the mark
+    for i, r in enumerate(found.rows):
+        numbers = warned(PARTS[r["sector"]], f"annual_energy.{r['fuel']}.total")
+        beyond = found.touched_beyond(i)
+        rows.append(_row(i, r, numbers, [w.id for w in beyond]))
+        here = {warnings[n - 1].id: warning_words([n]) for n in numbers if warnings[n - 1].county}
+        touched |= {(name, r["sector"]): mark for name, mark in here.items()}
+        touched |= {(w.id, r["sector"]): "state warning" for w in beyond}
+    for w in (*warnings, *found.elsewhere):
+        for sector in PARTS:
+            if mark := touched.get((w.id, sector)):
+                about = {"mark": mark, "state": state, "sector": "home" if sector == "residential" else sector}
+                shown = f"{w.evidence.document}, section {w.evidence.section}"
+                about |= {"where": county_name(str(w.county)), "evidence": shown}
+                note = wording.SALES_INCLUDE_WARNED.format(**about)
+                notes.append(note + (wording.NOT_THIS_PLACE.format(place=name) if w in found.elsewhere else ""))
     title = f"{state} (whole state): NREL's totals and what utilities sold, {YEAR}"
     return [*blocks, table(title, columns, rows, notes)]
 
 
-def _row(number: int, row: dict[str, Any], warnings: Sequence[int]) -> list[Any]:
+def _row(number: int, row: dict[str, Any], warnings: Sequence[int], elsewhere: Sequence[str]) -> list[Any]:
     def cell(figure: str, shown: str, unit: str) -> dict[str, Any]:
         source = {"part": "utility_sales", "row": number, "figure": figure}
         unit_of_value = "kWh" if unit == "GWh" else "kWh modelled per kWh sold"
         made = {"text": shown, "value": row[figure], "low": None, "high": None, "unit_of_value": unit_of_value}
         nrels = figure in ("model_kwh", "model_over_sales")
-        return mark_warnings(made | {"unit": unit, "source": source}, warnings if nrels else ())
+        marked = mark_warnings(made | {"unit": unit, "source": source}, warnings if nrels else ())
+        if nrels and elsewhere:
+            marked |= {"text": f"{marked['text']} [state warning]", "state_warnings": list(elsewhere)}
+        return marked
 
     out: list[Any] = [SHOWN[row["sector"]], SHOWN[row["fuel"]]]
     out += [cell(f, round_together(row[f] / 1e6)[0], "GWh") for f in ("model_kwh", "sales_kwh")]

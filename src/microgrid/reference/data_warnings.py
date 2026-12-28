@@ -16,7 +16,7 @@ from microgrid.datasets.identity import PRODUCTS
 from microgrid.ontology import Ontology, load_ontology
 from microgrid.reference.errors import ReferenceDataError
 from microgrid.reference.states import STATE_FIPS
-from microgrid.reference.strict import identifier, mapping, read_entries, text
+from microgrid.reference.strict import identifier, mapping, read_entries, shorten, text
 
 SHIPPED = Path(__file__).with_name("warnings.yaml")
 WARNINGS_VERSION = 1
@@ -35,6 +35,7 @@ class DataWarning:
     """One known problem. A scope field that is None means the problem is not limited to one value of it.
 
     ``ratios``: which of ``RATIOS`` are doubtful too; None means both, and an empty tuple totals only.
+    ``normal_ratios``: pairs of one of them and a measure for which it was compared and found normal.
     """
 
     id: str
@@ -47,24 +48,34 @@ class DataWarning:
     evidence: Evidence
     added: datetime.date
     ratios: tuple[str, ...] | None = None
+    normal_ratios: tuple[tuple[str, str], ...] = ()
 
-    def touches(self, building_use: str | None = None, measure: str | None = None, ratio: str | None = None) -> bool:
+    def touches(
+        self,
+        building_use: str | None = None,
+        measure: str | None = None,
+        ratio: str | None = None,
+        ratio_of: str | None = None,
+    ) -> bool:
         """Whether a figure on this use and measure is affected. None means the figure is not limited in that way.
 
         ``ratio``: which of ``RATIOS`` the figure is, or None for a count, a total or a share of one.
+        ``ratio_of``: the measure that the ratio divides, where ``measure`` is the one it is divided by.
         """
         if ratio is not None and ratio not in RATIOS:
-            raise ReferenceDataError(f"a ratio is one of {RATIOS}, not {ratio!r}")
+            raise ReferenceDataError(f"a ratio is one of {RATIOS}, not {shorten(ratio)}")
         return (
             (None in (self.building_use, building_use) or self.building_use == building_use)
             and (self.measures is None or measure is None or any(_overlap(m, measure) for m in self.measures))
-            and (ratio is None or self._doubts(ratio, mixed=building_use is None))
+            and (ratio is None or self._doubts(ratio, ratio_of or measure, mixed=building_use is None))
         )
 
-    def _doubts(self, ratio: str, mixed: bool) -> bool:
-        """Whether the ratio is doubtful. Too much of one use in a group of several shifts the group's ratio even where
-        the ratio of that use is right."""
-        return self.ratios is None or ratio in self.ratios or (mixed and self.building_use is not None)
+    def _doubts(self, ratio: str, measure: str | None, mixed: bool) -> bool:
+        """Whether the ratio of ``measure`` is doubtful. Too much of one use in a group of several shifts the group's
+        ratio even where the ratio of that use is right."""
+        if mixed and self.building_use is not None:
+            return True
+        return (self.ratios is None or ratio in self.ratios) and (ratio, measure) not in self.normal_ratios
 
 
 def load_warnings(path: Path | None = None) -> tuple[DataWarning, ...]:
@@ -131,32 +142,33 @@ def _check_scope(
     where: str,
 ) -> None:
     if product not in PRODUCTS:
-        raise ReferenceDataError(f"{where}: product must be one of {PRODUCTS}, got {product!r}")
+        raise ReferenceDataError(f"{where}: product must be one of {PRODUCTS}, got {shorten(product)}")
     if state not in STATE_FIPS:
-        raise ReferenceDataError(f"{where}: state must be a two-letter abbreviation, got {state!r}")
+        raise ReferenceDataError(f"{where}: state must be a two-letter abbreviation, got {shorten(state)}")
     if county is not None and not re.fullmatch(STATE_FIPS[state] + "[0-9]{3}", county):
-        raise ReferenceDataError(f"{where}: county must be a five-digit code in {state}, got {county!r}")
+        raise ReferenceDataError(f"{where}: county must be a five-digit code in {state}, got {shorten(county)}")
     uses = ontology.concept("building_use").allowed_values
     if building_use is not None and building_use not in uses:
-        raise ReferenceDataError(f"{where}: building_use must be one of {uses}, got {building_use!r}")
+        raise ReferenceDataError(f"{where}: building_use must be one of {uses}, got {shorten(building_use)}")
     if measure is not None and measure not in _measures(ontology):
-        raise ReferenceDataError(f"{where}: measure must be a number concept in the ontology, got {measure!r}")
+        raise ReferenceDataError(f"{where}: measure must be a number concept in the ontology, got {shorten(measure)}")
 
 
 def _warning(raw: Any, where: str, ontology: Ontology, seen: set[str]) -> DataWarning:
     entry = mapping(raw, where, ("id", "scope", "text", "evidence", "added"))
     name = identifier(entry["id"], f"{where}: id", seen)
-    optional = ("county", "building_use", "measure", "ratios")
+    optional = ("county", "building_use", "measure", "ratios", "normal_ratios")
     scope = mapping(entry["scope"], f"{where}: scope", ("product", "state"), optional)
     measures = _read_measures(scope.pop("measure"), f"{where}: scope: measure") if "measure" in scope else None
     ratios = _read_ratios(scope.pop("ratios"), f"{where}: scope: ratios") if "ratios" in scope else None
+    normal = _read_normal(scope.pop("normal_ratios", None), ratios, ontology, f"{where}: scope: normal_ratios")
     scope = {k: text(v, f"{where}: scope: {k}") for k, v in scope.items()}
     product, state, county, use = scope["product"], scope["state"], scope.get("county"), scope.get("building_use")
     for measure in measures or (None,):
         _check_scope(product, state, county, use, measure, ontology, f"{where}: scope")
     evidence, added = read_evidence(entry["evidence"], where), read_added(entry["added"], where)
     plain = text(entry["text"], f"{where}: text")
-    return DataWarning(name, product, state, county, use, measures, plain, evidence, added, ratios)
+    return DataWarning(name, product, state, county, use, measures, plain, evidence, added, ratios, normal)
 
 
 def _read_measures(raw: Any, where: str) -> tuple[str, ...]:
@@ -174,21 +186,42 @@ def _read_ratios(raw: Any, where: str) -> tuple[str, ...]:
     if raw == "none":
         return ()
     if not isinstance(raw, list) or not raw or any(r not in RATIOS for r in raw):
-        raise ReferenceDataError(f"{where}: must be none, or a list with one or both of {RATIOS}, got {raw!r}")
+        raise ReferenceDataError(f"{where}: must be none, or a list with one or both of {RATIOS}, got {shorten(raw)}")
     if len(set(raw)) < len(raw):
         raise ReferenceDataError(f"{where}: names a ratio twice")
     return tuple(raw)
+
+
+def _read_normal(
+    raw: Any, ratios: tuple[str, ...] | None, ontology: Ontology, where: str
+) -> tuple[tuple[str, str], ...]:
+    """A ratio, and the measures for which it is known to be normal."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict) or not raw or any(r not in RATIOS for r in raw):
+        raise ReferenceDataError(f"{where}: must have one or both of {RATIOS} as keys, got {shorten(raw)}")
+    out = []
+    for ratio, measures in raw.items():
+        if ratios is not None and ratio not in ratios:
+            raise ReferenceDataError(f"{where}: {ratio} is not marked at all by the ratios of this warning")
+        for measure in _read_measures(measures, f"{where}: {ratio}"):
+            if measure not in _measures(ontology):
+                raise ReferenceDataError(f"{where}: must be number concepts in the ontology, got {shorten(measure)}")
+            out.append((ratio, measure))
+    return tuple(out)
 
 
 def read_evidence(raw: Any, where: str) -> Evidence:
     source = mapping(raw, f"{where}: evidence", ("document", "section"))
     document = text(source["document"], f"{where}: evidence: document")
     if PurePosixPath(document).is_absolute() or ".." in PurePosixPath(document).parts:
-        raise ReferenceDataError(f"{where}: evidence: document must be a path in the repository, got {document!r}")
+        raise ReferenceDataError(
+            f"{where}: evidence: document must be a path in the repository, got {shorten(document)}"
+        )
     return Evidence(document, text(source["section"], f"{where}: evidence: section"))
 
 
 def read_added(raw: Any, where: str) -> datetime.date:
     if type(raw) is not datetime.date:
-        raise ReferenceDataError(f"{where}: added must be a date such as 2026-12-24, got {raw!r}")
+        raise ReferenceDataError(f"{where}: added must be a date such as 2026-12-24, got {shorten(raw)}")
     return raw

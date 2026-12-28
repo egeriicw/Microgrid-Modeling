@@ -63,6 +63,7 @@ FEW_EFFECTIVE_MODELS = 15  # below this a figure is marked, not withheld (review
 PERCENTILES = (5, 95)
 _AREA = "floor_area"
 _LOCATION = "location_"  # the concepts that say where a building is
+_COUNTY = "location_county"
 _ALL = "all groups"
 _BASIS = {"dwelling_unit": ("dwelling unit", "dwelling units"), "building": ("building", "buildings")}
 
@@ -71,6 +72,15 @@ TOO_FEW = "too few models"
 UNDEFINED = "undefined in some resamples"
 NO_ALLOCATION = "no range: floor area or NREL's sampling fields are missing in some rows"
 UNKNOWN_SUBSET = "no range: it is not known whether rows were left out by place or by a property of the models"
+HOMES_BY_PLACE = (
+    "Ranges by place: the ranges of counts and totals in this breakdown, and of shares of them, are wider than for the "
+    "place alone, because here the number of homes that falls in each place varies too. For a county, use --county: "
+    "its range is narrower and the better one."
+)
+SHARES_BY_COUNTY = (
+    "Shares by county: for a county with a large part of the state's total, the range of its share of that total can "
+    "be up to about twice too wide (docs/validation/s1-final-round-review.md, section 1)."
+)
 SHARES = ("share_of_count", "share_of_total")  # always 1 for the total of all groups
 
 
@@ -292,6 +302,10 @@ def summarize(
     names = [*by, "figure", "measure", "unit", "value", "low", "high", "range"]
     names += ["rows", "models", "effective_models", "carried_by_few_models"]
     names += ["single_model_share", "range_too_narrow", "range_too_wide", "estimated_rows"]
+    if places and not design.floor_area_allocated:
+        notes.append(HOMES_BY_PLACE)
+    if design.floor_area_allocated and strata is not None and any(c.key == _COUNTY for c in places):
+        notes.append(SHARES_BY_COUNTY)
     if models >= min_models and not design.floor_area_allocated and cells.equal_model_weights():
         notes.append(
             f"Every model has the same weight, so the total count of {units} is the same in every resample. Its range "

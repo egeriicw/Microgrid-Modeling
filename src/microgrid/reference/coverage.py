@@ -13,7 +13,7 @@ from typing import Any
 from microgrid.reference.data_warnings import Evidence, read_added, read_evidence
 from microgrid.reference.errors import ReferenceDataError
 from microgrid.reference.sales import FUELS
-from microgrid.reference.strict import identifier, mapping, read_entries, text
+from microgrid.reference.strict import identifier, mapping, read_entries, shorten, text
 
 SHIPPED = Path(__file__).with_name("coverage.yaml")
 COVERAGE_VERSION = 1
@@ -58,12 +58,12 @@ def _benchmark(raw: Any, where: str, seen: set[str]) -> CoverageBenchmark:
     name = identifier(entry["id"], f"{where}: id", seen)
     for key, allowed in (("product", ("comstock",)), ("sector", ("commercial",)), ("fuel", FUELS)):
         if entry[key] not in allowed:
-            raise ReferenceDataError(f"{where}: {key} must be one of {allowed}, got {entry[key]!r}")
+            raise ReferenceDataError(f"{where}: {key} must be one of {allowed}, got {shorten(entry[key])}")
     if type(entry["year"]) is not int:
-        raise ReferenceDataError(f"{where}: year must be a year such as 2018, got {entry['year']!r}")
+        raise ReferenceDataError(f"{where}: year must be a year such as 2018, got {shorten(entry['year'])}")
     for key in ("expected_share", "noise"):
         if type(entry[key]) is not float or not 0 < entry[key] < 1:
-            raise ReferenceDataError(f"{where}: {key} must be between 0 and 1, such as 0.68, got {entry[key]!r}")
+            raise ReferenceDataError(f"{where}: {key} must be between 0 and 1, such as 0.68, got {shorten(entry[key])}")
     checked: dict[str, Any] = {
         "id": name,
         "text": text(entry["text"], f"{where}: text"),
