@@ -152,7 +152,7 @@ def test_a_file_that_git_tracks_is_never_replaced(tmp_path, monkeypatch):
     tracked.unlink()  # deleted in the work tree, still tracked
     with pytest.raises(StockError, match="git keeps"):
         write(tracked)
-    write(tmp_path / "sub" / "new.csv")
+    write(tmp_path / "sub" / "new.csv", allow_in_repository=True)
     git("init", "other")
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))  # as in a git hook; this one does not track it
     with pytest.raises(StockError, match="git keeps"):

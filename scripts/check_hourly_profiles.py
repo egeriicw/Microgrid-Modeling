@@ -33,6 +33,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from microgrid.datasets.manifest import arrival_checks
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
 from microgrid.datasets.timeseries import RAW_FOLDER, SeriesState, Source, recorded_parts, recorded_state, series_folder
 from microgrid.profiles import ProfileError, load_profiles
@@ -149,6 +150,7 @@ def _check(
     here = sorted((s.model_id for p in parts for s in p.sources), key=int)
     size = sum(p.entry.size for p in parts)
     print(f"  {len(here):,} models in {len(parts)} files, {size:,} bytes ({size / max(len(here), 1):,.0f} per model)")
+    print(f"  sources {arrival_checks(p.entry for p in parts)}")
     if not here:
         raise ValueError(f"no hourly profiles of {product} for {sel.state} under {root}")
     if refused:

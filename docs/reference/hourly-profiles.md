@@ -42,7 +42,8 @@ the download command take units and definitions from it, and stop if it and the 
   `other_uses`; for fuel oil, propane and district energy only the total is kept.
 - Everything that is not energy use: emissions, indoor temperatures, weather, schedules.
 - The raw files. The manifest keeps each one's address, size and checksum, so any of them
-  [can be fetched again](../runbooks/download-hourly-profiles.md#get-one-buildings-raw-file-back).
+  [can be fetched again](../runbooks/download-hourly-profiles.md#get-one-buildings-raw-file-back). About half were
+  compared with the store by size only: [what the checks prove](./download-checks.md).
 
 ## The clock
 

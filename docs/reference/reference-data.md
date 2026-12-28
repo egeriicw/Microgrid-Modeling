@@ -169,7 +169,7 @@ uv run --extra dev python scripts/outside_checks.py --data-root ~/microgrid-data
     --write-tracts ~/microgrid-data/outside/columbus_tracts.csv --census-place 3918000
 ```
 
-It works from three census files per state, which you download once into `outside/census/`. If one is missing, the error
+If the file exists already, add `--force` to replace it. It works from three census files per state, which you download once into `outside/census/`. If one is missing, the error
 names it and gives its address. For Ohio (state number 39):
 
 | Save as | From |

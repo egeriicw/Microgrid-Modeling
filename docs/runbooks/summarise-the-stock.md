@@ -79,6 +79,11 @@ uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet -
 
 - With the same options, the figures and ranges are exactly those of the table it was made from.
 - With `--county`, only that part is saved. Leave it out if you may want other counties later.
+- **A table whose rows were changed after it was saved is refused.** This finds accidents and careless edits. It does not
+  stop a determined forger, and it does not cover the texts beside the rows, such as where the data came from. Use only
+  tables whose origin you know.
+- A table saved before 28 December 2026 has nothing to check its rows against, and is refused. Build it again, or add
+  `--accept-other-versions`.
 - More on what the file holds and when it is refused: [`download-nrel-data.md`](./download-nrel-data.md), section 5.
 
 ## Options
@@ -88,10 +93,11 @@ uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet -
 | `--by` | What to split by. Can be repeated |
 | `--measure` | A number to add up, such as `annual_energy.propane.total`. Can be repeated. Default: floor area, electricity and gas. The names are in the [ontology](../reference/ontology.md) |
 | `--county` | Only this county. Can be repeated |
-| `--out` | Also write the figures to a `.csv` or `.json` file, unrounded. It cannot be inside the data folder |
+| `--out` | Also write the figures to a `.csv` or `.json` file, unrounded. It cannot be inside the data folder, nor in a git repository such as this project's |
 | `--save-table`, `--table` | See step 4 |
-| `--force` | Replace the `--out` or `--save-table` file if it exists |
-| `--accept-other-versions` | Read a `--table` made with another version of the ontology or the mapping profile |
+| `--force` | Replace the `--out` or `--save-table` file if it exists, whatever it is. A file that git tracks is never replaced |
+| `--allow-in-repository` | Let `--out` and `--save-table` be in a git repository after all. Use the folder `private/` there: git ignores what is in it |
+| `--accept-other-versions` | Read a `--table` made with another version of the ontology or the mapping profile, or before its rows could be checked |
 | `--seed`, `--resamples` | The random draws behind the ranges. The same seed gives the same ranges |
 | `--min-models` | Fewer models than this give no range (default 30) |
 | `--max-single-model-share` | When a range is marked "too narrow" (default 0.1); see [`stock-ranges.md`](../reference/stock-ranges.md) |
@@ -111,5 +117,7 @@ code 2.
   [`reference-data.md`](../reference/reference-data.md#warnings).
 - **"No warning is on file" does not mean that the data is sound.** Only DC, Maryland, Ohio, Pennsylvania and Virginia
   were compared with outside figures.
+- **In a `.csv` file, a name that starts with `=`, `+`, `-` or `@` has a `'` before it,** so that a spreadsheet does not run
+  it as a formula. Numbers are as they are.
 - **The `--out` file does not have the warnings.** Copy them from the screen if you pass the file on.
 - **The number of homes** is NREL's own, which can be several percent off for a place. For a count, use the census.

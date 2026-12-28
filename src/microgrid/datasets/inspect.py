@@ -48,6 +48,7 @@ from microgrid.datasets.manifest import (
 from microgrid.datasets.pathsafety import is_inside
 
 PRODUCTS = ("resstock", "comstock")
+DATA_ROOT = "<data root>"  # in reports, which are passed on: where the data is on this computer is not their business
 CHARS_SHEET = "building_characteristics"
 EXPECTED_TOTAL_COLUMN = {
     "resstock": "out.electricity.total.energy_consumption..kwh",
@@ -200,7 +201,7 @@ def _build_layout(
             missing.append(f"{prod}: characteristics file (xlsx or csv) not found under background/")
     usage = shutil.disk_usage(root)
     return {
-        "root": str(root),
+        "root": DATA_ROOT,
         "total_files": len(files),
         "total_bytes": sum(files.values()),
         "disk_free_bytes": usage.free,
@@ -384,7 +385,7 @@ class SampleError(Exception):
 def _short_reason(exc: BaseException, root: Path) -> str:
     msg = " ".join(str(exc).split())
     for needle in {str(root), os.path.realpath(root)}:
-        msg = msg.replace(needle + os.sep, "").replace(needle, "<data root>")
+        msg = msg.replace(needle + os.sep, "").replace(needle, DATA_ROOT)
     return f"{type(exc).__name__}: {msg[:200]}" if msg else type(exc).__name__
 
 
@@ -713,7 +714,7 @@ def inspect_dataset(
 
     rep: dict[str, Any] = {
         "tool": "inspect_dataset",
-        "data_root": str(root),
+        "data_root": DATA_ROOT,
         "layout": layout,
         "characteristics": chars,
         "parquet_sample": sample,
@@ -1005,7 +1006,8 @@ def _do_hash(root: Path, target: Path, in_root: bool, say: Progress) -> dict[str
         raise InspectError(str(exc)) from exc
     except OSError as exc:
         raise InspectError(f"manifest {target}: {exc.strerror or exc}") from exc
-    info.update(manifest_path=str(target), files=len(m.files), manifest_sha256=sha256_file(target))
+    shown = f"{DATA_ROOT}/{target.name}" if in_root else target.name
+    info.update(manifest_path=shown, files=len(m.files), manifest_sha256=sha256_file(target))
     return info
 
 

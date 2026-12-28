@@ -39,7 +39,8 @@ minute to about a minute and a half, longer on a slow machine.
 | `--place` | Key of a place in `outside/places.yaml` |
 | `--state` | Two-letter code, for a whole state. Give this or `--place` |
 | `--census-vintage` | The five years of the census survey that homes are counted by, such as `2015-2019`. There is no default, because the answer depends on it |
-| `--out` | The report to write, ending in `.md`. It cannot be inside the data folder |
+| `--out` | The report to write, ending in `.md`. It cannot be inside the data folder, nor in a git repository such as this project's |
+| `--allow-in-repository` | Let `--out` be in a git repository after all. Use the folder `private/` there: git ignores what is in it |
 | `--data-root` | The data folder. You can set `MICROGRID_DATA_DIR` instead |
 | `--seed` | The starting number for the random draws behind the ranges. The same seed gives the same report |
 | `--scale-homes-to-census` | See below. Off unless you ask |

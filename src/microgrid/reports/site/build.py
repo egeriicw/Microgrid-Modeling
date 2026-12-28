@@ -6,7 +6,6 @@ import datetime
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
 from functools import lru_cache
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from microgrid.datasets.catalog import CatalogError
+from microgrid.datasets.outputs import ALLOW_OPTION, GitState, git_state
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.profiles import ProfileError
 from microgrid.reference import load_places
@@ -108,7 +108,7 @@ def build_site(
         for name, text in (content | {MARKER: marker}).items():
             (new / name).write_text(text, encoding="utf-8", newline="")
         for stem, report in reports.items():
-            write_report(report, new / "data" / f"{stem}.md", root)
+            write_report(report, new / "data" / f"{stem}.md", root, allow_in_repository=True)  # as judged above
         _swap(new, place, work / "old", {*old, MARKER})
     finally:
         if not (work / "old").exists():  # else it has files that could not be moved to the new site
@@ -207,22 +207,12 @@ def _check_folder(folder: Path, root: Path, overwrite: bool, allow_in_repository
 
 def _check_git(folder: Path, allow: bool) -> None:
     """Refuse a folder in which git tracks files, and any other in a git repository unless that is allowed."""
-    real = Path(os.path.realpath(folder))
-    here = next(p for p in (real, *real.parents) if p.is_dir())
-    if not any((p / ".git").exists() for p in (here, *here.parents)):
-        return
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # which could name another repository
-    command = ["git", "-C", str(here), "--literal-pathspecs", "ls-files", "-z", "--", str(real)]
-    try:
-        done = subprocess.run(command, capture_output=True, check=False, env=env)
-    except OSError as exc:
-        raise ReportError(f"cannot write {folder}: it is in a git repository, and git gives no answer") from exc
-    if done.returncode:
+    state = git_state(Path(os.path.realpath(folder)))
+    if state is GitState.UNKNOWN:
         raise ReportError(f"cannot write {folder}: it is in a git repository, and git gives no answer about it")
-    if done.stdout:
+    if state is GitState.TRACKED:
         raise ReportError(f"cannot write {folder}: git tracks files in it; choose another folder")
-    if not allow:
+    if state is GitState.UNTRACKED and not allow:
         raise ReportError(
-            f"cannot write {folder}: it is in a git repository; choose a folder outside it, or give "
-            "--allow-in-repository"
+            f"cannot write {folder}: it is in a git repository; choose a folder outside it, or give {ALLOW_OPTION}"
         )

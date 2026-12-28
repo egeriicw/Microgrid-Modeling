@@ -63,6 +63,9 @@ NEGATIVE_KWH = 1.0
 # Columns that show when it is light, by product: the sun itself, or outdoor lights that a sensor switches off.
 SUNLIGHT = ("out.weather.diffuse_solar_radiation", "out.weather.direct_normal_solar_radiation")
 OUTDOOR_LIGHTS = "out.electricity.exterior_lighting.energy_consumption"
+# What a file may hold, read from its footer before any row is. NREL's have 35,040 rows and unpack to some 20 MB.
+MAX_STEPS_PER_HOUR = 60
+MAX_BYTES = 512 << 20
 FLOAT32 = 2.0**-24  # largest relative rounding of a 32-bit number
 _UNITS = {u.lower(): u for u in ("kWh", "MWh", "kBtu", "MMBtu", "therm")}
 _ENERGY = ".energy_consumption"
@@ -196,11 +199,15 @@ class HourlyReducer:
           does not show it
         """
         with pq.ParquetFile(path) as file:
+            self._check_size(file, path.name)
             names = file.schema_arrow.names
             absent = [n for n in ("bldg_id", "timestamp") if n not in names]
             if absent:
                 raise ProfileError(f"{path.name} has no column {absent}")
             columns = self._source_columns(names)
+            self._check_types(
+                file.schema_arrow, path.name, {"bldg_id", "timestamp", *(c.name for c in columns.values())}
+            )
             table = file.read(["bldg_id", "timestamp", *(c.name for c in columns.values())])
         if pc.unique(table["bldg_id"]).to_pylist() != [int(model_id)]:
             raise ProfileError(f"{path.name} holds rows of another model than {model_id}")
@@ -234,6 +241,24 @@ class HourlyReducer:
         if details:
             metadata[b"details"] = json.dumps(details).encode()
         return out_table.replace_schema_metadata(metadata)
+
+    def _check_size(self, file: pq.ParquetFile, name: str) -> None:
+        """Refuse a file that would fill the memory. A small file can unpack to any size."""
+        about = file.metadata
+        rows, most = about.num_rows, len(self._hours) * MAX_STEPS_PER_HOUR
+        if rows > most:
+            raise ProfileError(f"{name} has {rows:,} rows; more than {most:,} for a year are not read")
+        size = sum(about.row_group(i).total_byte_size for i in range(about.num_row_groups))
+        if size > MAX_BYTES:
+            raise ProfileError(f"{name} unpacks to {size:,} bytes; more than {MAX_BYTES:,} are not read")
+
+    def _check_types(self, schema: pa.Schema, name: str, read: set[str]) -> None:
+        """Refuse texts and lists where numbers and times are read: a long one, stored once, can be in every row."""
+        for field in schema:
+            if field.name in read or _stem(field.name) in (*SUNLIGHT, OUTDOOR_LIGHTS):
+                kind = field.type.value_type if pa.types.is_dictionary(field.type) else field.type
+                if not (pa.types.is_primitive(kind) or pa.types.is_decimal(kind)):
+                    raise ProfileError(f"{name}: {field.name} holds {field.type}, not numbers or times")
 
     def _minutes_off(self, path: Path, names: list[str], steps: int, model_id: str) -> float | None:
         """How far the file's clock is from Eastern Standard Time by the sun; None if the file does not show it."""

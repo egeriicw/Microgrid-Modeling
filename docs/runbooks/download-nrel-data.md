@@ -33,7 +33,7 @@ Only these two releases are accepted:
 - Internet access.
 - A **data root**: the folder the files go into. You choose it; there is no default. Keep it **outside the
   repository**, and never commit downloaded data. The tool does not check where the folder is. (The repository ignores
-  only a top-level `data/` folder.)
+  a top-level `data/` folder and the usual endings of data files, but not every file of a data root.)
 
 The folder must already exist:
 
@@ -117,7 +117,9 @@ uv run --extra dev python -m microgrid.datasets.oedi \
 ```
 
 Repeat for `comstock`. It prints `OK` or `MISMATCH`, with lines beginning `missing:`, `modified:`,
-`not in manifest:` or `differs from the store:`, and what to do about them. To fix a missing, damaged or changed file, run
+`not in manifest:` or `differs from the store:`, and what to do about them. The line `checked on arrival:` says how many
+files were compared with the store's checksum when they were downloaded, how many by size only, and for how many that was
+not recorded ([what the checks prove](../reference/download-checks.md)). To fix a missing, damaged or changed file, run
 the download command again. Move a file that is not in the manifest out of the folder.
 
 Add `--offline` to check against the manifest only, without contacting the store. It then cannot notice a table that
@@ -194,7 +196,10 @@ uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet -
   is not compared with the downloads again.
 - A file made with another version of the ontology or the mapping profile is refused, because columns may have changed
   their meaning. Build it again, or add `--accept-other-versions` if you know that the change does not matter.
-- It is never written into the `oedi/` folder. An existing file is replaced only with `--force`.
+- A file whose rows were changed after it was saved is refused. This finds accidents and careless edits, not a determined
+  forger. A file saved before 28 December 2026 has nothing to check its rows against, and needs `--accept-other-versions`.
+- It is never written into the `oedi/` folder. An existing file is replaced only with `--force`. A place in a git
+  repository is refused without `--allow-in-repository`.
 
 In Python: `stock.save(path)` and `load_stock_table(path)`, both from `microgrid.stock`.
 
@@ -225,8 +230,8 @@ An exit code is the number a command returns when it ends (`echo $?` shows it).
 
 - Only the two releases above. Another release must be listed in the store first and then added to the code.
 - Baseline only; no upgrade scenarios.
-- The store publishes no checksum for files uploaded in pieces. Those are checked by size on first download; later
-  runs use the recorded checksum and the store's version tag.
+- The store publishes no checksum for files uploaded in pieces. Those are checked by size on first download,
+  and the manifest says so; later runs use the recorded checksum and the store's version tag.
 - The separate `python -m microgrid.datasets.manifest build` command does not use the downloader's lock, so do not run
   it while a download is running.
 - Only one `state` per command.

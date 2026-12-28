@@ -193,6 +193,17 @@ def test_the_tract_list_of_any_city_is_written_and_can_be_used(tmp_path, capsys)
     assert tracts_for(city, tmp_path).either == {"24001000100", "24001000200"}
 
 
+def test_a_tract_list_that_exists_is_replaced_only_with_force(tmp_path, capsys):
+    _census(tmp_path / "outside/census")
+    (tmp_path / "t.csv").write_text("mine")
+    assert _write(tmp_path, "--census-place", "2407125") == 2
+    assert "--force" in capsys.readouterr().err and (tmp_path / "t.csv").read_text() == "mine"
+    assert _write(tmp_path, "--census-place", "2407125", "--force") == 0
+    assert (tmp_path / "t.csv").read_text().startswith("tract_geoid")
+    with pytest.raises(SystemExit):
+        oc.main(["--data-root", str(tmp_path), "--force"])
+
+
 @pytest.mark.parametrize(
     ("name", "url"),
     [

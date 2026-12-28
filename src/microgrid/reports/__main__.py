@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from microgrid.datasets.catalog import CatalogError, resolve_data_root
+from microgrid.datasets.outputs import ALLOW_OPTION
 from microgrid.reference import ReferenceDataError
 from microgrid.reports.errors import ReportError
 from microgrid.reports.output import check_output, write_report
@@ -67,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
         help="multiply the energy totals of homes by the census count of homes over NREL's",
     )
     stock.add_argument("--force", action="store_true", help="replace an earlier report")
+    stock.add_argument(
+        ALLOW_OPTION, action="store_true", help="let --out be in a git repository (never a file that git tracks)"
+    )
     site = commands.add_parser("site", help="a website of the reports of many places, with hourly electricity")
     several = site.add_mutually_exclusive_group()
     several.add_argument("--place", nargs="+", action="extend", default=[], help="keys in outside/places.yaml")
@@ -109,7 +113,8 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"wrote {len(files)} files; to see them: python -m microgrid.reports serve --dir {args.out}")
             return 0
-        check_output(args.out, root, overwrite=args.force)  # before the work, not after it
+        options = {"overwrite": args.force, "allow_in_repository": args.allow_in_repository}
+        check_output(args.out, root, **options)  # before the work, not after it
         report = build_stock_report(
             root,
             place=args.place,
@@ -118,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             scale_homes_to_census=args.scale_homes_to_census,
         )
-        for path in write_report(report, args.out, root, overwrite=args.force):
+        for path in write_report(report, args.out, root, **options):
             print(f"wrote {path}")
         return 0
     except (ReportError, StockError, ReferenceDataError, CatalogError) as exc:

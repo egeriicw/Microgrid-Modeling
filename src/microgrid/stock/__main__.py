@@ -19,12 +19,13 @@ from pathlib import Path
 
 from microgrid.datasets.catalog import DATA_ROOT_ENV, CatalogError, resolve_data_root
 from microgrid.datasets.identity import PRODUCTS
+from microgrid.datasets.outputs import ALLOW_OPTION
 from microgrid.datasets.pathsafety import is_inside
 from microgrid.reference import DataWarning, ReferenceDataError, warnings_for
 from microgrid.reference.states import STATE_FIPS
 from microgrid.stock.errors import StockError
-from microgrid.stock.output import check_destination, format_summary, write_summary
-from microgrid.stock.store import DOWNLOADS, check_table_destination, load_stock_table
+from microgrid.stock.output import check_destination, format_summary, printable, write_summary
+from microgrid.stock.store import DOWNLOADS, check_table_destination, load_stock_table, save_stock_table
 from microgrid.stock.summary import (
     DEFAULT_MAX_SINGLE_MODEL_SHARE,
     DEFAULT_MIN_MODELS,
@@ -46,11 +47,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--release", help="for example 2025_release_1")
     ap.add_argument("--weather", help="for example amy2018")
     ap.add_argument("--state", help="two-letter code")
-    ap.add_argument("--table", type=Path, help="summarise this .parquet file made with --save-table, not the downloads")
+    ap.add_argument(
+        "--table",
+        type=Path,
+        help="summarise this .parquet file made with --save-table, not the downloads. It is refused if its rows were "
+        "changed by accident or a careless edit; that does not detect a determined forger, so use only files whose "
+        "origin you know",
+    )
     ap.add_argument(
         "--accept-other-versions",
         action="store_true",
-        help="read a --table that was made with another version of the ontology or the mapping profile",
+        help="read a --table that was made with another version of the ontology or the mapping profile, or before its "
+        "rows could be checked for changes",
     )
     ap.add_argument(
         "--county", action="append", help="only this county, by five-digit census code such as 42101; repeatable"
@@ -83,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         help="also save the stock table (after --county) to this .parquet file; never among the downloads",
     )
     ap.add_argument("--force", action="store_true", help="replace the --out or --save-table file if it exists")
+    ap.add_argument(
+        ALLOW_OPTION,
+        action="store_true",
+        help="let --out and --save-table be in a git repository (never a file that git tracks)",
+    )
     args = ap.parse_args(argv)
     absent = [f"--{name}" for name in _SOURCE if getattr(args, name) is None]
     if args.table is None and absent:
@@ -94,13 +107,13 @@ def main(argv: list[str] | None = None) -> int:
         known = args.data_root or os.environ.get(DATA_ROOT_ENV)
         root = resolve_data_root(args.data_root) if args.table is None or known else None
         if args.save_table is not None:
-            check_table_destination(args.save_table, overwrite=args.force)
+            check_table_destination(args.save_table, overwrite=args.force, allow_in_repository=args.allow_in_repository)
             if root is not None and is_inside(root / DOWNLOADS, args.save_table):
                 raise StockError(
                     f"cannot write {args.save_table}: it is among the downloaded files, which are only read"
                 )
         if args.out is not None:  # before the work, not after it
-            check_destination(args.out, overwrite=args.force)
+            check_destination(args.out, overwrite=args.force, allow_in_repository=args.allow_in_repository)
             if root is not None and is_inside(root, args.out):
                 raise StockError(f"cannot write {args.out}: it is inside the data root, which is only read")
         if args.table is not None:
@@ -111,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.county:
             stock = stock.in_counties(args.county)
         if args.save_table is not None:
-            stock.save(args.save_table, overwrite=args.force)
+            save_stock_table(stock, args.save_table, overwrite=args.force, allow_in_repository=args.allow_in_repository)
         summary = summarize(
             stock,
             by=args.by,
@@ -122,15 +135,21 @@ def main(argv: list[str] | None = None) -> int:
             max_single_model_share=args.max_single_model_share,
         )
         if args.out is not None:
-            write_summary(summary, stock.provenance, args.out, overwrite=args.force)
+            write_summary(
+                summary,
+                stock.provenance,
+                args.out,
+                overwrite=args.force,
+                allow_in_repository=args.allow_in_repository,
+            )
         print(format_summary(summary, stock.provenance, _known_problems(stock)))
         if written := [str(path) for path in (args.out, args.save_table) if path is not None]:
             print("\n" + "\n".join(f"wrote {path}" for path in written))
         return 0
     except (StockError, CatalogError, ReferenceDataError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(printable(f"error: {exc}"), file=sys.stderr)
     except (OSError, RuntimeError) as exc:
-        print(f"error: filesystem problem: {exc}", file=sys.stderr)
+        print(printable(f"error: filesystem problem: {exc}"), file=sys.stderr)
     return 2
 
 

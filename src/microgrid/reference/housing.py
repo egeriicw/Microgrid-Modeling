@@ -146,19 +146,25 @@ class _Reader:
     def _older_format(self, table: str, newer: Path) -> dict[str, list[float]]:
         folder = self.folder / f"seq{self.vintage}"
         if not self.lookup.is_file():
-            raise MissingFileError(f"{table} for {self.vintage}: needs {newer}, from {self._address(newer.name)}")
+            raise MissingFileError(
+                f"{table} for {self.vintage}: needs {self._name(newer)}, from {self._address(newer.name)}"
+            )
         found: dict[str, list[float]] = {}
         for state in sorted({state_of(code).lower() for _, code in self.areas}):
             files = sequence_files(folder, self.lookup, self.vintage, state, table)
-            absent = [str(f) for f in files if not f.is_file()]
+            absent = [self._name(f) for f in files if not f.is_file()]
             if absent:
                 raise MissingFileError(
-                    f"{table} for {self.vintage}: needs {newer}, or {' and '.join(absent)} "
+                    f"{table} for {self.vintage}: needs {self._name(newer)}, or {' and '.join(absent)} "
                     f"from {_SITE}/{self.vintage}/data/5_year_seq_by_state/"
                 )
             found |= read_acs_sequence(folder, self.lookup, self.vintage, state, table)
             self._used(table, *files, self.lookup)
         return found
+
+    def _name(self, path: Path) -> str:
+        """The file as seen from the data root. These texts go into reports, which must not say where that is."""
+        return path.relative_to(self.root).as_posix()
 
     def _address(self, name: str) -> str:
         if self.vintage == 2019:
@@ -177,7 +183,8 @@ class _Reader:
     def labels_if_present(self, table: str, count: int) -> list[str] | None:
         """The names of the table's lines. They change between vintages, so another year's are never used."""
         if not self.lookup.is_file():
-            self.missing.append(f"{table} for {self.vintage}: the names of its lines are read from {self.lookup}")
+            where = self._name(self.lookup)
+            self.missing.append(f"{table} for {self.vintage}: the names of its lines are read from {where}")
             return None
         labels = read_line_labels(self.lookup, table)
         if len(labels) != count or len(set(labels)) != count:
@@ -186,4 +193,4 @@ class _Reader:
         return labels
 
     def _used(self, table: str, *paths: Path) -> None:
-        self.sources += [SourceFile(table, p.relative_to(self.root).as_posix(), sha256_file(p)) for p in paths]
+        self.sources += [SourceFile(table, self._name(p), sha256_file(p)) for p in paths]
