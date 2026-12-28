@@ -427,6 +427,9 @@ def test_disk_full_while_writing_exits_2_and_keeps_the_old_file(
                 def __exit__(self, *exc: object) -> None:
                     fh.close()
 
+                def fileno(self) -> int:
+                    return fh.fileno()
+
                 def write(self, _: bytes) -> int:
                     raise OSError(errno.ENOSPC, "No space left on device")
 

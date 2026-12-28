@@ -14,6 +14,8 @@ folder names as in the store, and recorded in the data root's ``manifest.json``.
   * Only the entries of downloaded files are written to the manifest; all other entries, and fields this tool does not
     know, are kept as they are. Runs may overlap: each uses its own temporary files, and updates of the manifest are
     serialised by a lock file (``.manifest.json.lock``, left in place). ``manifest build`` does not take that lock.
+  * A run holds a lock on the temporary file it is writing. The system releases it when the run ends, however it ends,
+    so every run can remove at once what a killed one left, and never touches the file of a run that is still going.
   * Before the first file of a run is fetched, the manifest records which files the state consists of, and that it is
     not complete; once all have arrived, that it is (``recorded_plan``). So a download that was cut off can be told from
     a small state without asking the store. In a data root that is still empty the record is written together with the
@@ -51,6 +53,7 @@ from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.manifest import (
     LOCK_NAME,
     MANIFEST_NAME,
+    REMEDY,
     FileEntry,
     Manifest,
     VerifyReport,
@@ -69,7 +72,6 @@ DICTIONARY_FILES = ("data_dictionary.tsv", "enumeration_dictionary.tsv", "upgrad
 TIMEOUT_S = 60
 MAX_PAGES = 1000  # of a listing, 1,000 keys each; the largest state needs under 20
 LOCK_WAIT_S = 30.0  # the lock is held only while the small manifest file is rewritten
-STALE_PART_S = 3600  # a live download writes at least every TIMEOUT_S seconds
 _CHUNK = 1 << 20
 _NS = "{*}"  # any XML namespace
 _PART = re.compile(r"\.(?P<name>.+?)(?P<run>\.[0-9a-f]{32})?\.part")  # no run id: written by the first version
@@ -350,47 +352,64 @@ def _existing_entry(dest: Path, obj: RemoteObject, recorded: FileEntry | None) -
 
 
 def _remove_stale_parts(dests: list[Path]) -> None:
-    """Remove temporary files that a killed run left for ``dests``. Those of a run still going are left alone."""
+    """Remove temporary files that a killed run left for ``dests``. Those of a run still going are left alone: it holds
+    a lock on them (``_new_part``)."""
     names = {d.name for d in dests}
     for folder in {d.parent for d in dests}:
         for path in folder.iterdir() if folder.is_dir() else ():
             match = _PART.fullmatch(path.name)
             if not match or match["name"] not in names:
                 continue
+            if match["run"] is None or path.is_symlink():  # never what a run is writing now
+                path.unlink(missing_ok=True)
+                continue
             try:
-                if match["run"] is None or time.time() - path.lstat().st_mtime > STALE_PART_S:
-                    path.unlink()
-            except FileNotFoundError:
-                pass  # its own run has just finished with it
+                with open(path, "rb") as part:
+                    fcntl.flock(part, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    path.unlink()  # while the lock is held, so that its run cannot start writing in between
+            except (BlockingIOError, FileNotFoundError):
+                pass  # its run is still going, or has just finished with it
+
+
+@contextmanager
+def _new_part(dest: Path) -> Iterator[tuple[Path, IO[bytes]]]:
+    """A new temporary file for ``dest``, locked for as long as this run works on it, and removed at the end."""
+    while True:
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
+        with open(tmp, "xb") as out:
+            try:
+                fcntl.flock(out, fcntl.LOCK_EX)
+                if not tmp.exists():  # another run took it for a leftover before it was locked
+                    continue
+                yield tmp, out
+                return
+            finally:
+                tmp.unlink(missing_ok=True)
 
 
 def _download_one(obj: RemoteObject, dest: Path, opener: Opener) -> FileEntry:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
     md5, sha, size = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
-    try:
-        with open(tmp, "xb") as out:
-            try:
-                with opener(STORE_URL + urllib.parse.quote(obj.key)) as resp:
-                    # One byte more than is left is enough to notice a body that is too long.
-                    while block := resp.read(min(_CHUNK, obj.size - size + 1)):
-                        size += len(block)
-                        if size > obj.size:
-                            raise OediError(f"download of {obj.key} is too long: more than {obj.size:,} bytes")
-                        out.write(block)
-                        md5.update(block)
-                        sha.update(block)
-            except (OSError, http.client.HTTPException) as exc:
-                raise OediError(f"download of {obj.key} failed after {size:,} bytes: {exc}") from exc
-            out.flush()
-            os.fsync(out.fileno())
+    with _new_part(dest) as (tmp, out):
+        try:
+            with opener(STORE_URL + urllib.parse.quote(obj.key)) as resp:
+                # One byte more than is left is enough to notice a body that is too long.
+                while block := resp.read(min(_CHUNK, obj.size - size + 1)):
+                    size += len(block)
+                    if size > obj.size:
+                        raise OediError(f"download of {obj.key} is too long: more than {obj.size:,} bytes")
+                    out.write(block)
+                    md5.update(block)
+                    sha.update(block)
+        except (OSError, http.client.HTTPException) as exc:
+            raise OediError(f"download of {obj.key} failed after {size:,} bytes: {exc}") from exc
+        out.flush()
+        os.fsync(out.fileno())
         if size < obj.size:
             raise OediError(f"download of {obj.key} is truncated: got {size:,} of {obj.size:,} bytes")
         if obj.md5 is not None and md5.hexdigest() != obj.md5:
             raise OediError(f"download of {obj.key} does not match the store's checksum (MD5 {obj.md5})")
-        os.replace(tmp, dest)
-    finally:
-        tmp.unlink(missing_ok=True)
+        os.replace(tmp, dest)  # before the lock is released
     return _entry(obj, sha.hexdigest(), dest)
 
 
@@ -464,13 +483,14 @@ def recorded_plan(sel: Selection, root: Path) -> StatePlan | None:
     if isinstance(raw, dict) and isinstance(raw.get("complete"), bool) and isinstance(raw.get("files"), list):
         if raw["files"] and all(isinstance(f, str) for f in raw["files"]):
             return StatePlan(tuple(raw["files"]), raw["complete"])
-    raise OediError(f"the manifest at {root} has an unreadable record of the download of {sel}")
+    remedy = "run the download again, which writes it anew" if isinstance(plans, dict) else REMEDY
+    raise OediError(f"the manifest at {root} has an unreadable record of the download of {sel}; {remedy}")
 
 
 def _with_plan(manifest: Manifest, sel: Selection, plan: StatePlan) -> Manifest:
     plans = manifest.extra.get(_PLANS_FIELD, {})
     if not isinstance(plans, dict):
-        raise OediError(f"the manifest has an unreadable {_PLANS_FIELD!r} field")
+        raise OediError(f"the manifest has an unreadable {_PLANS_FIELD!r} field; {REMEDY}")
     plans = {**plans, state_folder(sel): {"complete": plan.complete, "files": sorted(plan.files)}}
     return replace(manifest, extra={**manifest.extra, _PLANS_FIELD: dict(sorted(plans.items()))})
 
@@ -531,6 +551,7 @@ def download(sel: Selection, root: Path, *, opener: Opener = _urlopen, log: Log 
             _record(root, rel, entry)
         done += obj.size
     _update_manifest(root, lambda m: _with_plan(m, sel, replace(incomplete, complete=True)))
+    _remove_stale_parts(dests)  # of a run that was killed while this one was going
     return DownloadResult(len(todo), skipped, done)
 
 
@@ -576,6 +597,10 @@ def _print_verify(report: StoreVerifyReport, offline: bool) -> int:
     if offline:
         print("offline: completeness and content were not checked against the store")
     print("OK" if report.ok else "MISMATCH")
+    if report.missing or report.modified or report.differs:
+        print("to fetch these files again, run the same command without --verify")
+    if report.extra:
+        print("move files that are not in the manifest out of the folder, or run the download if they belong to it")
     return 0 if report.ok else 1
 
 

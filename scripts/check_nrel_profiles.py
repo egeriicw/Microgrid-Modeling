@@ -5,6 +5,9 @@
 Run by hand after a change to the profiles, the ontology or the import engine; not part of CI, because it needs
 the files that ``python -m microgrid.datasets.oedi`` downloads. Reads only. Exits with 1 if a comparison fails.
 
+The files are first compared with the checksums that the download recorded in the data root's manifest. Files that are
+missing, changed or not part of a finished download are refused, and nothing in them is looked at.
+
 Categories are compared with a second source field where NREL has one: heating system, cooling system and vacancy. The
 other category concepts have none, and rest on the reviewed copy of every translation in
 tests/mapping/test_shipped_profiles.py.
@@ -15,14 +18,16 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import re
 import time
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
 
 from microgrid.datasets.catalog import DATA_ROOT_ENV, CatalogError, resolve_data_root
-from microgrid.datasets.oedi import LOCAL_FOLDER, select
-from microgrid.mapping import ImportResult, MappingProfile, import_file
+from microgrid.datasets.oedi import LOCAL_FOLDER, Selection, partial_files, recorded_plan, select, state_folder, verify
+from microgrid.mapping import ImportResult, MappingError, MappingProfile, import_file
 from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
 from microgrid.ontology import Concept, Ontology, load_ontology
 
@@ -45,6 +50,11 @@ NO_NAMED_PLACE = ("In another census Place", "Not in a census Place")
 _POSTAL = """AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND
     OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY""".split()
 STATE_CODES = dict(zip(_POSTAL, (f"{n:02}" for n in range(1, 57) if n not in (3, 7, 14, 43, 52)), strict=True))
+NAMES_SHOWN = 3  # of the files with one problem
+NOT_CHECKED = """
+Not checked: whether NREL has changed its files since the download (python -m microgrid.datasets.oedi --verify asks the
+store), whether NREL's own weights and energy figures are right, and the hourly data (check_hourly_profiles.py does).
+A file that was changed before the manifest was last built by hand is not noticed either."""
 # Fields the profiles do not read, for the comparisons below.
 SECOND_FIELDS = {
     "resstock": [
@@ -69,8 +79,16 @@ def main(argv: list[str] | None = None) -> int:
         root = resolve_data_root(args.data_root)
     except CatalogError as exc:
         parser.error(str(exc))
+    if not re.fullmatch("[A-Za-z]{2}", args.state):
+        parser.error(f"--state must be a two-letter code, got {args.state!r}")
     ontology = load_ontology()
-    ok = [check(name, root, args.state, ontology) for name in shipped_profiles()]
+    ok = []
+    for name in shipped_profiles():
+        try:
+            ok.append(check(name, root, args.state, ontology))
+        except (CatalogError, MappingError, OSError, pa.ArrowException) as exc:
+            ok.append(_verdict(f"{name}: {exc}", False))
+    print(NOT_CHECKED)
     print("\nALL CHECKS PASSED" if all(ok) else "\nSOME CHECKS FAILED")
     return 0 if all(ok) else 1
 
@@ -86,9 +104,11 @@ def check(name: str, root: Path, state: str, ontology: Ontology) -> bool:
         p for p in sorted(folder.rglob("*")) if wanted.baseline_pattern.fullmatch(p.relative_to(folder).as_posix())
     ]
     if not paths:
-        raise SystemExit(f"no {product} files for {wanted.state} in {folder}")
+        raise SystemExit(f"no {product} files for {wanted.state} in {folder}; run the download first")
 
     print(f"\n===== {name}, {wanted.state} =====")
+    if not _as_downloaded(name, wanted, root):
+        return False
     start = time.perf_counter()
     results = [import_file(p, profile, ontology) for p in paths]
     seconds = time.perf_counter() - start
@@ -121,6 +141,41 @@ def check(name: str, root: Path, state: str, ontology: Ontology) -> bool:
     _places(table)
     _shares(table, ontology)
     return good and all(checks)
+
+
+def _as_downloaded(name: str, wanted: Selection, root: Path) -> bool:
+    """Whether the state's files are those of a finished download, by the manifest's checksums."""
+    report, plan, folder = verify(wanted, root), recorded_plan(wanted, root), state_folder(wanted)
+    tables = [
+        p.relative_to(root).as_posix()
+        for p in sorted((root / folder).rglob("*"))
+        if wanted.baseline_pattern.fullmatch(p.relative_to(root / folder).as_posix())
+    ]
+    wrong = [
+        f"{what}: {', '.join(names[:NAMES_SHOWN])}"
+        + (f" and {len(names) - NAMES_SHOWN} more" if len(names) > NAMES_SHOWN else "")
+        for what, names in (
+            ("missing", report.missing),
+            ("changed since download", report.modified),
+            ("not in the manifest", report.extra),
+            ("folders that are links, which are not looked into", report.skipped_dirs),
+            (
+                "not part of the recorded download",
+                sorted(set(tables) - set(plan.files) - set(report.extra)) if plan else [],
+            ),
+            ("under way or cut off", partial_files(wanted, root)),
+        )
+        if names
+    ]
+    if plan and not plan.complete:
+        wrong.append("the download is not complete")
+    if wrong:
+        remedy = "Run the download again, and move files that are not part of it out of the folder"
+        return _verdict(f"{name}: the files are not as downloaded. {'; '.join(wrong)}. {remedy}", False)
+    if plan is None:
+        print("  the manifest does not say which files the state consists of, so a county that never arrived would")
+        print("  not be noticed; running the download again records it")
+    return _verdict("every file has the checksum recorded when it was downloaded", True)
 
 
 def _county(path: Path) -> str | None:
