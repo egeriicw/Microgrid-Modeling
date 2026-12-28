@@ -534,6 +534,8 @@ hospital in Richmond.
 - That a city's energy total is right. We have no utility sales by city; only home counts and mix were checked there.
 - Why homes are high, why Maryland is off, or why gas is uneven.
 - Any range for ComStock. Its method is under review, so none is given.
+  **Later correction (2026-12-28):** the method is no longer under review. It was replaced on 2026-12-24, and ComStock
+  figures now have ranges: see [`stock-ranges.md`](../reference/stock-ranges.md). The tables here still have none.
 - That matches on home counts are independent evidence. They are not.
 
 **For the owner to weigh (we changed nothing):** showing home electricity beside the state's sales ratio; warning on

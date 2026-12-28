@@ -73,7 +73,38 @@ system does vary, because these come with the model that was drawn.
   other rows are then left out of the sums. So the 1970s alone have the same range as the 1970s in a breakdown by vintage.
   Their floor area is not fixed, because a vintage comes with the model that was drawn.
 
-`StockTable.subset` tells the two apart. A selection that keeps every row of a place or none is by place; one that keeps
+### A breakdown by place
+
+`--by location_county` puts all counties of a state side by side; census microdata areas, tracts, cities and towns work
+the same way. A county's **figures** are the same as when it is chosen alone with `--county`. Its **ranges** need not be.
+
+**Commercial buildings (ComStock).** NREL set the floor area of each county in advance. So the pools are formed within each
+county, and each county is drawn for by itself: a model that stands in two counties is drawn for each of them apart. If one
+set of pools served the whole state, a county's floor area would seem to depend on the draw, which it does not.
+
+- A county's range is of the same kind as with `--county`. Its ends differ a little, because other random draws are used
+  (Cuyahoga County's electricity: 5,030 to 5,295 GWh here, 5,035 to 5,290 alone).
+- The total of all counties uses the pools of the whole state, so it is the same with and without a breakdown. **Its range
+  does not follow from those of the counties;** do not add up their ends. The command prints a note that says so.
+
+**Homes (ResStock).** There are no pools. The two commands ask different questions:
+
+| Command | What is drawn | What the range of a county's total holds |
+|---|---|---|
+| `--county 39035` | As many models as the county has (2,537), from the county's own | How much energy its homes use. The number of homes cannot move |
+| `--by location_county` | As many models as the state has (21,112), from the whole state | The same, **and** how many of the drawn models happen to be in the county, so the number of homes moves too |
+
+So the range is wider in a breakdown. Cuyahoga County's home electricity is 5,673 GWh both times: 5,526 to 5,827 alone,
+5,443 to 5,906 in the breakdown. The averages, such as electricity per home, have nearly the same range either way,
+because the number of homes cancels out.
+
+**Which to use:** for one county, `--county`, as the stock report does. NREL shares out the homes by an older census survey,
+so their number in a county is not left to chance in the way the breakdown's range suggests. To compare counties, use the
+averages, or read the wider ranges of the totals as cautious ones.
+
+### Choosing rows in Python
+
+`StockTable.subset` tells place and property apart. A selection that keeps every row of a place or none is by place; one that keeps
 every row of a model or none is by a property of the model. If it is neither or could be both, the figures are shown with
 "no range: it is not known whether rows were left out by place or by a property of the models". Choose the place first
 and the property in a second step, or name the kind (`kind="place"` or `kind="model"`; one that does not fit is refused).

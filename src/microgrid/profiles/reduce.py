@@ -32,6 +32,7 @@ from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
 from microgrid.mapping.units import conversion_factor
 from microgrid.profiles.clock import (
     MAX_MINUTES_OFF,
+    MAX_MINUTES_OFF_AT_STATION,
     TIME_CONVENTION,
     hour_starts,
     minutes_off_est,
@@ -40,7 +41,7 @@ from microgrid.profiles.clock import (
 )
 from microgrid.profiles.concepts import check_columns, energy_unit
 from microgrid.profiles.errors import ClockError, ProfileError
-from microgrid.profiles.places import Place
+from microgrid.profiles.places import FIELDS, LONGITUDE_FIELD, Place
 
 HOURLY, ANNUAL = "hourly_energy.", "annual_energy."
 MODEL, HOUR = "model_id", "hour_beginning"
@@ -158,6 +159,7 @@ class HourlyReducer:
             raise ProfileError(f"the limit for negative consumption must be zero or more kWh, not {negative_kwh}")
         self._negative_kwh, self._places = float(negative_kwh), places
         self._fields = annual_fields(product, release, weather)
+        self._minutes_allowed = MAX_MINUTES_OFF_AT_STATION if LONGITUDE_FIELD in FIELDS[product] else MAX_MINUTES_OFF
         self._fuels = _fuels(self._fields)
         self._known = {_stem(f): c for c, fs in self._fields.items() for f in fs}
         self._units: dict[str, str] = {}
@@ -251,12 +253,12 @@ class HourlyReducer:
         if noon is None:
             return None
         off = minutes_off_est(noon, place.longitude)
-        if abs(off) > MAX_MINUTES_OFF:
+        if abs(off) > self._minutes_allowed:
             expected = noon - off / 60
             raise ClockError(
                 f"{path.name} is not in Eastern Standard Time: the middle of its daylight falls at {_clock(noon)} on "
                 f"average over the year, and at longitude {place.longitude:.1f}, where it was simulated, that would be "
-                f"{_clock(expected)}. Nothing of this batch was stored"
+                f"{_clock(expected)}; {self._minutes_allowed:.0f} minutes are allowed. Nothing of this batch was stored"
             )
         return off
 

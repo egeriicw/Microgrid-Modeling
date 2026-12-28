@@ -20,6 +20,8 @@ from microgrid.reference.strict import identifier, mapping, read_entries, text
 
 SHIPPED = Path(__file__).with_name("warnings.yaml")
 WARNINGS_VERSION = 1
+PER_FLOOR_AREA, PER_BUILDING = "per_floor_area", "per_building"
+RATIOS = (PER_FLOOR_AREA, PER_BUILDING)  # figures that divide one measure by another
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,10 @@ class Evidence:
 
 @dataclass(frozen=True)
 class DataWarning:
-    """One known problem. A scope field that is None means the problem is not limited to one value of it."""
+    """One known problem. A scope field that is None means the problem is not limited to one value of it.
+
+    ``ratios``: which of ``RATIOS`` are doubtful too; None means both, and an empty tuple totals only.
+    """
 
     id: str
     product: str
@@ -41,12 +46,25 @@ class DataWarning:
     text: str
     evidence: Evidence
     added: datetime.date
+    ratios: tuple[str, ...] | None = None
 
-    def touches(self, building_use: str | None = None, measure: str | None = None) -> bool:
-        """Whether a figure on this use and measure is affected. None means the figure is not limited in that way."""
-        return (None in (self.building_use, building_use) or self.building_use == building_use) and (
-            self.measures is None or measure is None or any(_overlap(m, measure) for m in self.measures)
+    def touches(self, building_use: str | None = None, measure: str | None = None, ratio: str | None = None) -> bool:
+        """Whether a figure on this use and measure is affected. None means the figure is not limited in that way.
+
+        ``ratio``: which of ``RATIOS`` the figure is, or None for a count, a total or a share of one.
+        """
+        if ratio is not None and ratio not in RATIOS:
+            raise ReferenceDataError(f"a ratio is one of {RATIOS}, not {ratio!r}")
+        return (
+            (None in (self.building_use, building_use) or self.building_use == building_use)
+            and (self.measures is None or measure is None or any(_overlap(m, measure) for m in self.measures))
+            and (ratio is None or self._doubts(ratio, mixed=building_use is None))
         )
+
+    def _doubts(self, ratio: str, mixed: bool) -> bool:
+        """Whether the ratio is doubtful. Too much of one use in a group of several shifts the group's ratio even where
+        the ratio of that use is right."""
+        return self.ratios is None or ratio in self.ratios or (mixed and self.building_use is not None)
 
 
 def load_warnings(path: Path | None = None) -> tuple[DataWarning, ...]:
@@ -128,16 +146,17 @@ def _check_scope(
 def _warning(raw: Any, where: str, ontology: Ontology, seen: set[str]) -> DataWarning:
     entry = mapping(raw, where, ("id", "scope", "text", "evidence", "added"))
     name = identifier(entry["id"], f"{where}: id", seen)
-    optional = ("county", "building_use", "measure")
+    optional = ("county", "building_use", "measure", "ratios")
     scope = mapping(entry["scope"], f"{where}: scope", ("product", "state"), optional)
     measures = _read_measures(scope.pop("measure"), f"{where}: scope: measure") if "measure" in scope else None
+    ratios = _read_ratios(scope.pop("ratios"), f"{where}: scope: ratios") if "ratios" in scope else None
     scope = {k: text(v, f"{where}: scope: {k}") for k, v in scope.items()}
     product, state, county, use = scope["product"], scope["state"], scope.get("county"), scope.get("building_use")
     for measure in measures or (None,):
         _check_scope(product, state, county, use, measure, ontology, f"{where}: scope")
     evidence, added = read_evidence(entry["evidence"], where), read_added(entry["added"], where)
     plain = text(entry["text"], f"{where}: text")
-    return DataWarning(name, product, state, county, use, measures, plain, evidence, added)
+    return DataWarning(name, product, state, county, use, measures, plain, evidence, added, ratios)
 
 
 def _read_measures(raw: Any, where: str) -> tuple[str, ...]:
@@ -148,6 +167,17 @@ def _read_measures(raw: Any, where: str) -> tuple[str, ...]:
     if len(set(measures)) < len(measures):
         raise ReferenceDataError(f"{where}: names a measure twice")
     return measures
+
+
+def _read_ratios(raw: Any, where: str) -> tuple[str, ...]:
+    """The word none, or a list of ratios."""
+    if raw == "none":
+        return ()
+    if not isinstance(raw, list) or not raw or any(r not in RATIOS for r in raw):
+        raise ReferenceDataError(f"{where}: must be none, or a list with one or both of {RATIOS}, got {raw!r}")
+    if len(set(raw)) < len(raw):
+        raise ReferenceDataError(f"{where}: names a ratio twice")
+    return tuple(raw)
 
 
 def read_evidence(raw: Any, where: str) -> Evidence:

@@ -270,7 +270,7 @@ An imaginary town parcel file, `parcels.csv`, with these columns: `USE_CLASS`, `
 `STORIES`, `YEAR_BUILT`, `UNITS_ASSESSOR`, `UNITS_PERMIT`, `HEAT_FUEL`, `COUNTY_FIPS`, `UTIL_ELEC_TOTAL_KWH`,
 `UTIL_GAS_TOTAL_KWH`, `UTIL_ELEC_JAN_KWH`.
 
-This example was written from the loader's rules; it has not been run.
+This example has been run on a small made-up file with these columns (2026-12-28), and it imports.
 
 ```yaml
 profile: town_parcels

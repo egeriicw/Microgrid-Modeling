@@ -26,9 +26,13 @@ from microgrid.profiles.errors import ProfileError
 TIME_CONVENTION = "hour beginning, Eastern Standard Time (UTC-5) all year, no daylight saving"
 EST_MERIDIAN = -75.0  # degrees; the sun is highest there at 12:00 EST, averaged over a year
 DEGREES_PER_HOUR = 15.0
-# A clock that is wrong is wrong by an hour or more. The longitude of a commercial model is that of the middle of its
-# state, at most 29 minutes from any point of it (Texas).
-MAX_MINUTES_OFF = 35.0
+# A clock that is wrong by a time zone is wrong by an hour or more. The longitude of a commercial model is that of the
+# middle of its state, and no county of the 48 states is more than 27.8 minutes from it (El Paso in Texas). So a right
+# file is within 30, and one that is an hour off is not.
+MAX_MINUTES_OFF = 30.0
+# The longitude of a home is that of its own weather station. The 6,006 homes tested so far are at most 0.6 minutes off,
+# so this also finds stamps that are one step of 15 minutes off.
+MAX_MINUTES_OFF_AT_STATION = 5.0
 
 
 class State(NamedTuple):
@@ -89,6 +93,27 @@ STATES = {
     "WI": State("55", -89.8, False),
     "WY": State("56", -107.6, False),
 }
+# Counties on Central time in the states that are partly on Eastern time: the last three digits of the county code. From
+# the county midpoints of the census gazetteer of 2020 on the OpenStreetMap time zone map (package timezonefinder
+# 9.2.0), with the hours each zone kept in January 2018. Where a line cuts a county, its midpoint decides.
+CENTRAL_COUNTIES = {
+    "FL": frozenset("005 013 033 059 063 091 113 131 133".split()),
+    "IN": frozenset("051 073 089 091 111 123 127 129 147 149 163 173".split()),
+    "KY": frozenset(
+        (
+            "001 003 007 009 027 031 033 035 039 047 053 055 057 059 061 075 083 085 087 091 099 101 105 107 139 "
+            "141 143 145 149 157 169 171 177 183 207 213 219 221 225 227 233"
+        ).split()
+    ),
+    "MI": frozenset("043 053 071 109".split()),
+    "TN": frozenset(
+        (
+            "003 005 007 015 017 021 023 027 031 033 035 037 039 041 043 045 047 049 051 053 055 061 069 071 075 "
+            "077 079 081 083 085 087 095 097 099 101 103 109 111 113 115 117 119 125 127 131 133 135 137 141 147 "
+            "149 153 157 159 161 165 167 169 175 177 181 183 185 187 189"
+        ).split()
+    ),
+}
 _BY_FIPS = {s.fips: code for code, s in STATES.items()}
 
 
@@ -96,6 +121,16 @@ def state_of_county(gisjoin: str) -> str | None:
     """The two-letter code of the state of a county given as NREL does (``G3900350``), or None if it is not known."""
     match = re.fullmatch(r"G(\d{2})0\d{4}", gisjoin)
     return _BY_FIPS.get(match[1]) if match else None
+
+
+def simulated_in_eastern_time(gisjoin: str) -> bool | None:
+    """Whether a county, given as NREL does, is on Eastern time. None if the county's state is not known."""
+    state = state_of_county(gisjoin)
+    if state is None:
+        return None
+    if state in CENTRAL_COUNTIES:
+        return gisjoin[4:7] not in CENTRAL_COUNTIES[state]
+    return STATES[state].eastern
 
 
 def weather_year(weather: str) -> int:

@@ -2,36 +2,48 @@
 # Format, and how to add one: docs/reference/reference-data.md. Say only what the evidence says.
 version: 1
 warnings:
+  # The energy per resident is worked out in docs/validation/s1-fix-passes-review-2.md, section 2, from tables 5c and 7d
+  # of the outside checks; Virginia's is in table 7b. Energy per ft2: table 5c.
   - id: comstock-va-richmond-building-count
-    scope: {product: comstock, state: VA, county: "51760", measure: [weight, floor_area]}
+    scope:
+      product: comstock
+      state: VA
+      county: "51760"
+      measure: [weight, floor_area, annual_energy]
+      ratios: [per_building]
     text: >-
       The number of commercial buildings NREL's ComStock gives for Richmond, Virginia is not believable. It has 14,148
       commercial buildings where the census counts 6,260 business sites. That is 2.3 buildings per site, against a
       middle value of 0.64, and the highest of the 148 counties compared. The error is in NREL's weights, not in this
-      project's import. It distorts the building count much more than the energy. Richmond's commercial floor area per
-      resident is also the highest of the 148 (815 square feet, against a middle value of 185), so read floor area with
-      care too.
+      project's import. Many of the buildings are small warehouses, which distort the count much more than the energy.
+      But Richmond's commercial floor area per resident is also the highest of the 148 (815 square feet, against a
+      middle value of 185), and the energy totals follow from floor area: 2,650 GWh of electricity is 11,700 kWh a
+      resident, against 4,605 in Virginia as a whole. So read floor area and energy totals with care too. Energy per
+      square foot is normal (14.3 kWh of electricity) and is not marked.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
     added: 2026-12-24
 
   - id: comstock-pa-hospital-floor-area
-    scope: {product: comstock, state: PA, building_use: health_care, measure: [floor_area, annual_energy]}
+    scope: {product: comstock, state: PA, building_use: health_care, measure: [floor_area, annual_energy], ratios: none}
     text: >-
       The hospital floor area NREL's ComStock gives for Pennsylvania is not believable. It has 237 million square feet
       of hospitals, which is 86% of what the federal survey of commercial buildings (CBECS) gives to New Jersey, New
       York and Pennsylvania together, for 31% of the people. Hospitals are 17% of Pennsylvania's modelled commercial
       electricity, against 3-4% in the other places checked. This probably accounts for Pennsylvania's commercial
       total being on the high side. In this report it affects the health care row and the commercial totals, and with
-      them shares of the total and the groups of other tables, which can include hospitals.
+      them shares of the total and the groups of other tables, which can include hospitals. Energy per square foot
+      within the health care row is not in doubt and is not marked. It is marked for groups that can include hospitals
+      among other buildings, because hospitals then count for too much.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
     added: 2026-12-24
 
   - id: comstock-md-totals
-    scope: {product: comstock, state: MD}
+    scope: {product: comstock, state: MD, ratios: none}
     text: >-
       NREL's ComStock totals for Maryland are low, and we do not know why. For 2018 it gives 54% of the electricity and
       26% of the gas in federal figures for commercial customers. Some shortfall is expected, because ComStock leaves
       out some kinds of building, but after allowing for that Maryland is still about 20% low for electricity and 45%
-      low for gas.
+      low for gas. The shortfall does not come from low energy per square foot (compared for electricity), so those
+      figures are not marked.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
     added: 2026-12-24

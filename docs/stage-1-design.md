@@ -35,6 +35,10 @@ In scope:
 Not in scope for stage 1: selecting buildings on a map, shapefile loading, neighborhood-scale answers, user
 calibration, upgrades, hourly profiles for the whole stock (see section 8), any web screen.
 
+> **Correction (2026-12-28):** hourly profiles were built in stage 1 after all (S1-8), one per modelled building, for DC
+> and four places: Philadelphia, Richmond, Alexandria and Cuyahoga County. They do not exist for other places. See
+> [`reference/hourly-profiles.md`](./reference/hourly-profiles.md).
+
 ## 3. Terms (one meaning each)
 
 | Term | Meaning |
@@ -230,6 +234,10 @@ model had to move.
 | 3 | Second test state for stage 1 | Maryland: adjacent, larger, many counties, same utility family |
 | 4 | Team size for stage 1 | Small: one builder and one reviewer at a time, to keep cost down |
 | 5 | How uncertainty on stock summaries is estimated (methodology) | Decide at S1-5 from options the lead will set out with their effect on real DC figures |
+
+> **Correction (2026-12-28):** row 5 is decided. On 2026-12-24 the owner chose resampling: whole models for homes, and
+> models within groups with floor area held fixed for commercial buildings. See
+> [`reference/stock-ranges.md`](./reference/stock-ranges.md). Hourly profiles were also added to stage 1 (section 2).
 
 ## 11. Verified and not verified (2026-12-23)
 
