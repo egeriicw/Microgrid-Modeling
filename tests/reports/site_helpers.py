@@ -49,7 +49,10 @@ def write_hourly(root: Path, *, without: tuple[int, ...] = (), factor: float = 1
                 HOUR: pa.array(HOURS.to_numpy()),
                 ELECTRICITY: pa.array((kwh * factor * shape(product, model)).astype(np.float32)),
             }
-            good.append((Source(str(model), "x", 1, "e", "0" * 64, "2026-12-28"), pa.table(columns)))
+            table = pa.table(columns)
+            energy = table.schema.field(ELECTRICITY).with_metadata({"unit": "kWh"})
+            table = table.cast(pa.schema([table.schema.field(MODEL), table.schema.field(HOUR), energy]))
+            good.append((Source(str(model), "x", 1, "e", "0" * 64, "2026-12-28"), table))
         _store_part(sel, root, good, {})
     record_state(root)
 
