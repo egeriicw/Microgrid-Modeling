@@ -15,6 +15,7 @@ from microgrid.reports.figures import round_together
 from microgrid.reports.site import build_site
 from microgrid.reports.site import charts as charts_module
 from microgrid.reports.site.html import figure
+from microgrid.reports.site.pages import for_readers
 from tests.reports.helpers import write_data
 from tests.reports.site_helpers import ANNUAL, HOURS, read_page, rows, shape, write_hourly
 
@@ -240,11 +241,14 @@ def three(value):
 def test_the_peak_is_named_with_its_load_day_and_hour(pages, root, load):
     panel = pages["place-montgomery"].one("section", id="panel-hourly")
     table = next(t for t in panel.all("table") if t.all("caption"))
-    for row, series in zip(rows(table)[1:], load(root).values(), strict=True):
+    marks = ("", " [warning 1]", " [warning 1]")  # as the report marks the annual electricity
+    for row, series, mark in zip(rows(table)[1:], load(root).values(), marks, strict=True):
         i = int(np.argmax(series))
-        assert row[1] == three(series[i]) and str(HOURS[i].day) in row[2] and row[3].startswith(f"{HOURS[i]:%H}:00")
+        assert (
+            row[1] == three(series[i]) + mark and str(HOURS[i].day) in row[2] and row[3].startswith(f"{HOURS[i]:%H}:00")
+        )
         assert HOURS[i].strftime("%A") in row[2] and HOURS[i].strftime("%B") in row[2]
-        summer = 4 <= HOURS[i].month <= 10
+        summer = 4 <= HOURS[i].month <= 10  # for the days of the change see test_site_fixes.py
         assert (f"{HOURS[i].hour + 1:02d}:00 on the wall" in row[3]) == summer
     assert f"{three(load(root)['together'].max())} MW" in panel.one("p", cls="lead").text
 
@@ -277,8 +281,8 @@ def test_every_caution_of_the_profiles_is_beside_the_charts(pages, root):
     aside = pages["place-montgomery"].one("section", id="panel-hourly").one("aside").text
     for product, annual in ANNUAL.items():
         p = load_profiles(list(map(str, annual)), product, "MD", root, columns=["hourly_energy.electricity.total"])
-        assert p.provenance.cautions and all(c in aside for c in p.provenance.cautions)
-    assert "SMALL NUMBER OF MODELS: only 60 home models" in aside and "an hour later" in aside
+        assert p.provenance.cautions and all(for_readers(c) in aside for c in p.provenance.cautions)
+    assert "60 home models" in aside and "an hour later" in aside
     assert "left out" not in aside
 
 
