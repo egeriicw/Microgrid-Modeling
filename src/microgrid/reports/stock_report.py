@@ -14,6 +14,7 @@ from microgrid.reference import (
     DataWarning,
     HousingUnits,
     Place,
+    ReferenceDataError,
     close_place_names,
     find_place_name,
     housing_units,
@@ -33,6 +34,7 @@ from microgrid.reports.figures import (
     mark_warnings,
     measures_behind,
     models_in,
+    ratio_of,
     round_together,
     warning_words,
 )
@@ -277,6 +279,7 @@ def _select(
         how = "every row of the state's table"
         return {part: _Selected(stock, rows[part], how) for part, stock in tables.items()}, (), None
     if where.counties:
+        _check_name_is_in(where, tables["homes"])
         how = f"by county: census county {', '.join(where.counties)}"
         chosen = {part: _Selected(s.in_counties(where.counties), rows[part], how) for part, s in tables.items()}
         return chosen, where.counties, where
@@ -305,6 +308,26 @@ def _select(
     return {"homes": homes, "commercial": commercial}, counties, counted
 
 
+def _check_name_is_in(where: Place, stock: StockTable) -> None:
+    """A place of counties is found by its codes; its name is a label. But if the label is a city whose homes are all
+    elsewhere, the name or the codes are wrong."""
+    known = stock.table["location_place"].dropna().astype(str).unique()
+    try:
+        name = find_place_name(where.name, stock.provenance.state, known)
+    except ReferenceDataError:  # it fits two cities, so nothing follows from it
+        return
+    if name is None:
+        return
+    homes = sorted(set(stock.table["location_county"][stock.table["location_place"] == name].astype(object)))
+    if not set(homes) & set(where.counties):
+        raise ReportError(
+            f"{where.name}: the name and the counties do not belong together. ResStock's homes under {name} are in "
+            f"census county {', '.join(homes)}, and the counties given are {', '.join(where.counties)}. Correct one of "
+            f"them in outside/places.yaml. If you mean a county of that name, write it as {name.partition(',')[0]} "
+            f"County, {stock.provenance.state}"
+        )
+
+
 def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -> tuple[_Selected, Place]:
     """The homes ResStock puts in the city, or in its counties if it does not name the city."""
     rows, listed = len(stock.table), ", ".join(counties)
@@ -326,7 +349,14 @@ def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -
         return _Selected(stock.in_counties(counties), rows, how, (caution,)), area
     named = stock.table["location_place"].isin([name])
     chosen = stock.subset(named, f"only homes in the city or town {name}", kind="place")
-    elsewhere = sorted(set(chosen.table["location_county"].astype(object)) - set(counties))
+    homes_in = set(chosen.table["location_county"].astype(object))
+    if not homes_in & set(counties):
+        raise ReportError(
+            f"{where.name}: the name and the tract list do not belong together. ResStock's homes under {name} are in "
+            f"census county {', '.join(sorted(homes_in))}, and the tract list {where.tract_file} is of census county "
+            f"{listed}. Correct the name, or census_place and tract_file, in outside/places.yaml"
+        )
+    elsewhere = sorted(homes_in - set(counties))
     cautions: tuple[str, ...] = ()
     if name != where.name:
         cautions = (
@@ -336,7 +366,8 @@ def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -
     if elsewhere:
         cautions += (
             f"CAUTION: ResStock has homes under the name {name} in census county {', '.join(elsewhere)}, where "
-            "the city's tract list has no tract. Two places in a state can share a name. These homes are included.",
+            "the city's tract list has no tract. The city may lie in both, and the list may leave that part out; or "
+            "two places in the state share the name. These homes are included.",
         )
     return _Selected(chosen, rows, f"by city name: the homes ResStock places in {name}", cautions), where
 
@@ -393,11 +424,12 @@ class _Maker:
 
     def warned(self, part: str, by: str | None, figure: str, measure: str | None, group: str | None) -> list[int]:
         """The numbers of the warnings about a figure. The scope is the register's: a warning about part of what the
-        figure covers counts, so one on hospitals touches every construction period, and any share of the total."""
+        figure covers counts, so one on hospitals touches every construction period, and any share of the total. So is
+        whether a doubt about totals is also one about energy per ft2 or per home."""
         one_use = by == "building_use" and group not in (TOTAL, MISSING) and figure not in SHARES
         use = group if one_use else None
-        behind = measures_behind(figure, measure)
-        return [n for n, w in self._numbered(part) if any(w.touches(use, m) for m in behind)]
+        behind, ratio = measures_behind(figure, measure), ratio_of(figure)
+        return [n for n, w in self._numbered(part) if any(w.touches(use, m, ratio) for m in behind)]
 
     def _commercial_first(self) -> list[Block]:
         area = self.warned("commercial", None, "total", _AREA, None)

@@ -4,21 +4,29 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 
+import pandas as pd
 import pytest
 
 from microgrid.ontology import load_ontology
 from microgrid.reference import data_warnings
-from microgrid.reports import build_stock_report, wording
+from microgrid.reports import ReportError, build_stock_report, wording
 from microgrid.reports.stock_report import FUELS, RELEASES
 from microgrid.stock import build_stock_table
 from tests.reports.helpers import write_data
 from tests.reports.test_stock_report import FAST, cells, section
+from tests.stock.helpers import record
 
 ENERGY, AREA = "annual_energy.electricity.total", "floor_area"
 MORE_PLACES = """
   - {key: other-form, name: "City of Bethesda", census_place: "2407125", tract_file: outside/bethesda.csv}
   - {key: misspelt, name: "Bethesday, MD", census_place: "2407125", tract_file: outside/bethesda.csv}
+  - {key: wrong-tracts, name: "Cumberland, MD", census_place: "2407125", tract_file: outside/bethesda.csv}
+  - {key: wrong-county, name: "Cumberland, MD", counties: ["24031"]}
+  - {key: right-county, name: "Cumberland, MD", counties: ["24001"]}
+  - {key: two-counties, name: "Frostburg, MD", census_place: "2407125", tract_file: outside/two.csv}
+  - {key: one-of-two, name: "Frostburg, MD", census_place: "2407125", tract_file: outside/bethesda.csv}
 """
 
 
@@ -28,6 +36,21 @@ def root(tmp_path_factory):
     write_data(folder)
     places = folder / "outside" / "places.yaml"
     places.write_text(places.read_text().rstrip() + MORE_PLACES)
+    two = (folder / "outside" / "bethesda.csv").read_text() + "24001000100,1,1\n"
+    (folder / "outside" / "two.csv").write_text(two)
+    return folder
+
+
+@pytest.fixture(scope="module")
+def frostburg(root, tmp_path_factory):
+    """The same data, but with a city that has homes in both counties."""
+    folder = tmp_path_factory.mktemp("two") / "data"
+    shutil.copytree(root, folder)
+    (homes,) = (folder / "oedi").rglob("MD_upgrade0.parquet")
+    df = pd.read_parquet(homes)
+    df.loc[[45, 46, 70, 71], "in.city"] = "MD, Frostburg"
+    df.to_parquet(homes, index=False)
+    record(folder)
     return folder
 
 
@@ -45,6 +68,7 @@ def with_register(root, monkeypatch, *scopes):
     """The county's report when the register has one warning per scope."""
     any_one = data_warnings.load_warnings()[0]
     blank = {"product": "comstock", "state": "MD", "county": None, "building_use": None, "measures": None}
+    blank |= {"ratios": None}
     register = tuple(
         dataclasses.replace(any_one, id=f"w{i}", text=f"Problem {i}.", **blank | scope)
         for i, scope in enumerate(scopes, 1)
@@ -67,8 +91,8 @@ def flags(report):
 # --- D1 -------------------------------------------------------------------------------------------------------------
 
 
-def test_a_warning_without_limits_marks_every_figure_of_its_product_and_no_other(city):
-    marked = flags(city)
+def test_a_warning_without_limits_marks_every_figure_of_its_product_and_no_other(root, monkeypatch):
+    marked = flags(with_register(root, monkeypatch, {}))
     for (part, _, group, figure, measure), numbers in marked.items():
         by_definition = figure.startswith("share") and group == "(all)"
         assert numbers == ([1] if part == "commercial" and not by_definition else []), (part, group, figure, measure)
@@ -102,6 +126,24 @@ def test_marks_follow_the_measure_and_the_building_use(root, monkeypatch):
     first = section(report, 1)["blocks"][-1]
     assert first["rows"][2][1]["text"].endswith(" [warning 3]")
     assert wording.WARNED_HEADLINE in first["notes"]
+
+
+def test_a_warning_about_totals_marks_no_ratio(root, monkeypatch):
+    every = {"measures": ("weight", AREA, "annual_energy"), "ratios": ()}
+    marked = flags(with_register(root, monkeypatch, every))
+    assert {k[3] for k, n in marked.items() if n} == {"count", "total", "share_of_total"}
+
+
+def test_a_warning_about_the_amount_of_one_use_marks_the_ratios_of_mixes_only(root, monkeypatch):
+    scope = {"building_use": "warehouse", "measures": (AREA, "annual_energy"), "ratios": ()}
+    marked = flags(with_register(root, monkeypatch, scope))
+    use = ("commercial", "building_use")
+    assert marked[(*use, "warehouse", "total", ENERGY)] == [1]
+    assert marked[(*use, "warehouse", "per_floor_area", ENERGY)] == []
+    assert marked[(*use, "office", "per_floor_area", ENERGY)] == []
+    assert marked[(*use, "(all)", "per_floor_area", ENERGY)] == [1]
+    assert marked[("commercial", None, None, "per_floor_area", ENERGY)] == [1]
+    assert marked[("commercial", "vintage", "before_1960", "per_floor_area", ENERGY)] == [1]
 
 
 def test_the_numbers_are_those_of_section_2(root, monkeypatch):
@@ -192,6 +234,45 @@ def test_a_misspelt_name_falls_back_and_names_the_likely_cause(root):
     assert report.data["selection"]["homes"]["rows"] == 60
     text = json.dumps(section(report, 1))
     assert "is not written as NREL writes it" in text and "closest names NREL has in Maryland: Bethesda, MD" in text
+
+
+@pytest.mark.parametrize(
+    "key, words",
+    [
+        ("wrong-tracts", ["Cumberland, MD", "24001", "24031", "tract list outside/bethesda.csv", "do not belong"]),
+        ("wrong-county", ["Cumberland, MD", "24001", "24031", "counties", "do not belong", "Cumberland County"]),
+    ],
+)
+def test_a_name_and_an_area_that_do_not_belong_together_are_refused(root, key, words):
+    with pytest.raises(ReportError) as refused:
+        build_stock_report(root, place=key, **FAST)
+    assert all(w in str(refused.value) for w in [*words, "outside/places.yaml"])
+
+
+def test_a_label_that_fits_two_cities_says_nothing_about_a_place_of_counties(root, tmp_path):
+    folder = tmp_path / "data"
+    shutil.copytree(root, folder)
+    (homes,) = (folder / "oedi").rglob("MD_upgrade0.parquet")
+    df = pd.read_parquet(homes)
+    df.loc[[70, 71], "in.city"] = ["MD, St. Leonard", "MD, St Leonard"]
+    df.to_parquet(homes, index=False)
+    record(folder)
+    places = folder / "outside" / "places.yaml"
+    places.write_text(places.read_text() + '  - {key: label, name: "ST LEONARD", counties: ["24031"]}\n')
+    assert build_stock_report(folder, place="label", **FAST).data["selection"]["homes"]["rows"] == 60
+
+
+def test_a_place_of_counties_may_have_the_name_of_a_city_in_them(root):
+    report = build_stock_report(root, place="right-county", **FAST)
+    assert report.data["selection"]["homes"]["rows"] == 20 and report.data["selection"]["homes"]["cautions"] == []
+
+
+def test_a_city_in_two_counties_is_reported(frostburg):
+    both = build_stock_report(frostburg, place="two-counties", **FAST).data["selection"]
+    assert (both["homes"]["rows"], both["homes"]["cautions"]) == (4, [])
+    one = build_stock_report(frostburg, place="one-of-two", **FAST).data["selection"]["homes"]
+    (caution,) = one["cautions"]
+    assert one["rows"] == 4 and "in census county 24001" in caution and "The city may lie in both" in caution
 
 
 # --- wording --------------------------------------------------------------------------------------------------------

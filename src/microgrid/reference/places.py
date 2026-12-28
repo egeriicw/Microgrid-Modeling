@@ -104,9 +104,18 @@ def find_place_name(name: str, state: str, known: Iterable[str]) -> str | None:
 
 
 def close_place_names(name: str, state: str, known: Iterable[str]) -> list[str]:
-    """Names in ``known`` that look like ``name``, the closest first; for a message, never for a match."""
+    """Names in ``known`` that look like ``name``, the closest first; for a message, never for a match.
+
+    Where ``name`` has a county in it ("Cleveland, Cuyahoga County, OH"), the city written beside it comes first.
+    """
     by_plain = {_bare(k, state): k for k in sorted(set(known))}
-    return [by_plain[b] for b in difflib.get_close_matches(_bare(name, state), by_plain, n=5)]
+    bare = _bare(name, state)
+    words = re.sub(r"^(city|town|village) of ", "", " ".join(re.sub(r"[()/;]", " ", bare).split()))
+    beside: list[str] = []
+    if re.search(r"\bcounty\b", words):
+        beside = [b for b in by_plain if words.startswith(f"{b} ") or words.endswith(f" {b}")]
+    close = [*sorted(beside, key=len, reverse=True), *difflib.get_close_matches(bare, by_plain, n=5)]
+    return [by_plain[b] for b in dict.fromkeys(close)][:5]
 
 
 def _plain(name: str) -> str:

@@ -71,17 +71,31 @@ guide warns that weather files are in local standard time, another clock.) The f
 
 **The command tests this in every file it fetches.** The middle of the daylight is noon by the sun. Where that falls on
 an Eastern Standard Time clock follows from the longitude: 12:08 in DC, 12:57 in the middle of Illinois. Homes' files
-have the sunlight; commercial files have outdoor lights that go off by day. If noon is more than 35 minutes from where it
-should be, the run stops, says what it found and stores nothing of that batch. A file that
-does not show the daylight, for example because the outdoor lights are on a timer, is stored, and the command prints how
+have the sunlight; commercial files have outdoor lights that go off by day. If noon is too far from where it should be, the
+run stops, says what it found and stores nothing of that batch.
+
+| | Longitude used | Allowed | Found so far | What the test cannot see |
+|---|---|---|---|---|
+| Homes | The home's weather station | 5 minutes | at most 0.6, in 6,006 files | A shift of less than about 5 minutes |
+| Commercial | The middle of the state it was simulated in | 30 minutes | at most 18.6, in 4,978 files | A shift of 15 minutes, because the real place can be 27.8 minutes from the middle (El Paso, Texas) |
+
+Both limits catch a file that is an hour or more off, in every state of the 48. A home's limit also catches one step of 15
+minutes. The limits were tightened after these files were stored (from 35 minutes for both); the result kept in the
+manifest for every file is within them.
+
+A file that does not show the daylight, for example because the outdoor lights are on a timer, is stored, and the command prints how
 many files confirmed the clock. In the four places downloaded so far (Philadelphia, Richmond, Alexandria and Cuyahoga
-County, 10,984 files) all did. DC was stored before the test existed; the review checked its clock.
+County, 10,984 files) all did. DC was stored before the test existed, so the manifest has no result for its 2,921 files. The
+review tested 108 of them from freshly fetched raw files, and all passed. The rest cannot be tested without fetching the
+raw files again, because the hourly totals do not hold the daylight.
 
 **A model simulated in another time zone has its whole day shifted.** Its stamps are right, but its people live by their
 own clocks: a building simulated in Central time opens an hour late here. Its first hour of 1 January is the last of its
-31 December. This matters in Eastern states too, because ComStock lends models between states. By the reviewer's count, from a county list not checked against a source `[verify]`, in Ohio 536 of the 3,571
+31 December. This matters in Eastern states too, because ComStock lends models between states. In Ohio 536 of the 3,571
 commercial models were simulated in Central time (6.1% of the commercial electricity); in Cuyahoga County 59 of 1,655
-(3.5%). Nothing is moved back.
+(3.5%). Nothing is moved back. The reader counts these models for you, in `provenance.cautions`. It knows each county's time
+zone from the middle of the county (census gazetteer of 2020) on the OpenStreetMap time zone map; the second review
+([section 6](../validation/s1-fix-passes-review-2.md)) counted the same numbers.
 
 The store records for each commercial model the state, county and weather file it was simulated in, from the annual
 table's `in.as_simulated_*` fields, and for each home the weather station. See `provenance.simulated` below. This is not
@@ -103,7 +117,7 @@ So late-afternoon commercial load is probably too low and late-morning load too 
 - **shared peaks:** how far the peaks of offices and homes fall together.
 
 **Most models did not run on local weather.** ComStock lends models between places. Share of each place's commercial
-electricity that comes from models run on a local weather station:
+electricity that comes from models run on a weather station in the city or at its airport:
 
 | Place | Share | Station |
 |---|---|---|
@@ -167,8 +181,40 @@ place.data               # table: kWh of all these models together, each times i
 - Ask only for the columns you need: 1,000 models take 35 MB of memory per column.
 - Files are compared with the manifest before they are read. A model that was not downloaded is an error that says how
   to get it.
-- To get a place's load, use `load_weighted_total` with the weights from the stock table. In ComStock a model has
-  several rows; add up their weights first: `table.groupby("model_id")["weight"].sum()`.
+
+### A whole place
+
+A place's load is every model there times its weight, added up. The weights come from the stock table. In ComStock a model
+has several rows, so its weights are added up first. For the homes of Cuyahoga County:
+
+```python
+from microgrid.profiles import load_weighted_total
+from microgrid.stock import build_stock_table
+
+root = "/path/to/data"
+table = build_stock_table("resstock", "2025_release_1", "amy2018", "OH", root).table
+table = table[table["location_county"] == "39035"]
+weights = table.groupby("model_id", observed=True)["weight"].sum().to_dict()
+
+place = load_weighted_total(
+    weights, "resstock", "OH", root,
+    columns=["hourly_energy.electricity.total"],
+    leave_out=["130280", "250234", "516610"],     # refused by the download
+)
+place.data.idxmax()                    # the hour of highest demand: 1 July 19:00
+place.left_out.share_of_weight         # 0.0012: 0.12% of the homes are missing from the figures
+place.left_out.share_of_electricity    # 0.0003: with 0.03% of their electricity
+```
+
+**`leave_out` is for models that the download refused.** Without it, a model that has no profile is an error, because a total
+that silently lacks a building is wrong. Downloading it again does not help: it is refused again. The refused models of the
+places stored so far are the three above; the [runbook](../runbooks/download-hourly-profiles.md#2-download) says why.
+
+- What is left out is not in any figure, and nothing is scaled up for it. The share is in `left_out` and is the first
+  sentence of `provenance.cautions`.
+- The share of electricity comes from NREL's annual tables, so they must be in the data folder.
+- A model that has no weight in the list, or that is stored after all, cannot be left out. The error says so.
+- For commercial buildings, or a place where nothing was refused, drop `leave_out`.
 
 ## How it is stored
 

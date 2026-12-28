@@ -126,10 +126,13 @@ that:
 - each fuel's end uses add up to its total, within the sources' rounding.
 
 It also prints differences from NREL's value dictionary and weighted shares by category, for a person to judge. It ends
-with `ALL CHECKS PASSED` or `SOME CHECKS FAILED`. It does not compare with any outside figures, such as census counts
-(that is planned work).
+with `ALL CHECKS PASSED` or `SOME CHECKS FAILED`. It does not compare with any outside figures. `scripts/outside_checks.py`
+does that, against the census, utility sales and federal surveys, for DC, Maryland, Ohio, Pennsylvania and Virginia; its
+results are in the [outside checks report](../validation/s1-6-outside-checks.md).
 
 ## 5. Keep the stock table in one file
+
+Every option of this command is in [`summarise-the-stock.md`](./summarise-the-stock.md).
 
 Optional. Reading a large state takes a while (Ohio's commercial buildings: 16 seconds). The **stock table**, all rows of
 a state in the project's own terms, can be saved once and summarised later without the downloads:
@@ -157,7 +160,7 @@ In Python: `stock.save(path)` and `load_stock_table(path)`, both from `microgrid
 same figures as with `--county`, and the same kind of range, but its ends differ a little (by less than half a percent of
 the figure for the electricity and gas totals of Cuyahoga County), because other random draws are used. For homes, the
 range of a county's total in a breakdown is wider than with `--county`, because the number of homes in the county varies
-too.
+too ([why](../reference/stock-ranges.md#a-breakdown-by-place)).
 
 ## Exit codes
 

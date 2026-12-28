@@ -7,6 +7,7 @@ import io
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -14,8 +15,9 @@ import pytest
 from microgrid.datasets.manifest import MANIFEST_NAME, read_manifest, write_manifest
 from microgrid.datasets.oedi import select
 from microgrid.datasets.timeseries import recorded_parts
-from microgrid.profiles import ProfileError, load_profile, load_profiles, load_weighted_total
+from microgrid.profiles import LeftOut, ProfileError, load_profile, load_profiles, load_weighted_total
 from microgrid.profiles.__main__ import main
+from microgrid.profiles.reduce import annual_fields
 from tests.profiles import helpers as h
 from tests.test_datasets_oedi import FakeStore
 
@@ -199,11 +201,27 @@ def test_the_store_and_the_reader_say_where_a_model_was_simulated(root) -> None:
         }
     ] * 2
     text = " ".join(com.cautions)
-    assert "2 were simulated in another state than DC" in text and "2 of these models were simulated in a state" in text
+    assert "2 were simulated in another state than DC" in text
+    assert "2 of these 2 models were simulated in Central time or further west" in text
     assert all(words in text for words in ("Eastern Standard Time", "Pepco", "[verify", "1.00067"))
     res = load_profile("12", "resstock", "DC", root).provenance
     assert res.simulated[0]["weather_file_city"] == "Richmond"
     assert "Eastern Standard Time" in " ".join(res.cautions) and "Pepco" not in " ".join(res.cautions)
+
+
+@pytest.mark.parametrize(
+    ("county", "late"),
+    [("G1800970", 0), ("G1800890", 2), ("G2600450", 0), ("G2601090", 2), ("G4801410", 2), ("G9900010", None)],
+)  # Marion and Lake in Indiana, Eaton and Menominee in Michigan, El Paso in Texas, and no such county
+def test_the_caution_counts_the_models_simulated_in_another_time_zone_not_in_a_split_state(
+    store, tmp_path, county, late
+) -> None:
+    put_dictionary(tmp_path, "comstock")
+    h.put_annual(tmp_path, "comstock", "DC", IDS, county)
+    assert run(store, tmp_path, "comstock") == 0
+    text = " ".join(load_profiles(["12", "7"], "comstock", "DC", tmp_path, columns=[TOTAL]).provenance.cautions)
+    assert (f"{late} of these 2 models were simulated in Central time or further west" in text) is (late is not None)
+    assert ("It is not recorded where" in text) is (late is None)
 
 
 def test_a_store_without_records_of_the_simulation_is_read_and_filled_in_by_the_next_run(store, tmp_path) -> None:
@@ -261,3 +279,53 @@ def test_a_weighted_total_never_leaves_a_model_out(root) -> None:
         load_weighted_total({"7": 1.0, "999": 1.0}, "comstock", "DC", root)
     with pytest.raises(ProfileError, match="empty"):
         load_weighted_total({}, "comstock", "DC", root)
+
+
+# --- models that the download refused ---
+
+
+def _annual_electricity(root: Path, product: str, kwh: dict[int, float]) -> None:
+    """Put a year's electricity of each model into every annual table of the product."""
+    (name,) = annual_fields(product, h.RELEASE[product], "amy2018")["annual_energy.electricity.total"]
+    for path in (root / "oedi/2025" / h.FOLDER[product]).rglob("*_upgrade0.parquet"):
+        rows = pd.read_parquet(path)
+        h.write(path, rows.assign(**{name: rows["bldg_id"].map(kwh).astype(float)}))
+
+
+@pytest.mark.parametrize("product", ["resstock", "comstock"])
+def test_a_refused_model_can_be_left_out_by_name_and_its_share_is_reported(store, tmp_path, product) -> None:
+    put_dictionary(tmp_path, product)
+    h.put_annual(tmp_path, product, "DC", (*IDS, 999))
+    _annual_electricity(tmp_path, product, {7: 100.0, 12: 300.0, 103: 0.0, 999: 50.0})
+    assert run(store, tmp_path, product) == 0
+    weights = {"7": 2.0, "12": 1.0, "999": 1.0}
+    total = load_weighted_total(weights, product, "DC", tmp_path, columns=[TOTAL], leave_out=["999"])
+    rest = load_weighted_total({"7": 2.0, "12": 1.0}, product, "DC", tmp_path, columns=[TOTAL])
+    pd.testing.assert_frame_equal(total.data, rest.data)
+    assert (total.models, total.weight) == (2, 3.0)
+    assert total.left_out == LeftOut(("999",), pytest.approx(0.25), pytest.approx(50 / 550))
+    assert rest.left_out is None
+    first = total.provenance.cautions[0]
+    assert "999" in first and "25.000%" in first and "9.091%" in first and "Not in these figures" in first
+    assert total.provenance.cautions[1:] == rest.provenance.cautions
+
+
+def test_only_a_model_that_has_a_weight_and_no_profile_can_be_left_out(root) -> None:
+    def ask(leave_out, **weights):
+        load_weighted_total({"7": 1.0} | weights, "comstock", "DC", root, leave_out=leave_out)
+
+    with pytest.raises(ProfileError, match="55.*no weight"):
+        ask(["55"])
+    with pytest.raises(ProfileError, match="12.*is stored"):
+        ask(["12"], **{"12": 1.0})
+    with pytest.raises(ProfileError, match="list"):
+        ask("12", **{"12": 1.0})
+    with pytest.raises(ProfileError, match="empty"):
+        load_weighted_total({"999": 1.0}, "comstock", "DC", root, leave_out=["999"])
+    with pytest.raises(ProfileError, match="cannot read out.electricity.total.*annual tables"):  # needed for the share
+        ask(["999"], **{"999": 1.0})
+
+
+def test_the_error_for_a_missing_model_says_what_to_do_if_the_download_refused_it(root) -> None:
+    with pytest.raises(ProfileError, match="for model 999;.*refused.*leave_out"):
+        load_weighted_total({"7": 1.0, "999": 1.0}, "comstock", "DC", root)

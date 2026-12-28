@@ -67,6 +67,7 @@ The marks in the other tables:
 - **[warning 1]**: the figure has a known problem, or part of what it covers has. The warning of that number is in
   section 2, and again at the top of the section on homes or commercial buildings. Which figures are marked follows from
   the scope of the warning in `warnings.yaml` ([`reference-data.md`](../reference/reference-data.md), section "Warnings").
+  Energy per ft2 is often not marked where the totals are, because it can be normal while the totals are not.
 - **Energy** is electricity and gas only, except in the tables "energy by fuel" in sections 3 and 4. They give the total
   of every fuel NREL has, and NREL's own total of them all. NREL gives no energy for homes heated with wood.
 - **Homes** are counted by the census. The energy totals are for NREL's own count, which can differ by a few percent,
@@ -95,8 +96,12 @@ For a city, write `name` in `places.yaml` as NREL writes it: `Cleveland, OH`. Wh
   misspelt. The homes section then covers the whole county, and the census count is the county's too, so that like is
   compared with like. The report says so, and lists the closest names NREL has in the state. If one of them is your
   city, correct `places.yaml` and run the report again.
+- **The city's homes are in other counties than its tract list:** the name and the list belong to different cities. The
+  report is refused, and the error names the counties of both. The same goes for a place of counties that has the name of
+  a city elsewhere. A city that spans two counties is fine; if the list has tracts in only one of them, there is a
+  CAUTION that names the other. Two cities in the *same* county are not told apart, so check the list yourself.
 
-In the first and last cases the word CAUTION is in sections 1, 2, 3 and 5.
+Every CAUTION is in sections 1, 2, 3 and 5.
 
 ## For programmers
 

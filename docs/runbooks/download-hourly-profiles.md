@@ -72,7 +72,8 @@ The models of four places, measured on 27 December 2026 with `--workers 16`, two
 | Cuyahoga County | 2,534 models, 17.1 GB, 6.5 minutes, 392 MB kept | 1,655 models, 3.0 GB, 3 minutes, 246 MB kept |
 
 Three homes of Cuyahoga County were refused (130280, 250234 and 516610): their refrigerators dip 1.05 to 1.42 kWh a year
-below zero. They are 0.03% of its homes' electricity.
+below zero. They are 0.12% of its homes and 0.03% of their electricity. To add up the county's homes without them, see
+[A whole place](../reference/hourly-profiles.md#a-whole-place).
 
 At home the connection decides: at 100 Mbit/s the same files take about 11 and 4 minutes.
 
@@ -134,4 +135,5 @@ For ComStock use `comstock_amy2018_release_3`. The address, size and checksum of
 | `the store has replaced the files of ...` | NREL has published new files. Move the state's folder away and start again, so old and new are not mixed. |
 | `the annual tables of ... are not under ...` | Download the annual tables first. |
 | `... is not in Eastern Standard Time` | The daylight in the file says it is on another clock than NREL states. Do not work around it: find out which clock, see "The clock" in the [reference page](../reference/hourly-profiles.md#the-clock). |
+| `no hourly profile of ... for model ...` | The model was not downloaded, or the download refused it. If it was refused, leave it out by name: [A whole place](../reference/hourly-profiles.md#a-whole-place). |
 | `negative consumption, more than ...` or `do not add up` | The file is odd. The model is left out. Look at the raw file before changing any limit. |

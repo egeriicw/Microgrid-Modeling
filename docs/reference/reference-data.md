@@ -145,7 +145,12 @@ are refused.
   with these words first, so `Grove City` stays Grove City
 
 Anything else, such as a misspelling, is no match (`None`). `close_place_names` then lists names that look alike, for a
-message. A name that fits two of NREL's is an error.
+message. If the county was written too (`Cleveland, Cuyahoga County, OH`), the city beside it comes first in that list. A
+name that fits two of NREL's is an error.
+
+**The name and the area must belong together.** The stock report refuses a place if none of the homes NREL has under its
+name are in the counties of its tract list, or in the `counties` given. If you mean a county that shares its name with a city
+elsewhere, write `Cumberland County, MD`, not `Cumberland, MD`. This does not catch two cities in the same county.
 
 **The tract list** is a CSV file with one row per tract code. Other columns are allowed and not used.
 
@@ -199,7 +204,12 @@ To add a warning, add an entry to `src/microgrid/reference/warnings.yaml`:
 
 ```yaml
   - id: comstock-va-richmond-building-count
-    scope: {product: comstock, state: VA, county: "51760", measure: [weight, floor_area]}
+    scope:
+      product: comstock
+      state: VA
+      county: "51760"
+      measure: [weight, floor_area, annual_energy]
+      ratios: [per_building]
     text: >-
       What is wrong, in words a non-expert can follow.
     evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
@@ -213,6 +223,7 @@ To add a warning, add an entry to `src/microgrid/reference/warnings.yaml`:
 | `scope: county` | Optional. Five digits, in quotes |
 | `scope: building_use` | Optional. A value of `building_use` in the [ontology](./ontology.md), such as `health_care` |
 | `scope: measure` | Optional. The figure affected: `weight` (the count of buildings or homes), `floor_area`, `annual_energy`, or one energy figure such as `annual_energy.electricity.total`. One of these, or a list of them |
+| `scope: ratios` | Optional. Whether ratios are doubtful too, or totals only. See [below](#totals-only-or-ratios-too) |
 | `text` | The warning shown to the reader. Say only what the evidence supports |
 | `evidence` | The document in this repository, and the heading of the section that shows it |
 | `added` | The date |
@@ -227,6 +238,36 @@ any part of what it covers or is worked out from:
 - a share is also worked out from the total of all groups
 - a total, or a group in a table by something else than building use, can include the building use the warning names
 
-A warning without `measure` marks every figure of the product. `warning.touches(building_use, measure)` answers this for
-one measure. `health_care` covers outpatient clinics as well as hospitals, so the Pennsylvania hospital warning also
-appears on figures for clinics.
+A warning without `measure` marks every figure of the product, unless `ratios` limits it.
+`warning.touches(building_use, measure, ratio)` answers this for one measure. `health_care` covers outpatient clinics as
+well as hospitals, so the Pennsylvania hospital warning also appears on figures for clinics.
+
+### Totals only, or ratios too
+
+A total can be wrong while a ratio is right. If a place has twice the floor area it should have, its energy is twice too
+high as well, but energy per square foot is normal. So a warning says which it is about:
+
+| `ratios` | What is marked |
+|---|---|
+| `none` | Totals only: counts, totals, and shares of them |
+| `[per_floor_area]` | Totals, and energy per square foot |
+| `[per_building]` | Totals, and averages per building or per home |
+| `[per_floor_area, per_building]`, or left out | Totals and both |
+
+**One exception, for a warning with a `building_use`.** If there is too much of one kind of building, the ratio of a group
+that mixes it with others is shifted, even where the ratio of that kind is right. So such a ratio is marked whatever `ratios`
+says.
+
+**ComStock's floor area and energy go together.** Its energy is floor area times energy per square foot. A warning that
+doubts floor area should name `annual_energy` too, unless the evidence says that the energy is right.
+
+What the shipped warnings say, and why (sections are those of the outside checks report):
+
+| Warning | `ratios` | Evidence |
+|---|---|---|
+| Richmond | `[per_building]` | Floor area per resident is the highest of 148 counties. Energy per square foot is normal: 14.3 kWh, against 14.9 in Virginia (sections 6 and 7). The building count is distorted, so averages per building are doubtful |
+| Pennsylvania hospitals | `none` | There is too much hospital floor area (section 8). Nothing doubts the energy per square foot of hospitals. By the exception, energy per square foot is marked for all buildings together and for groups by age, fuel or heating system, but not in the health care row |
+| Maryland | `none` | "Maryland's low commercial total does not come from low energy per square foot" (section 7). That was compared for electricity, not for gas |
+
+**When you add a warning, decide this from the evidence.** Leave `ratios` out only if the evidence doubts the ratios, or does
+not say.

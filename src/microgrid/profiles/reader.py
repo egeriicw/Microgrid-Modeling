@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +15,17 @@ import pyarrow.parquet as pq
 from microgrid.datasets.catalog import CatalogError
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
 from microgrid.datasets.timeseries import Part, Source, check_part, recorded_facts, recorded_parts, recorded_state
-from microgrid.profiles.clock import STATES, TIME_CONVENTION, hour_starts, state_of_county, weather_year
+from microgrid.profiles.clock import (
+    TIME_CONVENTION,
+    hour_starts,
+    simulated_in_eastern_time,
+    state_of_county,
+    weather_year,
+)
 from microgrid.profiles.concepts import basis, definitions, energy_unit, units
 from microgrid.profiles.errors import ProfileError
-from microgrid.profiles.places import COUNTY_FIELD
-from microgrid.profiles.reduce import HOUR, MODEL, kept_columns
+from microgrid.profiles.places import COUNTY_FIELD, read_annual_figure
+from microgrid.profiles.reduce import HOUR, MODEL, annual_fields, kept_columns
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,15 @@ class HourlyProfiles:
 
 
 @dataclass(frozen=True)
+class LeftOut:
+    """Models that were asked for and have no profile, because the download refused them."""
+
+    models: tuple[str, ...]
+    share_of_weight: float  # of all models asked for, these included
+    share_of_electricity: float  # of the year's electricity by NREL's annual table, each model times its weight
+
+
+@dataclass(frozen=True)
 class HourlyTotal:
     """Many models added up, each multiplied by its weight. ``data`` is as in ``HourlyProfile``."""
 
@@ -69,8 +84,9 @@ class HourlyTotal:
     units: dict[str, str]
     definitions: dict[str, str]  # of one model's figure; here, each is multiplied by its weight and added up
     models: int
-    weight: float  # the sum of the weights: dwelling units (ResStock) or buildings (ComStock)
+    weight: float  # the sum of their weights: dwelling units (ResStock) or buildings (ComStock)
     provenance: ProfileProvenance
+    left_out: LeftOut | None = None  # not in any figure here, nor in ``models`` and ``weight``
 
 
 def load_profile(
@@ -127,15 +143,21 @@ def load_weighted_total(
     columns: Sequence[str] | None = None,
     release: str | None = None,
     weather: str = "amy2018",
+    leave_out: Sequence[str] = (),
 ) -> HourlyTotal:
     """Hourly energy in kWh of all models in ``weights`` (model id -> weight) together, for example of one place.
 
     The weights are the caller's, usually from the stock table. A ComStock model has several rows there: add up its
     weights first. Memory use does not grow with the number of models.
+
+    A model without a profile is an error. If the download refused it, name it in ``leave_out``: the total is then of
+    the others, and ``left_out`` says what share is missing. That needs the state's annual tables.
     """
     root = Path(data_root)
     factor = {m: _weight(m, w) for m, w in dict(weights).items()}
     try:
+        left_out = _leave_out(leave_out, factor, _selection(product, release, weather, state), root)
+        factor = {m: w for m, w in factor.items() if left_out is None or m not in left_out.models}
         ask = _find(list(factor), product, state, root, columns, release, weather)
         total = {c: np.zeros(len(ask.hours)) for c in ask.columns}
         for part, rows in ask.parts:
@@ -148,14 +170,49 @@ def load_weighted_total(
         raise ProfileError(str(exc)) from exc
     data = pd.DataFrame(total, index=pd.DatetimeIndex(ask.hours, name=HOUR))
     weight = float(sum(factor.values()))
+    provenance = ask.provenance
+    if left_out is not None:
+        caution = (
+            f"Not in these figures, because they have no hourly profile: models {', '.join(left_out.models)}, with "
+            f"{left_out.share_of_weight:.3%} of the weight and {left_out.share_of_electricity:.3%} of the year's "
+            "electricity of all models asked for. Nothing was scaled up for them."
+        )
+        provenance = replace(provenance, cautions=(caution, *provenance.cautions))
     return HourlyTotal(
         data,
         units(ask.columns, product),
         definitions(ask.columns, product),
         len(ask.models),
         weight,
-        ask.provenance,
+        provenance,
+        left_out,
     )
+
+
+def _leave_out(models: Sequence[str], factor: Mapping[str, float], sel: Selection, root: Path) -> LeftOut | None:
+    """What leaving these models out takes away. Refused unless each has a weight and no profile."""
+    if isinstance(models, str):
+        raise ProfileError(f"give a list of model ids to leave out, not {models!r}")
+    if not models:
+        return None
+    out = tuple(dict.fromkeys(models))
+    if unknown := [m for m in out if m not in factor]:
+        raise ProfileError(f"model {_some(unknown)} cannot be left out: it has no weight here")
+    stored = {s.model_id for part in recorded_parts(sel, root) for s in part.sources}
+    if here := [m for m in out if m in stored]:
+        raise ProfileError(f"model {_some(here)} is stored, so there is no reason to leave it out")
+    if len(out) == len(factor):
+        raise ProfileError("nothing is left: the list of models is empty without those left out")
+    (field,) = annual_fields(sel.product, sel.release, sel.weather)["annual_energy.electricity.total"]
+    electricity = read_annual_figure(sel, root, field)
+    if absent := [m for m in factor if m not in electricity]:
+        raise ProfileError(f"the annual tables of {_name(sel)} under {root} do not have model {_some(absent)}")
+
+    def share(of: Mapping[str, float]) -> float:
+        whole = sum(of.values())
+        return sum(of[m] for m in out) / whole if whole else 0.0
+
+    return LeftOut(out, share(factor), share({m: w * electricity[m] for m, w in factor.items()}))
 
 
 def _weight(model: str, weight: Any) -> float:
@@ -226,13 +283,17 @@ def _cautions(sel: Selection, simulated: tuple[Mapping[str, Any], ...]) -> tuple
     )
     if sel.product != "comstock":
         return (clock,)
-    states = [state_of_county(str(f.get(COUNTY_FIELD, ""))) for f in simulated]
+    counties = [str(f.get(COUNTY_FIELD, "")) for f in simulated]
+    states = [state_of_county(c) for c in counties]
     known = [s for s in states if s is not None]
     if known:
-        elsewhere, outside = sum(s != sel.state for s in known), sum(not STATES[s].eastern for s in known)
+        elsewhere, late = (
+            sum(s != sel.state for s in known),
+            sum(simulated_in_eastern_time(c) is False for c in counties),
+        )
         lent = f"Of these {len(states)} models, {elsewhere} were simulated in another state than {sel.state}"
         lent += f" ({len(states) - len(known)} have no record of it)" if len(known) < len(states) else ""
-        clock += f" {outside} of these models were simulated in a state that is not wholly on Eastern time."
+        clock += f" {late} of these {len(states)} models were simulated in Central time or further west."
     else:
         lent = "It is not recorded where these models were simulated; many were in other states"
     return (
@@ -317,6 +378,12 @@ def _check_models(model_ids: Sequence[str] | None, here: dict[str, tuple[Part, i
         raise ProfileError("a model id is given twice")
     absent = [m for m in wanted if m not in here]
     if absent:
-        some = ", ".join(map(str, absent[:5])) + (f" and {len(absent) - 5} more" if len(absent) > 5 else "")
-        raise ProfileError(f"no hourly profile of {_name(sel)} for model {some}; {_how(sel)}")
+        raise ProfileError(
+            f"no hourly profile of {_name(sel)} for model {_some(absent)}; {_how(sel)}. If that refused a model, it "
+            "will again: load_weighted_total can leave it out by name (leave_out) and report its share"
+        )
     return wanted
+
+
+def _some(models: Sequence[str]) -> str:
+    return ", ".join(map(str, models[:5])) + (f" and {len(models) - 5} more" if len(models) > 5 else "")

@@ -12,6 +12,7 @@ from typing import Any
 
 import pandas as pd
 
+from microgrid.reference.data_warnings import PER_BUILDING, PER_FLOOR_AREA
 from microgrid.stock import Summary
 from microgrid.stock.output import fixed_by_allocation, no_range_reason, too_narrow_reason
 from microgrid.stock.summary import SAMPLING_ONLY, SHARES
@@ -90,6 +91,11 @@ def measures_behind(figure: str, measure: str | None) -> set[str]:
     assert measure is not None
     own = "annual_energy" if measure.startswith("annual_energy.all_fuels.") else measure  # the sum of every fuel
     return {own} | {"mean": {"weight"}, "per_floor_area": {"floor_area"}}.get(figure, set())
+
+
+def ratio_of(figure: str) -> str | None:
+    """Which ratio a figure is, as the register of data warnings names them; None if it is not one."""
+    return {"mean": PER_BUILDING, "per_floor_area": PER_FLOOR_AREA}.get(figure)
 
 
 def mark_warnings(cell: dict[str, Any], numbers: Sequence[int]) -> dict[str, Any]:

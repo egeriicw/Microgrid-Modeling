@@ -36,8 +36,7 @@ class Place:
 
 def read_places(sel: Selection, root: Path) -> dict[str, Place]:
     """Model id -> where it was simulated, for all models of the state's annual tables."""
-    folder = Path(root) / state_folder(sel)
-    files = [p for p in sorted(folder.rglob("*.parquet")) if sel.baseline_pattern.fullmatch(_below(p, folder))]
+    files = _annual_files(sel, Path(root))
     if not files:
         raise ProfileError(
             f"the annual tables of {sel} are not under {root}; they say where each model was simulated. Download them "
@@ -67,6 +66,26 @@ def read_places(sel: Selection, root: Path) -> dict[str, Place]:
             state = state_of_county(facts[COUNTY_FIELD])
             places[str(model)] = Place(facts, STATES[state].longitude if state else None)
     return places
+
+
+def read_annual_figure(sel: Selection, root: Path, field: str) -> dict[str, float]:
+    """Model id -> NREL's figure for the year in ``field``, for all models of the state's annual tables."""
+    figures: dict[str, float] = {}
+    try:
+        for path in _annual_files(sel, Path(root)):
+            table = pq.read_table(path, columns=["bldg_id", field])
+            models, values = table["bldg_id"].to_pylist(), table[field].to_pylist()
+            for model, value in zip(models, values, strict=True):
+                if figures.setdefault(str(model), value) != value:
+                    raise ProfileError(f"the annual tables of {sel} give model {model} two figures of {field}")
+    except (pa.ArrowException, KeyError, OSError) as exc:
+        raise ProfileError(f"cannot read {field} in the annual tables of {sel}: {exc}") from exc
+    return figures
+
+
+def _annual_files(sel: Selection, root: Path) -> list[Path]:
+    folder = root / state_folder(sel)
+    return [p for p in sorted(folder.rglob("*.parquet")) if sel.baseline_pattern.fullmatch(_below(p, folder))]
 
 
 def _below(path: Path, folder: Path) -> str:
