@@ -60,13 +60,18 @@ def _cell(cell: Cell) -> str:
     return f'<td class="figure">{figure(cell)}</td>' if isinstance(cell, dict) else f"<td>{figure(cell)}</td>"
 
 
-def table(title: str, columns: Sequence[str], rows: Sequence[Sequence[Cell]], *, caption: bool = True) -> str:
-    """A table that scrolls sideways in its own box where the screen is too narrow."""
+def table(
+    title: str, columns: Sequence[str], rows: Sequence[Sequence[Cell]], *, caption: bool = True, warned: str = ""
+) -> str:
+    """A table that scrolls sideways in its own box where the screen is too narrow. ``warned``: which columns are under
+    a data warning, with its mark, where the title is not shown."""
     head = "".join(f'<th scope="col">{escape(c)}</th>' if c else "<td></td>" for c in columns)
     body = "".join(
         f'<tr><th scope="row">{figure(row[0])}</th>' + "".join(map(_cell, row[1:])) + "</tr>" for row in rows
     )
     named = f"<caption>{escape(title)}</caption>" if caption else ""
+    if warned:
+        named = f'<caption class="warned">{figure(warned)}</caption>'
     return (
         f'<div class="scroll" role="region" tabindex="0" aria-label="{escape(title)}"><table>{named}'
         f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"

@@ -5,7 +5,8 @@ The words of the report are shown as they are. The texts written here are about 
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+import re
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from html import escape
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import pandas as pd
 
 from microgrid.reports import wording
-from microgrid.reports.figures import round_together
+from microgrid.reports.figures import round_together, warning_words
 from microgrid.reports.site import charts, html
 from microgrid.reports.site.charts import Line
 from microgrid.reports.site.hourly import MONTHS, HourlyLoad, NoHourly
@@ -28,10 +29,13 @@ MONTH_NAMES = (
     "January February March April May June July August September October November December".split()
 )  # not from the locale
 DAY_NAMES = "Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
-ALWAYS_DAYLIGHT_TIME = range(4, 11)  # months that are wholly on daylight time in the United States, in any year
-# Below this many home models, the hourly page says that single models show in the curve. A reading aid, no statistic.
-FEW_HOME_MODELS = 500
+STANDARD, WALL = "Etc/GMT+5", "America/New_York"  # the clock of the hourly data, and the one people live by
+REVIEW = "docs/validation/s1-10-viewer-review.md"
 HOURS_SHOWN = (1, 10, 50, 100, 250, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 8760)
+# How the report says that NREL's totals differ from utility sales, without its last sentence, which is about one state.
+GAP, _, _LAST = wording.GAP_CHECKED.partition(" The ratios for {state}")
+if not _LAST:
+    raise AssertionError("the report's words on utility sales are not as this site expects them")
 
 SITE_WORDS = (
     "Range: how far a figure could move if NREL had simulated other buildings. It is not the accuracy of the figure.",
@@ -48,23 +52,40 @@ HOURLY_ARITHMETIC = (
     "how far they could move. They are shown with three digits, as the table of utility sales is."
 )
 HOURLY_CLOCK = (
-    "The clock is Eastern Standard Time all year. From March to November the clocks on the wall are an hour later: "
-    "17:00 in July on these charts is 6 p.m."
+    "The clock is Eastern Standard Time all year. From 11 March to 4 November 2018 the clocks on the wall are an hour "
+    "later: 17:00 in July on these charts is 6 p.m."
 )
 HOURLY_WEEK = "Weekdays are Monday to Friday, public holidays included. Weekend days are Saturday and Sunday."
 HOURLY_SOLAR = "The figures are all the electricity used, before anything that solar panels supply."
 HOURLY_MODELS = (
-    "In this place, {homes:,} home models stand for {homes_weight:,.0f} homes, and {commercial:,} commercial models "
-    "for about {commercial_weight} buildings. All the homes that one model stands for are taken to use electricity in "
-    "the same hours. Real homes do not, so the real peak of homes is probably lower and the curve smoother."
+    "In this place, {homes:,} home models stand for {homes_weight:,.0f} homes{homes_mark}, and {commercial:,} "
+    "commercial models for about {commercial_weight} buildings{commercial_mark}."
 )
-HOURLY_FEW = (
-    "SMALL NUMBER OF MODELS: only {homes:,} home models are behind the curve for homes. Single models show in it. Do "
-    "not rely on the height of the peak of homes, or on its hour."
+HOURLY_SAME_HOURS = (
+    "All the homes that one model stands for are taken to use electricity in the same hours. Real homes do not. That "
+    "tends to make the peak of homes here too high, probably not by much: in a rough check, halving the number of "
+    f"models raised that peak by only 0.1% to 1.1% ({REVIEW}). This is a statement of this site, not of NREL."
+)
+# The three cautions that change how the highest hour is read. The same in every place.
+HOURLY_EARLY = (
+    "Commercial load peaks too early in the day here: by about 2.5 hours on the hottest days, against meters in NREL's "
+    "2022 comparison with Pepco in DC (from an earlier release; not confirmed for this one). So a highest hour "
+    "on a summer day may really come later."
+)
+HOURLY_NOT_ALL = f"This is not all the electricity of the place. {wording.COMSTOCK_COVERAGE} {GAP}"
+HOURLY_NO_RANGE = (
+    "No range has been worked out for the hourly figures. The hour and the size of a peak can move if NREL had "
+    "simulated other buildings. In a rough check, which drew each place's models again many times, the commercial "
+    "peaks of DC and Philadelphia moved by about 11%, and the peak of homes in Cuyahoga County kept its hour in "
+    f"only 48% of the draws ({REVIEW})."
+)
+NOT_THE_SUM = (
+    "Together is not the sum of the two rows above it, because homes and commercial buildings have their highest hours "
+    "at different times."
 )
 HOURLY_LEFT_OUT = (
     "{models:,} of the {of:,} {kind} models have no hourly data, so they are left out. They have {share}% of the "
-    "electricity of {what} in the report. The charts are too low by about that much."
+    "electricity of {what} in the report{mark}. The charts are too low by about that much."
 )
 
 
@@ -91,7 +112,7 @@ class Page:
 def home(pages: Sequence[Page]) -> str:
     cards = "".join(_card(p) for p in pages)
     marks = _section_two(pages[0].data).marks
-    first = [wording.WHAT_THE_NUMBERS_ARE, wording.WHAT_A_RANGE_MEANS, wording._GAP]
+    first = [wording.WHAT_THE_NUMBERS_ARE, wording.WHAT_A_RANGE_MEANS, GAP]
     main = (
         "<h1>Stage 1 results: homes and commercial buildings, and the energy they use</h1>"
         '<section class="box read" aria-labelledby="read"><h2 id="read">Read this first</h2>'
@@ -278,14 +299,57 @@ def _day(when: pd.Timestamp) -> str:
     return f"{DAY_NAMES[when.day_of_week]} {when.day} {MONTH_NAMES[when.month - 1]} {when.year}"
 
 
-def _on_the_wall(when: pd.Timestamp) -> str:
-    if when.month in ALWAYS_DAYLIGHT_TIME:
-        return f" ({_hour((when.hour + 1) % 24)} on the wall, daylight time)"
-    return ""
+def on_the_wall(when: pd.Timestamp) -> str:
+    """The time on the clocks of the eastern United States, where daylight saving moves them."""
+    wall = when.tz_localize(STANDARD).tz_convert(WALL)
+    if wall.hour == when.hour:
+        return ""
+    return f" ({_hour(wall.hour)} on the wall{'' if wall.day == when.day else ' the next day'}, daylight time)"
 
 
-def _load_lines(table: pd.DataFrame) -> list[Line]:
-    return [Line(SHOWN[c], c, list(map(float, table[c])), [_mw(v) for v in table[c]]) for c in SHOWN]
+def for_readers(said: str) -> str:
+    """A caution of the data without the project's notes to itself, such as [verify for this one]."""
+    said = re.sub(
+        r"(, )?made with an earlier release \[verify[^\]]*\]",
+        r"\1from an earlier release; not confirmed for this one",
+        said,
+    )
+    return re.sub(r"\[verify[^\]]*\]", "(not confirmed)", said)
+
+
+def _warnings_on(data: dict[str, Any], part: str, figure: str, measure: str | None = None) -> list[int]:
+    """The numbers of the data warnings on a figure of the whole place, as the report marks it."""
+    wanted = (part, None, None, figure, measure)
+    for section in data["sections"]:
+        for b in section["blocks"]:
+            for cell in (c for row in b.get("rows", ()) for c in row if isinstance(c, dict)):
+                if tuple(cell["source"].get(k) for k in ("part", "by", "group", "figure", "measure")) == wanted:
+                    return list(cell.get("data_warnings", ()))
+    raise AssertionError(f"the report has no {figure} of {measure} for {part}")
+
+
+def warned_hours(data: dict[str, Any]) -> dict[str, list[int]]:
+    """The warnings on the annual electricity that the hours of each column add up to."""
+    found = {part: _warnings_on(data, part, "total", ELECTRICITY) for part in ("homes", "commercial")}
+    return found | {"together": sorted({*found["homes"], *found["commercial"]})}
+
+
+def _mark(numbers: Sequence[int]) -> str:
+    return f" [{warning_words(numbers)}]" if numbers else ""
+
+
+def _load_lines(table: pd.DataFrame, marks: Mapping[str, str]) -> list[Line]:
+    return [Line(SHOWN[c], c, list(map(float, table[c])), [_mw(v) for v in table[c]], marks[c]) for c in SHOWN]
+
+
+def why_not_the_sum(load: HourlyLoad) -> str:
+    return NOT_THE_SUM if load.peak("homes")[0] != load.peak("commercial")[0] else ""
+
+
+def first_cautions() -> str:
+    """Those that change how the highest hour is read, to stand right under it."""
+    items = "".join(f"<li>{escape(x)}</li>" for x in (HOURLY_EARLY, HOURLY_NOT_ALL, HOURLY_NO_RANGE))
+    return f'<div class="box warnings first"><h3>Before you use this figure</h3><ul>{items}</ul></div>'
 
 
 def _hourly(page: Page, others: Sequence[Page]) -> str:
@@ -301,32 +365,43 @@ def _hourly(page: Page, others: Sequence[Page]) -> str:
         ]
         see = f" The page of {' and '.join(links)} has the hourly charts of the whole county." if links else ""
         return f'{title}<p class="box">{escape(load.reason)}{see}</p>'
+    warned = warned_hours(page.data)
+    marks = {c: _mark(numbers) for c, numbers in warned.items()}
     peaks = []
     for c, name in SHOWN.items():
         when, value = load.peak(c)
-        peaks.append([name, _mw(value), _day(when), _hour(when.hour) + _on_the_wall(when)])
+        peaks.append([name, _mw(value) + marks[c], _day(when), _hour(when.hour) + on_the_wall(when)])
     when, value = load.peak("together")
     said = (
-        f'<p class="lead">Homes and commercial buildings together use the most electricity on <strong>{_day(when)}'
-        f"</strong>, in the hour that begins at <strong>{_hour(when.hour)}</strong> Eastern Standard Time"
-        f"{_on_the_wall(when)}: <strong>{_mw(value)} MW</strong>.</p>"
+        '<p class="lead">In NREL\'s models, homes and commercial buildings together use the most electricity on '
+        f"<strong>{_day(when)}</strong>, in the hour that begins at <strong>{_hour(when.hour)}</strong> Eastern "
+        f"Standard Time{on_the_wall(when)}: <strong>{html.figure(f'{_mw(value)} MW{marks["together"]}')}</strong>.</p>"
     )
     table = html.table(
         "The highest hour of the year",
         ["", "Load, MW", "Day", "Hour that begins at, Eastern Standard Time"],
         peaks,
     )
-    cautions = _hourly_cautions(load)
-    inside = "".join(_hourly_charts(load))
-    note = f'<p class="note">{escape(HOURLY_ARITHMETIC)}</p>'
-    first, then = f"<div>{said}{table}{note}</div>", f'<div class="charts">{inside}</div>'
-    return f'{title}<div class="beside-grid">{first}{cautions}{then}</div>'
+    notes = "".join(f'<p class="note">{escape(t)}</p>' for t in (why_not_the_sum(load), HOURLY_ARITHMETIC) if t)
+    counted = {
+        "homes": _warnings_on(page.data, "census", "nrel_count"),
+        "commercial": _warnings_on(page.data, "commercial", "count"),
+    }
+    cautions = hourly_cautions(load, warned, counted, _section_two(page.data).warnings)
+    first = f"<div>{said}{first_cautions()}{table}{notes}</div>"
+    then = f'<div class="charts">{"".join(_hourly_charts(load, marks))}</div>'
+    # The cautions come first in the file, so that a phone and a screen reader have them before the figures.
+    return f'{title}<div class="hourly-grid">{cautions}<div class="beside-grid">{first}{then}</div></div>'
 
 
-def _hourly_cautions(load: HourlyLoad) -> str:
+def hourly_cautions(
+    load: HourlyLoad, warned: Mapping[str, list[int]], counted: Mapping[str, list[int]], warnings: Sequence[str]
+) -> str:
+    """The box beside the charts. ``warned``: the numbers of the data warnings on each column of the load, ``counted``:
+    those on the number of homes and of buildings, ``warnings``: the texts of all, the first being number 1."""
     values: dict[str, Any] = dict(load.models) | {f"{part}_weight": w for part, w in load.weight.items()}
     values["commercial_weight"] = round_together(load.weight["commercial"], digits=2)[0]  # it has a wide range
-    few = [HOURLY_FEW.format(**values)] if load.models["homes"] < FEW_HOME_MODELS else []
+    values |= {f"{part}_mark": _mark(numbers) for part, numbers in counted.items()}
     gaps = [
         HOURLY_LEFT_OUT.format(
             models=gap.models,
@@ -334,51 +409,64 @@ def _hourly_cautions(load: HourlyLoad) -> str:
             kind="home" if part == "homes" else "commercial",
             what=SHOWN[part].lower(),
             share=round_together(100 * gap.share, digits=2)[0],
+            mark=_mark(warned[part]),
         )
         for part, gap in load.left_out.items()
     ]
-    all_of_it = [*few, *gaps, HOURLY_CLOCK, HOURLY_MODELS.format(**values), HOURLY_SOLAR, HOURLY_WEEK]
-    groups = [("About these charts", all_of_it)]
-    groups += [(f"{SHOWN[part]}: cautions that come with the data", list(said)) for part, said in load.cautions.items()]
+    numbers = sorted({n for some in (*warned.values(), *counted.values()) for n in some})
+    groups = [("Warnings about the data under these figures", [warnings[n - 1] for n in numbers])] if numbers else []
+    all_of_it = [*gaps, HOURLY_CLOCK, HOURLY_MODELS.format(**values), HOURLY_SAME_HOURS, HOURLY_SOLAR, HOURLY_WEEK]
+    groups.append(("About these charts", all_of_it))
+    groups += [
+        (f"{SHOWN[part]}: cautions that come with the data", [for_readers(x) for x in said])
+        for part, said in load.cautions.items()
+    ]
     inside = "".join(
-        f"<h4>{escape(name)}</h4><ul>{''.join(f'<li>{escape(x)}</li>' for x in items)}</ul>" for name, items in groups
+        f"<h4>{escape(name)}</h4><ul>{''.join(f'<li>{html.figure(x)}</li>' for x in items)}</ul>"
+        for name, items in groups
     )
     label = 'aria-label="Be careful with the hourly figures"'
     return f'<aside class="box warnings" {label}><h3>Be careful with these</h3>{inside}</aside>'
 
 
-def _hourly_charts(load: HourlyLoad) -> Iterator[str]:
+def _hourly_charts(load: HourlyLoad, warned: Mapping[str, str]) -> Iterator[str]:
     hours, marks = [_hour(h) for h in range(24)], (0, 6, 12, 18, 23)
     axis, clock = "MW", "Hour that begins at, Eastern Standard Time"
     day = load.peak_day()
     title = f"The day with the highest hour: {_day(load.peak('together')[0])}"
-    yield charts.lines(title, axis, clock, _load_lines(day), hours, marks, row_names="Hour begins", wide=True)
+    yield charts.lines(title, axis, clock, _load_lines(day, warned), hours, marks, row_names="Hour begins", wide=True)
     days = [(month, weekend, load.average_day(month, weekend)) for month in MONTHS for weekend in (False, True)]
     top = max(float(table["together"].max()) for _, _, table in days)
     for month, weekend, table in days:
         title = f"Average {'weekend day' if weekend else 'weekday'} in {MONTH_NAMES[month - 1]}"
-        yield charts.lines(title, axis, clock, _load_lines(table), hours, marks, top=top, row_names="Hour begins")
+        lines = _load_lines(table, warned)
+        yield charts.lines(title, axis, clock, lines, hours, marks, top=top, row_names="Hour begins")
     months = load.months()
-    each = {c: Line(SHOWN[c], c, list(map(float, months[c])), [round_together(v)[0] for v in months[c]]) for c in SHOWN}
+    each = {
+        c: Line(SHOWN[c], c, list(map(float, months[c])), [round_together(v)[0] for v in months[c]], warned[c])
+        for c in SHOWN
+    }
     names = [MONTH_NAMES[int(m) - 1] for m in months.index]
     stack = [each["homes"], each["commercial"]]
     yield charts.columns("Electricity in each month", "GWh", stack, names, each["together"])
-    yield _duration(load)
+    yield _duration(load, warned)
 
 
-def _duration(load: HourlyLoad) -> str:
+def _duration(load: HourlyLoad, warned: Mapping[str, str]) -> str:
     ordered = load.duration()
     n = len(ordered)
     drawn = ordered.loc[sorted({*range(1, n + 1, 20), n})]
     at = [(int(rank) - 1) / (n - 1) for rank in drawn.index]
     labels = [f"{int(rank) - 1:,}" for rank in drawn.index]
     ranks = [h for h in HOURS_SHOWN if h <= n]
+    lines = _load_lines(drawn, warned)
     names = ["Hours with at least this load", *SHOWN.values()]
     data = html.table(
         "Load-duration curve, MW",
         names,
         [[f"{h:,}", *(_mw(float(ordered.loc[h, c])) for c in SHOWN)] for h in ranks],  # type: ignore[arg-type]
         caption=False,
+        warned=charts.warned(lines),
     )
     marks = [i for i, rank in enumerate(drawn.index) if (int(rank) - 1) % 2000 == 0]
     note = (
@@ -386,7 +474,6 @@ def _duration(load: HourlyLoad) -> str:
         "and commercial buildings do not add up to the line of both together."
     )
     title = "Load-duration curve: the hours of the year, highest load first"
-    lines = _load_lines(drawn)
     return charts.lines(title, "MW", "Hours of the year", lines, labels, marks, places=at, data=data, note=note)
 
 
@@ -433,7 +520,8 @@ def method(pages: Sequence[Page]) -> str:
         rows += f'<tr><th scope="row"><a href="{p.file}#section-7">{escape(p.name)}</a></th>'
         rows += "".join(f"<td>{escape(c)}</td>" for c in cells) + "</tr>"
     files = "".join(f"<li>{escape(p.name)}: {_downloads(p)}.</li>" for p in pages)
-    said = "".join(f"<p>{escape(t)}</p>" for t in (HOURLY_ARITHMETIC, HOURLY_CLOCK, HOURLY_WEEK, HOURLY_SOLAR))
+    hourly = (HOURLY_ARITHMETIC, HOURLY_NO_RANGE, HOURLY_CLOCK, HOURLY_WEEK, HOURLY_SOLAR)
+    said = "".join(f"<p>{escape(t)}</p>" for t in hourly)
     first = pages[0].data
     main = (
         "<h1>Method and sources</h1><h2>The annual figures</h2>"
@@ -466,7 +554,8 @@ def _key(marks: Sequence[str], words: Sequence[str]) -> str:
         term, _, meaning = word.partition(": ")
         terms += f"<dt>{escape(term)}</dt><dd>{escape(meaning)}</dd>"
     return (
-        f'<details class="box key-box"><summary>What the marks in the tables mean</summary><ul>{items}</ul></details>'
+        f'<details class="box key-box" open><summary>What the marks in the tables mean</summary>'
+        f"<ul>{items}</ul></details>"
         f'<details class="box key-box"><summary>Words used</summary><dl>{terms}</dl></details>'
     )
 

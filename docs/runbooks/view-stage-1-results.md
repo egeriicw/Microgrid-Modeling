@@ -29,10 +29,11 @@ It prints a line for each place as it goes. Allow about half a minute for a plac
 | `--all-places` | Every place in that file. Give this or `--place` |
 | `--state` | One or more two-letter codes, for whole states. Can be added to either |
 | `--census-vintage` | The five years of the census survey that homes are counted by |
-| `--out` | The folder to write. It must be new or empty, and cannot be inside the data folder |
+| `--out` | The folder to write. It must be new or empty, and cannot be inside the data folder. A folder inside a git repository, such as this project's, is refused |
+| `--allow-in-repository` | Accept a folder inside a git repository after all. One in which git tracks files is still refused |
 | `--data-root` | The data folder. You can set `MICROGRID_DATA_DIR` instead |
 | `--seed` | The starting number for the random draws behind the ranges |
-| `--force` | Replace an earlier site in that folder. Files that the site did not make are left alone |
+| `--force` | Replace an earlier site in that folder. Files that the site did not make are left alone. The new site is made whole beside the old one and then takes its place, so a run that fails leaves the old one as it was |
 
 If anything is wrong, it prints one line that starts with `error:`, writes no site and ends with code 2.
 
@@ -60,17 +61,37 @@ Point at a mark such as `(fixed)` or `[few models]`, or tap it, to see what it m
 warning. The dark line across the end of a bar is the range: how far the figure could move if NREL had simulated other
 buildings. It is not the accuracy of the figure.
 
+If the annual electricity has a data warning, the hourly figures made from it have the same mark: beside the figure in the
+headline and in the table of the highest hours, and in one line above each chart and each chart's table.
+
 ## Which figures are the site's own
 
 The annual figures are the report's, word for word. The hourly tab has figures that are in no report. They come from
 NREL's hours for each model, multiplied by the model's weight and added up. The site then only picks the highest hours,
-adds up months, averages days and sorts. It has no ranges for them.
+adds up months, averages days and sorts. It has no ranges for them, and every place has the same caution about that beside its highest
+hour.
 
 - Each time, the hours are compared with the annual electricity of the same models. If they differ by more than 0.01%, no
   site is made.
 - A few models have no hourly data, because the download refused their files. If they have less than 1% of the electricity
   of homes, or of commercial buildings, they are left out and the page says how much is missing. If they have more, there
   are no charts.
+- If the hourly data of a place is damaged or unfinished, its page says so and what was found, and has no hourly charts.
+  The rest of the site is made.
 - A city has no hourly charts of its own; its page leads to that of its county.
+
+## Check the site in a browser (for developers)
+
+The tests read the pages but do not see them. After a change to the style or the script of the site, make a site and run:
+
+```bash
+node scripts/check_site_in_browser.js ~/stage-1-site
+```
+
+It opens every page at 1440, 390 and 320 pixels wide (other widths can be given after the folder). It checks that each tab
+shows its own part, that range lines and warnings can be seen, that no text overlaps, that explanations stay open under
+the pointer, and that nothing is loaded from outside. It prints each problem and ends with code 1 if there is one, and
+with 2 if it could not check. It needs Node and the package `playwright` with its Chromium, and installs nothing. It is
+not part of the tests.
 
 Code: `src/microgrid/reports/site/`.
