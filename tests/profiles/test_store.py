@@ -70,7 +70,7 @@ def root(store, tmp_path_factory) -> Path:
 def test_one_model_has_hourly_data_units_and_provenance(root) -> None:
     p = load_profile("12", "comstock", "DC", root)
     assert p.data.shape == (8760, 15) and p.data.index.name == "hour_beginning"
-    assert set(p.units.values()) == {"kWh"} and set(p.units) == set(p.data.columns)
+    assert set(p.units.values()) == {"kWh per hour"} and set(p.units) == set(p.data.columns)
     source = p.provenance.sources[0]
     assert source.model_id == "12" and source.url.endswith("/12-0.parquet") and len(source.sha256) == 64
     assert "Eastern Standard Time" in p.provenance.time_convention
@@ -244,7 +244,9 @@ def test_a_weighted_total_is_the_sum_of_weight_times_profile(root) -> None:
     many = load_profiles(list(weights), "comstock", "DC", root, columns=[TOTAL])
     expected = np.array([2.5, 0, 1000]) @ many.values[TOTAL].astype(float)
     np.testing.assert_allclose(total.data[TOTAL], expected, rtol=1e-12)
-    assert list(total.data) == [TOTAL] and total.data.index.equals(many.hours) and total.units == {TOTAL: "kWh"}
+    assert (
+        list(total.data) == [TOTAL] and total.data.index.equals(many.hours) and total.units == {TOTAL: "kWh per hour"}
+    )
     assert (total.models, total.weight) == (3, 1002.5) and total.provenance == many.provenance
 
 

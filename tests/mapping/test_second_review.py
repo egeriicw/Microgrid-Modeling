@@ -95,6 +95,22 @@ def test_yes_and_no_in_a_skip_list_need_quotes(tmp_path, word):
     make(tmp_path, fields.format(f"'{word}'"))
 
 
+@pytest.mark.parametrize("word", ["yes", "No", "ON", "off"])
+def test_yes_and_no_as_a_key_need_quotes(tmp_path, word):
+    """YAML reads them as true and false, which never match the text in a file."""
+    fields = "tenure: {{from: a, values: {{{}: owner, x: renter}}}}"
+    with pytest.raises(MappingError, match=f"{word} .*quotes"):
+        make(tmp_path, fields.format(word))
+    assert make(tmp_path, fields.format(f"'{word}'")).rules[0].values[0] == (word, "owner")
+
+
+def test_true_and_false_as_keys_are_for_a_column_of_true_and_false(tmp_path):
+    fields = "tenure: {from: f, values: {true: owner, false: renter}}"
+    assert values(run(tmp_path, {"f": [True, False]}, fields), "tenure") == ["owner", "renter"]
+    with pytest.raises(MappingError, match="(?s)'true' in 'f' is not in the profile's values table"):
+        run(tmp_path, {"f": ["true", "false"]}, fields)
+
+
 @pytest.mark.parametrize(
     "setting", ["missing_tokens: [-1, -1.0]", "missing_tokens: {a: [2, 2.0]}", "estimate_when: [3, 3.0]"]
 )
