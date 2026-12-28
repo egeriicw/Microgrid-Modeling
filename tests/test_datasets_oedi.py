@@ -538,14 +538,18 @@ def test_offline_verify_reports_an_absent_dictionary(
     assert f"missing: {rel}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("location", "ok"), [("http://evil.test/x", False), ("https://other.test/x", True)])
-def test_redirect_to_plain_http_is_refused(location: str, ok: bool) -> None:
+@pytest.mark.parametrize(
+    ("location", "ok"),
+    [("http://start.test/x", False), ("https://other.test/x", False), ("https://start.test/x", True), ("/x", True)],
+)
+def test_redirect_to_plain_http_or_another_host_is_refused(location: str, ok: bool) -> None:
     class Fake(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
         def https_open(self, req: urllib.request.Request) -> urllib.response.addinfourl:
             headers = email.message.Message()
-            if req.host == "start.test":
+            first = req.selector == "/"
+            if first:
                 headers["Location"] = location
-            code = 302 if req.host == "start.test" else 200
+            code = 302 if first else 200
             resp = urllib.response.addinfourl(io.BytesIO(b"body"), headers, req.full_url, code)
             resp.msg = "x"  # type: ignore[attr-defined]
             return resp

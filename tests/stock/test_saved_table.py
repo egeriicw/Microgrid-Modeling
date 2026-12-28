@@ -184,7 +184,7 @@ def test_other_files_are_refused(root, tmp_path):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda a: a.update(format=2),
+        lambda a: a.update(format=3),
         lambda a: a.pop("provenance"),
         lambda a: a.update(rows=3),
         lambda a: a["provenance"].pop("files"),

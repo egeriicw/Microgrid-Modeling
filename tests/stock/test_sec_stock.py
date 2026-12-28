@@ -64,7 +64,7 @@ def test_asking_git_about_a_folder_does_not_run_a_program_of_that_folder(tmp_pat
     hook.chmod(0o755)
     git("config", "core.fsmonitor", str(hook))
     ran.unlink(missing_ok=True)
-    check_destination(repo / "out.csv")
+    check_destination(repo / "out.csv", allow_in_repository=True)
     assert not ran.exists()
 
 
