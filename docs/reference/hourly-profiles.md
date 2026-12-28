@@ -149,6 +149,23 @@ to match the annual table.
 **Do not check against NREL's monthly electricity columns.** They differ from NREL's own 15-minute series by up to 13%
 for a model in a month, although the year agrees. Nobody knows why. Use the annual figures.
 
+**End uses must add up to NREL's total in every hour,** within what rounding explains. A model with an hour outside that
+is refused. The allowance for an hour is, for each column compared (the end uses of the fuel, and the total):
+
+| Rounding | Allowance per column | In an hour of 1 kWh | In an hour of 666 kWh |
+|---|---|---|---|
+| NREL rounds each 15-minute value to 0.00001 kWh | 4 × 0.000005 kWh | 0.00002 kWh | 0.00002 kWh |
+| The values are 32-bit numbers, exact to 1 part in 16.8 million | The hour's total ÷ 16.8 million | 0.00000006 kWh | 0.00004 kWh |
+
+- **Why the second is counted once per column.** A total of n end uses takes n - 1 additions. If they are done in 32-bit
+  numbers, each is rounded; so are the end uses and the total when they are stored. That makes n + 1 roundings. That
+  NREL adds in 32-bit numbers is our reading of its figures, not something it states.
+- **It matters only in very large buildings.** Until December 2026 two such roundings were allowed in all. That refused
+  ComStock model 89792 in Delaware (4.97 GWh of gas a year) for one hour of 666 kWh: it was 0.000165 kWh off, and
+  0.000159 was allowed. Now 0.000239 is.
+- **A real gap is still refused.** With the most columns a commercial fuel has, twelve, the second part is under a
+  millionth of the hour's use. In an ordinary building it is next to nothing, and the limit is what it was.
+
 **Traces of negative use.** Some models dip below zero for a few 15-minute steps, mostly refrigerators in homes. In DC it
 is seven models with less than 0.05 kWh a year each. An hour of a kept column that comes out negative is stored as zero.
 A model is refused only if the dips in one of NREL's columns add up to more than 1 kWh a year (`--negative-kwh`). The
@@ -214,7 +231,7 @@ places stored so far are the three above; the [runbook](../runbooks/download-hou
   sentence of `provenance.cautions`.
 - The share of electricity comes from NREL's annual tables, so they must be in the data folder.
 - A model that has no weight in the list, or that is stored after all, cannot be left out. The error says so.
-- For commercial buildings, or a place where nothing was refused, drop `leave_out`.
+- Where nothing was refused, drop `leave_out`.
 
 ## How it is stored
 

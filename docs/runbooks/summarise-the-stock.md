@@ -24,7 +24,8 @@ uv run --extra dev python -m microgrid.stock \
     --product comstock --release 2025_release_3 --weather amy2018 --state DC --by building_use
 ```
 
-It prints one block per figure: the count, floor area, electricity and gas, as totals, shares, averages per building or
+It first prints the known problems with the data, if any are on file ([more](#reading-the-figures)). Then comes one block
+per figure: the count, floor area, electricity and gas, as totals, shares, averages per building or
 home, and energy per square foot. The last row, `(all)`, is everything together.
 
 ## 2. One county
@@ -104,7 +105,11 @@ code 2.
   buildings. It is not the accuracy of the figure.
 - **"Buildings" and "dwelling units" are different things.** Never add the homes of one product to the buildings of the
   other.
-- **Known problems are not printed here.** Only the stock report shows the data warnings, for example that Richmond's
-  commercial floor area is not believable. Check the list in
-  [`reference-data.md`](../reference/reference-data.md#warnings) before using commercial figures.
+- **Known problems are printed first,** as `WARNING 1`, `WARNING 2` and so on, for example that Richmond's commercial
+  floor area is not believable. A figure followed by `[warning 1]` has that problem, or part of what it covers has. Only
+  warnings about something shown are printed. The rules are the stock report's:
+  [`reference-data.md`](../reference/reference-data.md#warnings).
+- **"No warning is on file" does not mean that the data is sound.** Only DC, Maryland, Ohio, Pennsylvania and Virginia
+  were compared with outside figures.
+- **The `--out` file does not have the warnings.** Copy them from the screen if you pass the file on.
 - **The number of homes** is NREL's own, which can be several percent off for a place. For a count, use the census.

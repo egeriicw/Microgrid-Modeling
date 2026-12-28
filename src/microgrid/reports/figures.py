@@ -12,8 +12,8 @@ from typing import Any
 
 import pandas as pd
 
-from microgrid.reference.data_warnings import PER_BUILDING, PER_FLOOR_AREA
 from microgrid.stock import Summary
+from microgrid.stock.marks import warning_mark
 from microgrid.stock.output import fixed_by_allocation, no_range_reason, too_narrow_reason
 from microgrid.stock.summary import SAMPLING_ONLY, SHARES
 
@@ -84,29 +84,11 @@ def figure_cell(
     return cell
 
 
-def measures_behind(figure: str, measure: str | None) -> set[str]:
-    """The measures that a figure is worked out from, as the register of data warnings names them."""
-    if figure in ("count", "share_of_count"):
-        return {"weight"}
-    assert measure is not None
-    own = "annual_energy" if measure.startswith("annual_energy.all_fuels.") else measure  # the sum of every fuel
-    return {own} | {"mean": {"weight"}, "per_floor_area": {"floor_area"}}.get(figure, set())
-
-
-def ratio_of(figure: str) -> str | None:
-    """Which ratio a figure is, as the register of data warnings names them; None if it is not one."""
-    return {"mean": PER_BUILDING, "per_floor_area": PER_FLOOR_AREA}.get(figure)
-
-
 def mark_warnings(cell: dict[str, Any], numbers: Sequence[int]) -> dict[str, Any]:
     """The cell with a mark that points to the data warnings of those numbers in section 2."""
     if not numbers:
         return cell
-    return cell | {"text": f"{cell['text']} [{warning_words(numbers)}]", "data_warnings": list(numbers)}
-
-
-def warning_words(numbers: Sequence[int]) -> str:
-    return f"warning{'s' if len(numbers) > 1 else ''} {', '.join(map(str, numbers))}"
+    return cell | {"text": f"{cell['text']}{warning_mark(numbers)}", "data_warnings": list(numbers)}
 
 
 def models_in(summary: Summary, group: str | None = None) -> int:

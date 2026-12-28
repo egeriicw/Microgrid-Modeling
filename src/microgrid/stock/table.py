@@ -288,14 +288,14 @@ def _checked_files(selection: Selection, root: Path, plan: StatePlan | None) -> 
         f"{what}: {_some(names)}"
         for what, names in (
             ("missing", report.missing),
-            ("changed since download", report.modified),
+            ("changed since download (run the download again to fetch them anew)", report.modified),
             ("not in the manifest", report.extra),
             ("folders that are links, which are not looked into", report.skipped_dirs),
             ("not baseline tables", sorted(set(recorded) - set(tables))),
             ("not part of the recorded download", sorted(set(tables) - set(plan.files)) if plan else []),
             (
-                "left over from a download that was cut off, or is still going (a new download removes what is over an "
-                "hour old)",
+                "left by a download that was cut off or is still going (wait for it, or run the download again, which "
+                "removes what a cut-off one left)",
                 partial_files(selection, root),
             ),
             ("folders without a table", empty),

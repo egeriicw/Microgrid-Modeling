@@ -101,7 +101,9 @@ It compares every model with the annual tables, and prints the hour of highest d
 DC, only reads, and ends with `ALL CHECKS PASSED` or `SOME CHECKS FAILED`. After a trial with `--limit` or
 `--models-file`, add `--partial`, or `--county 42101` if all models of that county are there. If the
 download refused a model, the check fails because it is missing. Add `--refused resstock:130280` to compare the rest; the
-output says what share is left out. For one product, add `--product resstock` or `--product comstock`.
+output says what share is left out. Repeat the option for each refused model. This works for a whole state too: a download
+that lacks only the models you name counts as complete, and the output lists them. If anything else is missing, the check
+still fails and names it. For one product, add `--product resstock` or `--product comstock`.
 
 ## Get one building's raw file back
 
@@ -136,4 +138,4 @@ For ComStock use `comstock_amy2018_release_3`. The address, size and checksum of
 | `the annual tables of ... are not under ...` | Download the annual tables first. |
 | `... is not in Eastern Standard Time` | The daylight in the file says it is on another clock than NREL states. Do not work around it: find out which clock, see "The clock" in the [reference page](../reference/hourly-profiles.md#the-clock). |
 | `no hourly profile of ... for model ...` | The model was not downloaded, or the download refused it. If it was refused, leave it out by name: [A whole place](../reference/hourly-profiles.md#a-whole-place). |
-| `negative consumption, more than ...` or `do not add up` | The file is odd. The model is left out. Look at the raw file before changing any limit. |
+| `negative consumption, more than ...` or `do not add up` | The file is odd. The model is left out. Look at the raw file before changing any limit ([how the limit is set](../reference/hourly-profiles.md#how-exact-the-numbers-are)). |

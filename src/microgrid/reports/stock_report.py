@@ -32,11 +32,8 @@ from microgrid.reports.figures import (
     ROUNDING_RULE,
     figure_cell,
     mark_warnings,
-    measures_behind,
     models_in,
-    ratio_of,
     round_together,
-    warning_words,
 )
 from microgrid.reports.sales import YEAR as SALES_YEAR
 from microgrid.reports.sales import SalesComparison, compare_with_sales, sales_blocks
@@ -52,6 +49,7 @@ from microgrid.stock import (
     summarize,
 )
 from microgrid.stock.design import SAMPLE_DESIGNS
+from microgrid.stock.marks import warning_line, warning_words, warnings_on
 from microgrid.stock.summary import SHARES
 
 TITLE = "Building stock report"
@@ -423,13 +421,9 @@ class _Maker:
         return [(n, w) for n, w in enumerate(self.warnings, 1) if w.product == RELEASES[part][0]]
 
     def warned(self, part: str, by: str | None, figure: str, measure: str | None, group: str | None) -> list[int]:
-        """The numbers of the warnings about a figure. The scope is the register's: a warning about part of what the
-        figure covers counts, so one on hospitals touches every construction period, and any share of the total. So is
-        whether a doubt about totals is also one about energy per ft2 or per home."""
-        one_use = by == "building_use" and group not in (TOTAL, MISSING) and figure not in SHARES
-        use = group if one_use else None
-        behind, ratio = measures_behind(figure, measure), ratio_of(figure)
-        return [n for n, w in self._numbered(part) if any(w.touches(use, m, ratio) for m in behind)]
+        """The numbers of the warnings about a figure (``microgrid.stock.marks``)."""
+        groups = {by: group} if by is not None and group is not None else {}
+        return warnings_on(self._numbered(part), groups, figure, measure)
 
     def _commercial_first(self) -> list[Block]:
         area = self.warned("commercial", None, "total", _AREA, None)
@@ -614,8 +608,7 @@ def _warnings_blocks(warnings: Sequence[DataWarning], name: str) -> list[Block]:
 def _warning_list(numbered: Sequence[tuple[int, DataWarning]]) -> list[Block]:
     if not numbered:
         return []
-    said = [f"WARNING {n}: {w.text} (Evidence: {w.evidence.document}, {w.evidence.section})" for n, w in numbered]
-    return [text("Warnings about the data in this report:"), bullets(said)]
+    return [text("Warnings about the data in this report:"), bullets([warning_line(n, w) for n, w in numbered])]
 
 
 def _selection_blocks(
@@ -700,7 +693,7 @@ def _provenance_blocks(
         "Resampled for ranges",
     ]
     return [
-        table("NREL's data", columns, rows),
+        table("NREL's data", columns, rows, [wording.STRATA]),
         bullets(
             [
                 f"Ranges: {method['resamples']:,} repeats, percentiles {low} and {high}, seed "
