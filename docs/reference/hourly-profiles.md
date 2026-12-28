@@ -14,7 +14,7 @@ kept, reading) and `src/microgrid/datasets/timeseries.py` (fetching, storing). A
 
 ## What is kept
 
-All figures are kWh in one hour, for **one model, not multiplied by its weight**: one dwelling unit in ResStock, one
+All figures are kWh in one hour (unit `kWh per hour`), for **one model, not multiplied by its weight**: one dwelling unit in ResStock, one
 whole building in ComStock.
 
 | Column | Homes | Commercial | Meaning |
@@ -32,7 +32,8 @@ whole building in ComStock.
 
 The names follow `annual_energy.<fuel>.<end_use>` in the [ontology](./ontology.md) and mean the same. Which NREL
 columns make up each one is read from the shipped [mapping profiles](./mapping-profiles.md), so the two cannot drift
-apart. `hourly_energy` and `other_uses` are not in the ontology yet.
+apart. The ontology's [`hourly_energy` family](./ontology.md#the-hourly_energy-family) defines every column. The reader and
+the download command take units and definitions from it, and stop if it and the store's columns differ.
 
 ## What was thrown away
 
@@ -148,7 +149,8 @@ from microgrid.profiles import load_profile, load_profiles, load_weighted_total
 
 one = load_profile("123", "resstock", "DC", "/path/to/data")
 one.data                 # table: a row per hour (indexed by its start), a column per concept
-one.units                # {"hourly_energy.electricity.total": "kWh", ...}
+one.units                # {"hourly_energy.electricity.total": "kWh per hour", ...}, from the ontology
+one.definitions          # what each column means, in words, from the ontology
 one.provenance           # release, clock, what one model stands for, NREL's file and its checksum
 
 one.provenance.simulated # where the model was simulated
@@ -172,4 +174,5 @@ place.data               # table: kWh of all these models together, each times i
 
 `<data root>/hourly/2025/<release folder>/upgrade=0/state=DC/part-00000.parquet` and so on. Each file holds up to 50
 models, one block (row group) of 8,760 rows per model, with columns `model_id`, `hour_beginning` and those above as
-32-bit numbers. A model takes about 145 KB; DC takes 182 MB for homes and 244 MB for commercial buildings.
+32-bit numbers. Each energy column states the unit `kWh`: the energy in the hour of its row. A file that states another
+unit is refused. A model takes about 145 KB; DC takes 182 MB for homes and 244 MB for commercial buildings.

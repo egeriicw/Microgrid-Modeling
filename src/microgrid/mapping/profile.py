@@ -99,7 +99,10 @@ class MappingProfile:
 
 
 class _StrictLoader(yaml.SafeLoader):
-    """SafeLoader that refuses a key written twice in one mapping, and merge keys, which can hide one."""
+    """SafeLoader that refuses a key written twice in one mapping, merge keys, which can hide one, and the keys yes, no,
+    on and off without quotes: YAML reads them as true or false, which never match the text in a file. A column of true
+    and false can be translated with the keys true and false.
+    """
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen: dict[Any, Any] = {}
@@ -108,6 +111,11 @@ class _StrictLoader(yaml.SafeLoader):
                 raise MappingError(f"YAML merge keys (<<) are not supported{key_node.start_mark}")
             if isinstance(key_node, yaml.ScalarNode):
                 key = self.construct_object(key_node)
+                if isinstance(key, bool) and key_node.value.lower() not in ("true", "false"):
+                    raise MappingError(
+                        f"{key_node.value} as a key is read as {str(key).lower()}, not as text; put it in quotes"
+                        f"{key_node.start_mark}"
+                    )
                 if key in seen and type(key) is not type(seen[key]):
                     raise MappingError(
                         f"keys {seen[key]!r} and {key!r} count as the same key, so one table cannot hold both"

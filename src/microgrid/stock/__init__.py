@@ -6,6 +6,7 @@ Imports only microgrid.ontology, microgrid.mapping and microgrid.datasets from t
 
 from microgrid.stock.errors import StockError
 from microgrid.stock.output import format_summary, write_summary
+from microgrid.stock.store import load_stock_table
 from microgrid.stock.summary import (
     DEFAULT_MAX_SINGLE_MODEL_SHARE,
     DEFAULT_MIN_MODELS,
@@ -32,6 +33,7 @@ __all__ = [
     "Summary",
     "build_stock_table",
     "format_summary",
+    "load_stock_table",
     "summarize",
     "write_summary",
 ]

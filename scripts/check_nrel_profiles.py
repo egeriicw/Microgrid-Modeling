@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from microgrid.datasets.catalog import DATA_ROOT_ENV, CatalogError, resolve_data_root
 from microgrid.datasets.oedi import LOCAL_FOLDER, select
 from microgrid.mapping import ImportResult, MappingProfile, import_file
 from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
@@ -61,11 +62,15 @@ SECOND_FIELDS = {
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--data-root", default=None, help=f"data root (else env {DATA_ROOT_ENV})")
     parser.add_argument("--state", required=True, help="two-letter code")
     args = parser.parse_args(argv)
+    try:
+        root = resolve_data_root(args.data_root)
+    except CatalogError as exc:
+        parser.error(str(exc))
     ontology = load_ontology()
-    ok = [check(name, args.data_root, args.state, ontology) for name in shipped_profiles()]
+    ok = [check(name, root, args.state, ontology) for name in shipped_profiles()]
     print("\nALL CHECKS PASSED" if all(ok) else "\nSOME CHECKS FAILED")
     return 0 if all(ok) else 1
 

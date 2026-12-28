@@ -354,7 +354,9 @@ def test_a_table_that_does_not_say_where_it_is_from_is_refused():
     "options, match",
     [
         ({"by": ("floor_area",)}, "floor_area.*category"),
-        ({"by": ("location_county",)}, "category"),
+        ({"by": ("stories",)}, "stories.*category"),
+        ({"by": ("location_county",)}, "location_county.*not in the table"),
+        ({"by": ("model_id",)}, "model_id.*category"),
         ({"by": ("colour",)}, "colour"),
         ({"by": ("vintage",)}, "vintage.*not in the table"),
         ({"by": (USE, USE)}, "twice"),

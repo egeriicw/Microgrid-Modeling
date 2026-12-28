@@ -17,6 +17,11 @@ Strata and their floor areas are formed from all models of the place. Rows left 
 vintage) are left out of the sums only, so a subset has the range of the same group in a breakdown
 (``StockTable.subset``).
 
+In a breakdown by place (``by`` names a county, census microdata area, tract, city or town) the strata are formed within
+each place, as for a subset by place. The one factor above fits whole strata only: with the strata of the whole table, a
+county's floor area would seem to depend on the draw. The total of all groups keeps the strata of the whole table, so it
+is the same with and without a breakdown. Whole models (ResStock) are resampled as in any breakdown.
+
 A stratum of n models shows only (n - 1)/n of its variation: nothing for one model. The share of each figure's variation
 that is left out in this way, by strata of one, two and three models, is reported.
 
@@ -57,6 +62,7 @@ DEFAULT_MAX_SINGLE_MODEL_SHARE = 0.1
 FEW_EFFECTIVE_MODELS = 15  # below this a figure is marked, not withheld (review of 2026-12-24, section 3)
 PERCENTILES = (5, 95)
 _AREA = "floor_area"
+_LOCATION = "location_"  # the concepts that say where a building is
 _ALL = "all groups"
 _BASIS = {"dwelling_unit": ("dwelling unit", "dwelling units"), "building": ("building", "buildings")}
 
@@ -72,7 +78,8 @@ SHARES = ("share_of_count", "share_of_total")  # always 1 for the total of all g
 class Summary:
     """``table`` has one row per group and figure, the total of all groups last, with these columns:
 
-    - one per grouping concept: its value, ``(missing)``, or ``(all)`` for the total
+    - one per grouping concept: its value (for a location, its code or name), ``(missing)``, or ``(all)`` for the
+      total
     - ``figure``: ``count`` (sum of weights), ``share_of_count``, and per measure ``total``, ``share_of_total`` (the
       group's part of the total of all groups), ``mean`` (per dwelling unit or building, see ``basis``) and
       ``per_floor_area``
@@ -114,7 +121,8 @@ def summarize(
     max_single_model_share: float = DEFAULT_MAX_SINGLE_MODEL_SHARE,
     ontology: Ontology | None = None,
 ) -> Summary:
-    """Weighted figures for each combination of the category concepts ``by`` found in ``table``, and for all rows.
+    """Weighted figures for each combination of the concepts ``by`` found in ``table``, and for all rows. ``by`` takes
+    categories and locations (``location_county``, ``location_place``, ``location_puma``, ``location_tract``).
 
     ``table`` is a StockTable; for part of one use ``StockTable.subset``, which keeps a description of the filter and
     what ranges must know about it. Its ``table`` alone is accepted too, but then the summary cannot say what was left
@@ -150,8 +158,9 @@ def summarize(
     if product not in SAMPLE_DESIGNS:
         raise StockError(f"how {product} was sampled is not declared (microgrid/stock/design.py)")
     design = SAMPLE_DESIGNS[product]
-    groupings = _concepts(table, by, "category", ontology)
+    groupings = _concepts(table, by, "category or location", ontology)
     measured = _concepts(table, measures, "number", ontology)
+    places = [c for c in groupings if c.key.startswith(_LOCATION)]
     if any(c.key == "weight" for c in measured):
         raise StockError("weight is not a measure: its sum is the count, which every summary has")
 
@@ -209,13 +218,30 @@ def summarize(
             of_model = _stratum_of_model(pool, design.strata, model_of_pool_row, models)
             strata, area = _Strata(of_model, model_of_pool_row, pool_area), pool_area[kept]
     cells = _Cells(group_of_row, model_of_row, len(labels), models, {"weight": weight, **columns})
-    needed = resamples * (len(labels) + 1) * (1 + len(columns)) * 8
+    needed = resamples * (len(labels) + 1) * (1 + len(columns)) * 8 * (2 if strata is not None and places else 1)
     if needed > MAX_MEMORY:
         raise StockError(
             f"{resamples:,} resamples of {len(labels):,} groups need {needed / 2**30:.1f} GB of memory; the limit is "
             f"{MAX_MEMORY / 2**30:.0f} GB. Use fewer resamples, groupings or measures"
         )
-    drawn = cells.resample(resamples, int(seed), strata)
+    whole = _Sample(cells, cells.resample(resamples, int(seed), strata), strata)
+    in_groups = whole
+    if strata is not None and places:
+        in_groups = _sample_within_places(
+            _groups(pool, places)[0],
+            kept,
+            group_of_row,
+            strata,
+            model_of_pool_row,
+            pool_area,
+            cells,
+            resamples,
+            int(seed),
+        )
+        notes.append(
+            "Ranges by place: the pools are formed within each place, whose floor area NREL set in advance. The total "
+            "of all places uses the pools of the whole table, so its range does not follow from those of the places."
+        )
     used = [*by, *measures, "weight", *([_AREA] if area_used else [])]
     counts = _row_counts(group_of_row, len(labels), _estimated(table, used)) | {"models": cells.models_per_group()}
 
@@ -236,16 +262,17 @@ def summarize(
     records = []
     rows_out = [*enumerate(labels), (len(labels), (TOTAL,) * len(groupings))]
     for g, label in rows_out if groupings else rows_out[-1:]:
+        sample = in_groups if g < len(labels) else whole
         for figure, measure, figure_unit, top, bottom in figures:
             value = _figure(cells.point, top, bottom, g)[0]
-            low, high, status = _range(value, _figure(drawn, top, bottom, g), counts["models"][g] >= min_models)
+            low, high, status = _range(value, _figure(sample.drawn, top, bottom, g), counts["models"][g] >= min_models)
             if design.floor_area_allocated and strata is None and status != TOO_FEW:
                 low, high, status = np.nan, np.nan, no_strata
             parts = [(top, g)]
             if bottom is not None:
                 parts.append((top, len(labels)) if bottom == _ALL else (bottom, g))
             effective = min(cells.effective_models(*part) for part in parts)
-            left_out = max(cells.average(strata.left_out, *part) for part in parts) if strata else np.nan
+            left_out = max(map(sample.left_out, *zip(*parts, strict=True)))
             fixed_area = figure in ("total", "share_of_total") and measure == _AREA and low == high
             shown = status == SAMPLING_ONLY and not fixed_area
             few = effective < FEW_EFFECTIVE_MODELS * (1 - 1e-9)  # 15 equal models may add up to 14.999...
@@ -302,6 +329,7 @@ def summarize(
             "single_model_strata": int((strata.sizes == 1).sum()),
             "one_model_strata_share": alone,
             "single_model_share": left_out_of,
+            **({"strata_within": [c.key for c in places]} if places else {}),
             "share_left_out_by_models_in_stratum": {str(n): share for n, share in LEFT_OUT.items()},
             "max_single_model_share": float(limit),
         }
@@ -353,7 +381,8 @@ def _concepts(table: pd.DataFrame, keys: Any, dtype: str, ontology: Ontology) ->
             concept = ontology.concept(key)
         except OntologyError as exc:
             raise StockError(str(exc)) from exc
-        if concept.dtype != dtype:
+        location = concept.key.startswith(_LOCATION) and dtype != "number"
+        if concept.dtype not in dtype.split(" or ") and not location:
             raise StockError(f"{key} is a {concept.dtype} concept; a {dtype} concept is needed here")
         if key not in table:
             raise StockError(f"{key} is not in the table")
@@ -367,7 +396,7 @@ def _concepts(table: pd.DataFrame, keys: Any, dtype: str, ontology: Ontology) ->
 def _no_rows_twice(table: pd.DataFrame, ontology: Ontology) -> None:
     """A model stands for a place once. Rows with none of the product's location columns cannot be checked."""
     product = str(table["product"].iloc[0])
-    places = [c.key for c in ontology.concepts if c.key.startswith("location_") and product in dict(c.basis)]
+    places = [c.key for c in ontology.concepts if c.key.startswith(_LOCATION) and product in dict(c.basis)]
     key = ["model_id", *(k for k in places if k in table)]  # a location concept the table lacks cannot tell rows apart
     if len(key) > 1 and (twice := int(table.duplicated(key).sum())):
         raise StockError(f"{twice} rows have the same model and place as another row; is the same state in it twice?")
@@ -439,14 +468,17 @@ def _percent(share: float) -> str:
 
 
 def _groups(table: pd.DataFrame, concepts: list[Concept]) -> tuple[np.ndarray, list[tuple[str, ...]]]:
-    """Each row's group as a number, and the groups found, in the order of the ontology's values, missing last."""
+    """Each row's group as a number, and the groups found, in the order of the ontology's values, missing last.
+    Locations have no list of values and come in alphabetical order."""
     code = np.zeros(len(table), dtype=np.int64)
-    values = [(*c.allowed_values, MISSING) for c in concepts]
-    for concept, allowed in zip(concepts, values, strict=True):
+    values: list[tuple[str, ...]] = []
+    for concept in concepts:
         column = table[concept.key].astype(object)
         problems = concept.validate(column)
         if problems:
             raise StockError("; ".join(p.message for p in problems))
+        allowed = (*(concept.allowed_values or sorted(set(column.dropna()))), MISSING)
+        values.append(allowed)
         position = {v: i for i, v in enumerate(allowed)}
         own = column.where(column.notna(), MISSING).map(position).to_numpy(dtype=np.int64)
         code = code * len(allowed) + own
@@ -514,7 +546,7 @@ class _Cells:
     """
 
     def __init__(self, group: np.ndarray, model: np.ndarray, groups: int, models: int, columns: dict[str, np.ndarray]):
-        self.groups, self.models = groups, models
+        self.groups, self.models, self.columns = groups, models, columns
         pairs, cell = np.unique(model * groups + group, return_inverse=True)  # only the pairs that occur
         self.model, self.group = np.divmod(pairs, groups)
         self.sums = {name: np.bincount(cell, weights=v, minlength=len(pairs)) for name, v in columns.items()}
@@ -555,6 +587,40 @@ class _Cells:
         parts = self._per_model(name) if g == self.groups else self.sums[name][self.group == g]
         squares = (parts**2).sum()
         return float(np.abs(parts).sum() ** 2 / squares) if squares > 0 else 0.0
+
+
+@dataclass(frozen=True)
+class _Sample:
+    """The resampled sums, and the strata they were drawn within."""
+
+    cells: _Cells
+    drawn: dict[str, np.ndarray]
+    strata: _Strata | None
+
+    def left_out(self, name: str, g: int) -> float:
+        """The share of a sum's variation that small strata leave out."""
+        return self.cells.average(self.strata.left_out, name, g) if self.strata else np.nan
+
+
+def _sample_within_places(
+    place_of_pool_row: np.ndarray,
+    kept: np.ndarray,
+    group_of_row: np.ndarray,
+    strata: _Strata,
+    model_of_pool_row: np.ndarray,
+    pool_area: np.ndarray,
+    cells: _Cells,
+    resamples: int,
+    seed: int,
+) -> _Sample:
+    """Resamples in which each place draws from its own strata. What is drawn is a model in one place, so a model that
+    stands in two places is drawn for each of them apart. With a single place this is the same as without places."""
+    pairs, unit_of_row = np.unique(place_of_pool_row * cells.models + model_of_pool_row, return_inverse=True)
+    place, model = np.divmod(pairs, cells.models)
+    of_unit = np.unique(place * len(strata.sizes) + strata.of_model[model], return_inverse=True)[1]
+    own = _Strata(of_unit, unit_of_row, pool_area)
+    units = _Cells(group_of_row, unit_of_row[kept], cells.groups, len(pairs), cells.columns)
+    return _Sample(units, units.resample(resamples, seed, own), own)
 
 
 def _figure(sums: dict[str, np.ndarray], top: str, bottom: str | None, g: int) -> np.ndarray:

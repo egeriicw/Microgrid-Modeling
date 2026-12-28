@@ -119,6 +119,22 @@ def test_no_files_is_an_error(run):
         run("VA")
 
 
+def test_the_data_root_can_come_from_the_environment(root, monkeypatch, capsys):
+    monkeypatch.setenv("MICROGRID_DATA_DIR", str(root))
+    assert script.main(["--state", "MD"]) == 0
+    monkeypatch.setenv("MICROGRID_DATA_DIR", str(root / "elsewhere"))
+    assert script.main(["--state", "MD", "--data-root", str(root)]) == 0  # the option goes before the variable
+
+
+def test_without_a_data_root_the_error_names_both_ways_to_give_it(monkeypatch, capsys):
+    monkeypatch.delenv("MICROGRID_DATA_DIR", raising=False)
+    with pytest.raises(SystemExit) as stop:
+        script.main(["--state", "MD"])
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "--data-root" in err and "MICROGRID_DATA_DIR" in err
+
+
 # --- energy -------------------------------------------------------------------------------------------------------------
 
 

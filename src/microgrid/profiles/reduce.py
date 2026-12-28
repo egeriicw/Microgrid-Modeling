@@ -3,7 +3,8 @@
 Columns are named ``hourly_energy.<fuel>.<end_use>`` and mean the same as ``annual_energy.<fuel>.<end_use>``: which
 source columns make up each is read from the shipped mapping profile for the annual table, not written down again here.
 So heating includes heat pump backup and leaves out fans and pumps, as there. ``other_uses`` is new: the fuel's total
-minus the end uses that are kept.
+minus the end uses that are kept. The ontology's ``hourly_energy`` family defines every column and gives its unit
+(``concepts.py``); a column that is not in it is refused.
 
 A file that is not what it should be raises ProfileError: a time step missing or doubled, an energy column the profile
 does not know, a missing value, more than a trace of negative consumption, or end uses that do not add up to the total
@@ -37,12 +38,12 @@ from microgrid.profiles.clock import (
     solar_noon,
     weather_year,
 )
+from microgrid.profiles.concepts import check_columns, energy_unit
 from microgrid.profiles.errors import ClockError, ProfileError
 from microgrid.profiles.places import Place
 
 HOURLY, ANNUAL = "hourly_energy.", "annual_energy."
 MODEL, HOUR = "model_id", "hour_beginning"
-UNIT = "kWh"
 OTHER_USES = "other_uses"
 # Fuel -> what is kept besides the total. Order of the columns in the store.
 SPLIT = {"electricity": ("heating", "cooling", "water_heating"), "natural_gas": ("heating", "water_heating")}
@@ -68,7 +69,7 @@ _ENERGY = ".energy_consumption"
 
 @dataclass(frozen=True)
 class Column:
-    """A source column in the file and what to multiply it by to get kWh."""
+    """A source column in the file and what to multiply it by to get the unit of the store."""
 
     name: str
     factor: float
@@ -91,7 +92,11 @@ def annual_fields(product: str, release: str, weather: str) -> Mapping[str, tupl
 
 def kept_columns(product: str, release: str, weather: str) -> tuple[str, ...]:
     """The hourly columns kept for a product, in the order of the store."""
-    return tuple(c for fuel in _fuels(annual_fields(product, release, weather)) for c in _kept(fuel))
+    fuels = _fuels(annual_fields(product, release, weather))
+    columns = tuple(c for fuel in fuels for c in _kept(fuel))
+    rests = {f"{HOURLY}{f}.{OTHER_USES}": tuple(f"{HOURLY}{f}.{u}" for u in SPLIT[f]) for f in fuels if f in SPLIT}
+    check_columns(columns, rests, product)
+    return columns
 
 
 def _fuels(fields: Mapping[str, tuple[str, ...]]) -> list[str]:
@@ -161,12 +166,16 @@ class HourlyReducer:
                 self._units[_stem(name)] = unit
         self._hours = hour_starts(weather_year(weather))
         self._columns = kept_columns(product, release, weather)
+        stored = {c: energy_unit(c, product) for c in self._columns}
+        if len(set(stored.values())) != 1:
+            raise ProfileError(f"the hourly columns must all have one unit, not {stored}")
+        self._unit = next(iter(stored.values()))
         labels = {"product": product, "release": release, "weather": weather, "state": state}
         self._schema = pa.schema(
             [
                 pa.field(MODEL, pa.string(), nullable=False),
                 pa.field(HOUR, pa.timestamp("ms"), nullable=False),
-                *(pa.field(c, pa.float32(), nullable=False, metadata={"unit": UNIT}) for c in self._columns),
+                *(pa.field(c, pa.float32(), nullable=False, metadata={"unit": self._unit}) for c in self._columns),
             ],
             metadata={**labels, "time_convention": TIME_CONVENTION},
         )
@@ -279,7 +288,7 @@ class HourlyReducer:
         if not unit:
             raise ProfileError(f"neither the name of {name!r} nor the dictionary gives its unit")
         try:
-            return float(conversion_factor(_UNITS.get(unit.lower(), unit), UNIT))
+            return float(conversion_factor(_UNITS.get(unit.lower(), unit), self._unit))
         except MappingError as exc:
             raise ProfileError(f"{name}: {exc}") from exc
 

@@ -65,6 +65,8 @@ class Concept:
     basis: tuple[tuple[str, str], ...] = ()  # (product, one of BASES) for each linked product
     minimum: float | None = None  # smallest and largest value allowed, in the concept's unit
     maximum: float | None = None
+    counterpart: str | None = None  # the concept of the family's counterpart that means the same
+    total_minus: tuple[str, ...] = ()  # this is the fuel's total less these concepts, where it has no counterpart
 
     def validate(self, series: pd.Series) -> list[Problem]:
         """Problems in ``series``, most frequent first. Reports, never raises, whatever the data holds.
@@ -148,6 +150,7 @@ class ConceptFamily:
     members: tuple[Concept, ...]
     description: str = ""
     basis: tuple[tuple[str, str], ...] = ()  # (product, one of BASES)
+    counterpart: str | None = None  # another family with the same meanings, such as annual_energy for hourly_energy
 
 
 @dataclass(frozen=True)

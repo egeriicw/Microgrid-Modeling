@@ -42,8 +42,8 @@ mkdir -p ~/microgrid-data
 export MICROGRID_DATA_DIR=~/microgrid-data
 ```
 
-Setting `MICROGRID_DATA_DIR` lets you leave out `--data-root` in the downloader. The check script in step 4 needs
-`--data-root` regardless.
+Setting `MICROGRID_DATA_DIR` lets you leave out `--data-root` in every command here, the check script in step 4 included.
+If you give both, `--data-root` is used.
 
 ## 1. See what would be downloaded
 
@@ -129,6 +129,36 @@ It also prints differences from NREL's value dictionary and weighted shares by c
 with `ALL CHECKS PASSED` or `SOME CHECKS FAILED`. It does not compare with any outside figures, such as census counts
 (that is planned work).
 
+## 5. Keep the stock table in one file
+
+Optional. Reading a large state takes a while (Ohio's commercial buildings: 16 seconds). The **stock table**, all rows of
+a state in the project's own terms, can be saved once and summarised later without the downloads:
+
+```bash
+uv run --extra dev python -m microgrid.stock \
+    --product comstock --release 2025_release_3 --weather amy2018 --state OH \
+    --data-root ~/microgrid-data --by location_county --save-table ~/ohio-commercial.parquet
+
+uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet --by building_use
+```
+
+- With the same options, a saved table gives exactly the figures and ranges of the table it was made from.
+- With `--county`, only that part is saved, and every later summary says so.
+- The file carries where it came from: product, release, weather, state, versions, and the checksum of each NREL file. It
+  is not compared with the downloads again.
+- A file made with another version of the ontology or the mapping profile is refused, because columns may have changed
+  their meaning. Build it again, or add `--accept-other-versions` if you know that the change does not matter.
+- It is never written into the `oedi/` folder. An existing file is replaced only with `--force`.
+
+In Python: `stock.save(path)` and `load_stock_table(path)`, both from `microgrid.stock`.
+
+`--by` takes a category, such as `building_use`, or a location: `location_county`, `location_puma`, `location_place`
+(homes only) or `location_tract` (commercial only). Groups are labelled with the code or name. A commercial county has the
+same figures as with `--county`, and the same kind of range, but its ends differ a little (by less than half a percent of
+the figure for the electricity and gas totals of Cuyahoga County), because other random draws are used. For homes, the
+range of a county's total in a breakdown is wider than with `--county`, because the number of homes in the county varies
+too.
+
 ## Exit codes
 
 An exit code is the number a command returns when it ends (`echo $?` shows it).
@@ -141,7 +171,9 @@ An exit code is the number a command returns when it ends (`echo $?` shows it).
 | downloader | 130 | Interrupted with Ctrl-C. Finished files are kept. |
 | check script | 0 | All checks passed. |
 | check script | 1 | A check failed, or a product's files are missing. A value the profile does not know stops the script with an error message instead of a summary. |
-| check script | 2 | Wrong or missing options. |
+| check script | 2 | Wrong or missing options, or no data root given. |
+| stock summary | 0 | Success. |
+| stock summary | 2 | Anything refused, with the reason. |
 
 ## Known limits
 

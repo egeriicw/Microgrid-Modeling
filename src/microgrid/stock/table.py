@@ -100,13 +100,22 @@ class StockTable:
     product may also have columns of its own under the source's names (``design.py``); they are not concepts.
 
     ``reports`` holds the import report of each file, in the order of ``provenance.files``. ``range_basis`` is kept by
-    ``subset`` and ``in_counties``.
+    ``subset`` and ``in_counties``. ``subset_kinds`` says for each of ``provenance.filters`` whether it went by "place"
+    or by a property of the "model"; None if that was not said and is not known.
     """
 
     table: pd.DataFrame
     provenance: Provenance
     reports: tuple[ImportReport, ...]
     range_basis: RangeBasis = RangeBasis()
+    subset_kinds: tuple[str | None, ...] = ()
+
+    def save(self, path: Path | str, *, overwrite: bool = False) -> None:
+        """Write the table with everything a summary needs to one ``.parquet`` file, for ``load_stock_table``. Never
+        among NREL's downloaded files."""
+        from microgrid.stock.store import save_stock_table  # which needs this module
+
+        save_stock_table(self, path, overwrite=overwrite)
 
     def subset(self, mask: Any, description: str, *, kind: str | None = None) -> StockTable:
         """The rows where ``mask`` is true, as a stock table that says so in every output.
@@ -131,20 +140,21 @@ class StockTable:
         if len(keep) != len(self.table) or not keep.map(lambda v: isinstance(v, bool | np.bool_)).all():
             raise StockError(f"the mask must hold true or false for each of the {len(self.table)} rows")
         kept = keep.to_numpy(dtype=bool)
-        return self._keep(kept, description, self._basis_after(kept, kind))
+        return self._keep(kept, description, *self._basis_after(kept, kind))
 
-    def _keep(self, kept: np.ndarray, description: str, basis: RangeBasis) -> StockTable:
+    def _keep(self, kept: np.ndarray, description: str, basis: RangeBasis, kind: str | None) -> StockTable:
         table = self.table[kept].reset_index(drop=True)
         if not len(table):
             raise StockError(f"no rows are left: {description}")
         provenance = replace(self.provenance, filters=(*self.provenance.filters, description.strip()))
-        return replace(self, table=table, provenance=provenance, range_basis=basis)
+        kinds = (*self.subset_kinds, kind)
+        return replace(self, table=table, provenance=provenance, range_basis=basis, subset_kinds=kinds)
 
-    def _basis_after(self, kept: np.ndarray, kind: str | None) -> RangeBasis:
-        """What ranges must know once only the rows ``kept`` are left."""
+    def _basis_after(self, kept: np.ndarray, kind: str | None) -> tuple[RangeBasis, str | None]:
+        """What ranges must know once only the rows ``kept`` are left, and the kind of the subset, if it is known."""
         basis, design = self.range_basis, SAMPLE_DESIGNS.get(self.provenance.product, SampleDesign())
         if not design.floor_area_allocated or not basis.known or kept.all():
-            return basis
+            return basis, kind
         places = [c for c in map(str, self.table) if c.startswith("location_") and not c.endswith(ESTIMATED)]
         by = {PLACE: _follows(self.table, kept, places), MODEL: _follows(self.table, kept, ["model_id"])}
         if kind is not None and not by[kind]:
@@ -160,11 +170,12 @@ class StockTable:
                 left[left] = kept
                 everything = replace(basis, kept=left)
             steered = [c for c in design.too_wide_by if c in self.table]
-            return replace(everything, too_wide=basis.too_wide or any(_follows(self.table, kept, [c]) for c in steered))
+            too_wide = basis.too_wide or any(_follows(self.table, kept, [c]) for c in steered)
+            return replace(everything, too_wide=too_wide), kind
         if kind == PLACE and basis.table is None:
-            return basis
+            return basis, kind
         # Not known, or a place whose tracts without any of the models still left cannot be told from the mask.
-        return RangeBasis(known=False)
+        return RangeBasis(known=False), kind
 
     def in_counties(self, codes: Sequence[str]) -> StockTable:
         """The rows of these counties, by five-digit census code. A code without rows is refused."""
@@ -180,7 +191,9 @@ class StockTable:
         if basis.table is not None and basis.kept is not None:  # models were left out before; the place holds them all
             here = basis.table["location_county"].isin(wanted).to_numpy(dtype=bool)
             basis = replace(basis, table=basis.table[here].reset_index(drop=True), kept=basis.kept[here])
-        return self._keep(found.isin(wanted).to_numpy(dtype=bool), f"only census county {', '.join(wanted)}", basis)
+        return self._keep(
+            found.isin(wanted).to_numpy(dtype=bool), f"only census county {', '.join(wanted)}", basis, PLACE
+        )
 
     def combined_report(self) -> dict[str, Any]:
         """The import reports of all files, added up."""
