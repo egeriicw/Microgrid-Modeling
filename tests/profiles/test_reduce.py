@@ -310,6 +310,20 @@ def test_a_file_on_another_clock_is_refused_with_the_evidence(tmp_path, product,
         _off(tmp_path, product, noon, -89.25)
 
 
+@pytest.mark.parametrize("quarter", [0.25, -0.25])
+def test_a_home_a_quarter_of_an_hour_off_is_refused_and_a_commercial_model_cannot_be(tmp_path, quarter) -> None:
+    """The longitude of a home is that of its weather station; of a commercial model, the middle of its state."""
+    with pytest.raises(ClockError, match="5 minutes are allowed"):
+        _off(tmp_path, "resstock", 12.95 + quarter, -89.25)
+    assert abs(_off(tmp_path, "comstock", 12.95 + quarter, -89.25) or 0) == pytest.approx(15, abs=2)
+
+
+@pytest.mark.parametrize("off", [32.2, -32.2])
+def test_a_commercial_model_more_than_half_an_hour_off_is_refused(tmp_path, off) -> None:
+    with pytest.raises(ClockError, match="30 minutes are allowed"):
+        _off(tmp_path, "comstock", 12.95 + off / 60, -89.25)
+
+
 def test_a_clock_that_the_file_does_not_show_is_not_claimed_to_be_tested(tmp_path) -> None:
     assert _off(tmp_path, "resstock", 12.0, None) is None
     timer = np.tile(np.arange(96) // 4 % 24 >= 7, 365) & np.tile(np.arange(96) // 4 < 17, 365)

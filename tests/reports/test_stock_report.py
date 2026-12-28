@@ -357,7 +357,7 @@ def test_a_city_that_resstock_does_not_name_falls_back_to_its_county(reports):
     assert "CAUTION" not in reports["city"].markdown
 
 
-def test_homes_in_a_county_outside_the_citys_tracts_are_pointed_out(root, tmp_path):
+def test_a_tract_list_with_none_of_the_counties_the_citys_homes_are_in_is_refused(root, tmp_path):
     import shutil
 
     other = tmp_path / "data"
@@ -366,8 +366,8 @@ def test_homes_in_a_county_outside_the_citys_tracts_are_pointed_out(root, tmp_pa
     path.write_text(path.read_text().replace("24031700101,1,1", "24001000100,1,1\n24031700101,0,0"))
     text = path.read_text().replace("24031700102,1,\n24031700103,,1\n", "")
     path.write_text(text)
-    report = build_stock_report(other, place="bethesda", **FAST)
-    assert "CAUTION" in report.markdown and "24031" in json.dumps(section(report, 2))
+    with pytest.raises(ReportError, match="do not belong together.*24031.*bethesda.csv.*24001"):
+        build_stock_report(other, place="bethesda", **FAST)
 
 
 @pytest.mark.parametrize(

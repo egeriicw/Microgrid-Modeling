@@ -179,3 +179,21 @@ def test_a_name_that_fits_two_is_refused_with_both():
 def test_close_names_are_listed_the_closest_first():
     assert close_place_names("Clevland", "OH", OHIO)[0] == "Cleveland, OH"
     assert close_place_names("Zzyzx, OH", "OH", OHIO) == []
+
+
+@pytest.mark.parametrize(
+    ("written", "first"),
+    [
+        ("Cleveland, Cuyahoga County, OH", "Cleveland, OH"),
+        ("Cleveland (Cuyahoga County)", "Cleveland, OH"),
+        ("Cuyahoga County, Cleveland, Ohio", "Cleveland, OH"),
+        ("Cleveland Heights, Cuyahoga County", "Cleveland Heights, OH"),
+        ("Grove City, Franklin County, OH", "Grove City, OH"),
+        ("City of Cleveland, Cuyahoga County, OH", "Cleveland, OH"),
+    ],
+)
+def test_a_name_with_its_county_suggests_the_city_first_and_never_matches(written, first):
+    known = [*OHIO, "Cleveland Heights, OH", "Grove City, OH", "Columbus, OH"]
+    close = close_place_names(written, "OH", known)
+    assert close[0] == first and len(close) == len(set(close)) <= 5
+    assert find_place_name(written, "OH", known) is None

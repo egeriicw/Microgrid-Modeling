@@ -31,7 +31,7 @@ def test_shipped_register():
 @pytest.mark.parametrize(
     ("entry", "figures"),
     [
-        (RICHMOND, ["14,148", "6,260", "2.3", "0.64", "148", "815", "185"]),
+        (RICHMOND, ["14,148", "6,260", "2.3", "0.64", "148", "815", "185", "2,650", "11,700", "4,605", "14.3"]),
         (HOSPITALS, ["237 million", "86%", "31%", "17%", "3-4%"]),
         (MARYLAND, ["54%", "26%", "20%", "45%"]),
     ],
@@ -47,7 +47,7 @@ def test_matching():
     assert ids("comstock", "VA") == [RICHMOND]  # a state report includes Richmond
     assert ids("resstock", "VA", county="51760") == []
     assert ids("comstock", "VA", county="51760", measure="weight") == [RICHMOND]
-    assert ids("comstock", "VA", county="51760", measure="annual_energy.electricity.total") == []
+    assert ids("comstock", "VA", county="51760", measure="annual_energy.electricity.total") == [RICHMOND]
     assert ids("comstock", "VA", county="51760", measure="floor_area") == [RICHMOND]
     assert ids("comstock", "PA") == [HOSPITALS]
     assert ids("comstock", "PA", measure="annual_energy.natural_gas.total") == [HOSPITALS]
@@ -110,6 +110,41 @@ def test_what_a_warning_touches(tmp_path):
     assert not w.touches("education") and not w.touches("office", "weight")
 
 
+RATIOS = ("per_floor_area", "per_building")
+
+
+@pytest.mark.parametrize(
+    ("written", "marked"),
+    [("", RATIOS), ("ratios: none, ", ()), ("ratios: [per_building], ", ("per_building",)), (None, RATIOS)],
+)
+def test_a_warning_says_whether_ratios_are_doubtful_too(tmp_path, written, marked):
+    new = "ratios: [per_floor_area, per_building], " if written is None else written
+    (w,) = _load(tmp_path, ENTRY.replace("measure:", new + "measure:"))
+    energy = "annual_energy.electricity.total"
+    assert w.touches(measure=energy) and w.touches("office", energy)  # a total, whatever is said of ratios
+    assert tuple(r for r in RATIOS if w.touches("office", energy, r)) == marked
+    assert not w.touches(None, "weight", "per_building")
+
+
+def test_too_much_of_one_use_shifts_the_ratio_of_a_group_that_mixes_it_with_others(tmp_path):
+    (w,) = _load(tmp_path, ENTRY.replace("measure:", "building_use: office, ratios: none, measure:"))
+    energy = "annual_energy.electricity.total"
+    assert w.touches(None, energy, "per_floor_area")
+    assert not w.touches("office", energy, "per_floor_area") and not w.touches("retail", energy, "per_floor_area")
+
+
+def test_what_each_shipped_warning_says_of_energy_per_square_foot():
+    """Sections 7 and 8 of the outside checks: normal in Richmond and Maryland, and within the health care row."""
+    energy = "annual_energy.electricity.total"
+    richmond, hospitals, maryland = load_warnings()
+    for w in (richmond, maryland):
+        assert w.touches(None, energy) and not w.touches(None, energy, "per_floor_area")
+        assert "energy per square foot" in w.text.lower()
+    assert hospitals.touches("health_care", energy) and hospitals.touches(None, energy, "per_floor_area")
+    assert not hospitals.touches("health_care", energy, "per_floor_area")
+    assert richmond.touches(None, energy, "per_building")  # its small warehouses distort the count
+
+
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
@@ -132,6 +167,12 @@ def test_what_a_warning_touches(tmp_path):
         ("measure: annual_energy", "measure: []", "at least one"),
         ("measure: annual_energy", "measure: [weight, energy]", "energy"),
         ("measure: annual_energy", "measure: [weight, weight]", "twice"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: []", "ratios.*none"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: normal", "ratios.*normal"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: [per_home]", "ratios.*per_home"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: [none]", "ratios.*none"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: [per_building, per_building]", "twice"),
+        ("measure: annual_energy", "measure: annual_energy, ratios: null", "ratios"),
         ("2026-01-02", "yesterday", "added"),
         ("id: a", "id: A b", "id"),
         ("version: 1", "version: 3", "version"),
