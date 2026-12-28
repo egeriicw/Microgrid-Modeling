@@ -35,7 +35,7 @@ import pandas as pd
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
 from microgrid.datasets.timeseries import RAW_FOLDER, Source, recorded_parts, recorded_state, series_folder
 from microgrid.profiles import ProfileError, load_profiles
-from microgrid.profiles.clock import MAX_MINUTES_OFF
+from microgrid.profiles.clock import MAX_MINUTES_OFF, MAX_MINUTES_OFF_AT_STATION
 from microgrid.profiles.reduce import ANNUAL, FLOAT32, HALF_STEP, HOURLY, OTHER_USES, SPLIT, kept_columns
 from microgrid.stock.errors import StockError
 from microgrid.stock.table import build_stock_table
@@ -155,10 +155,11 @@ def _check(
     print(f"  the daylight in {len(off):,} files shows their clock; for the rest it was not tested or cannot be seen")
     if off:
         worst_clock = max(off, key=abs)
+        allowed = MAX_MINUTES_OFF_AT_STATION if product == "resstock" else MAX_MINUTES_OFF
         verdict(
             f"their clock is Eastern Standard Time (noon by the sun at most {abs(worst_clock):.0f} minutes from where "
-            f"it should be, {MAX_MINUTES_OFF:.0f} allowed)",
-            abs(worst_clock) <= MAX_MINUTES_OFF,
+            f"it should be, {allowed:.0f} allowed)",
+            abs(worst_clock) <= allowed,
         )
     if not partial:
         absent = sorted(set(annual.index) - set(here), key=int)

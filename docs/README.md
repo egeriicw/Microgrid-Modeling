@@ -29,6 +29,8 @@ For what stage 1 does, how to use it and its limits, start with [`stage-1-closeo
 | [`reference/ontology.md`](./reference/ontology.md) | The common vocabulary of building concepts, and warnings about the NREL numbers. |
 | [`reference/mapping-profiles.md`](./reference/mapping-profiles.md) | How to write a mapping profile to load a new data source. |
 | [`runbooks/download-nrel-data.md`](./runbooks/download-nrel-data.md) | Downloading and checking the public NREL building tables. |
+| [`runbooks/summarise-the-stock.md`](./runbooks/summarise-the-stock.md) | Summarising the building stock of a state, county or place from the command line, and saving a stock table. |
+| [`runbooks/view-stage-1-results.md`](./runbooks/view-stage-1-results.md) | Building and opening the read-only pages that show stage 1 results. |
 | [`runbooks/make-a-stock-report.md`](./runbooks/make-a-stock-report.md) | Making a building stock report for a city, county or state. |
 | [`runbooks/download-hourly-profiles.md`](./runbooks/download-hourly-profiles.md) | Getting and checking hourly energy figures for each modelled building. |
 | [`reference/stock-ranges.md`](./reference/stock-ranges.md) | What the ranges on stock figures mean. |
