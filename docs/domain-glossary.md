@@ -68,4 +68,24 @@ Terms for the vocabulary, import and download work. The design is in [`stage-1-d
 | **Import report** | What an import returns alongside the table: what mapped, what did not, what was filled or estimated, and which source fields were unused. |
 | **Estimate flag** | A true/false column, `<concept>__estimated`, present when any row of that concept was filled by a default or estimated. True for rows whose value is an estimate. |
 | **Model identifier** | Concept `model_id`: identifies the simulated model, not the row or a real building. Unique only within one product, so use it with the product. |
+| **Model** | In stage 1, one simulated building (ResStock: one home) with a `model_id`. Figures count distinct models, not rows. |
+| **Data root** | The folder, outside the repository, that holds downloaded and outside files. There is no default. |
+| **Manifest** | The list in the data root of each downloaded file's size and checksum (a fingerprint of its contents). |
+| **Stock table** | One row per row of NREL's table for one product and one state, in ontology terms, with weight, location and annual energy. |
+| **Summary** | Weighted figures from a stock table for groups of rows (for example by building use). |
+| **Range (sampling range)** | 5th to 95th percentile of a figure over repeats that redraw the models. It says how far the figure could move if NREL had simulated other buildings. It is **not** the accuracy of the figure. |
+| **Allocation** | ComStock only: the floor area NREL set in advance for one census tract, building type and size range. |
+| **Stratum** | ComStock only: the pool of models (same sampling region, building type and size range) that may stand in for one another when a range is worked out. Also called a group. |
+| **Models carrying the figure** | How many equally large models would be as concentrated as the real ones. Under 15, the figure is marked "carried by few models". |
+| **Too narrow** | Mark on a range when much of the figure rests on strata of three models or fewer. |
+| **Warning** | A known problem with NREL's data, kept in `reference/warnings.yaml` and printed beside the figures it affects. |
+| **Place** | A named set of counties, or a city with a list of census tracts, defined in `outside/places.yaml`. |
+| **Census tract** | A small census area of a few thousand people. ComStock mixes the tract codes of the 2010 and 2020 censuses. |
+| **Census vintage** | The five years of the census survey used for home counts, for example 2015-2019. Always chosen by the user. |
+| **Utility sales** | Electricity and gas utilities sold in a state (from the US Energy Information Administration). |
+| **Coverage (benchmark)** | The share of commercial sales ComStock would reach if it were exact for the building kinds it has: about 68% electricity, 48% gas. |
+| **Hourly profile** | 8,760 figures for 2018, kWh in each hour, for one model and not multiplied by its weight. |
+| **Hour beginning** | The start of the hour a figure covers: 00:00 means midnight to 1 a.m. In hourly profiles the clock is Eastern Standard Time all year. |
+| **Negative trace** | A small below-zero use in NREL's 15-minute data. Hours that come out negative are stored as zero; above 1 kWh a year in one column the model is refused. |
 
+"Place", "model" and "coverage" have these meanings in stage 1 only; the engine terms above are separate.
