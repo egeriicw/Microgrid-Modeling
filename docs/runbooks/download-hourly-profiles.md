@@ -52,6 +52,8 @@ For commercial buildings use `--product comstock --release 2025_release_3`.
 - If nothing arrives any more, the run ends and says how many models it did not try.
 - Every file's clock is tested ([how](../reference/hourly-profiles.md#the-clock)); the command prints how many confirmed
   it.
+- It also prints how many source files were compared with the store's checksum and how many by size only
+  ([what the checks prove](../reference/download-checks.md)).
 - It ends with `the state is complete` once every model of the state is stored.
 
 What to expect for DC, measured on a cloud machine:
@@ -133,6 +135,8 @@ For ComStock use `comstock_amy2018_release_3`. The address, size and checksum of
 |---|---|
 | `... data_dictionary.tsv is missing` | Download the annual tables first. |
 | `another run is working on ...` | Wait for it. Only one run per product and state at a time. |
+| `... is a link, not a file or folder of the download` | Something in the state's folder leads elsewhere, and the command would write or delete there. Remove the link and run it again. |
+| `... rows; more than ...` or `... unpacks to ...` | The file is far larger than any of NREL's, so it is not read. The model is left out. |
 | `... was changed since it was written` | Move the named file out of the data root and run the download again. |
 | `the store has replaced the files of ...` | NREL has published new files. Move the state's folder away and start again, so old and new are not mixed. |
 | `the annual tables of ... are not under ...` | Download the annual tables first. |

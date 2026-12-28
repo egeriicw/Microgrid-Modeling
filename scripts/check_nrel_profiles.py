@@ -146,6 +146,7 @@ def check(name: str, root: Path, state: str, ontology: Ontology) -> bool:
 def _as_downloaded(name: str, wanted: Selection, root: Path) -> bool:
     """Whether the state's files are those of a finished download, by the manifest's checksums."""
     report, plan, folder = verify(wanted, root), recorded_plan(wanted, root), state_folder(wanted)
+    print(f"  {report.arrived}")
     tables = [
         p.relative_to(root).as_posix()
         for p in sorted((root / folder).rglob("*"))

@@ -7,24 +7,31 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e ".[dev]"
-      - run: ruff check src tests
-      - run: ruff format --check src tests
-      - run: mypy
+      - run: pip install uv
+      # The versions in uv.lock, with their checksums; fails if the lock does not fit pyproject.toml.
+      - run: uv sync --locked --extra dev
+      - run: uv run --locked --extra dev ruff check src tests
+      - run: uv run --locked --extra dev ruff format --check src tests
+      - run: uv run --locked --extra dev mypy
 
   engine:
     runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.12"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e ".[dev]"
+      - run: pip install uv
+      - run: uv sync --locked --extra dev
       # Engine tests run on the installed package and synthetic fixtures only (no real data in CI).
-      - run: pytest -q --cov=microgrid --cov-report=term-missing -m "not integration"
+      - run: uv run --locked --extra dev pytest -q --cov=microgrid --cov-report=term-missing -m "not integration"
 
   api:
     runs-on: ubuntu-latest

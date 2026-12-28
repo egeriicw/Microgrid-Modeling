@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import tempfile
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pandas as pd
 
+from microgrid.datasets.outputs import ALLOW_OPTION, GitState, git_state, replacement
 from microgrid.stock.design import SAMPLE_DESIGNS
 from microgrid.stock.errors import StockError
 from microgrid.stock.marks import KnownProblem, warning_line, warning_mark, warnings_on
@@ -38,7 +38,7 @@ def format_summary(summary: Summary, provenance: Provenance, problems: Sequence[
     lines = [
         f"{p.product} {p.release}, weather {p.weather}, state {p.state}: "
         f"{used} from {len(p.files)} file(s), {m['models']:,} models",
-        *(f"Filter: {f}" for f in _filters(summary, p)),
+        *(f"Filter: {_one_line(f)}" for f in _filters(summary, p)),
         f"Weights count {summary.basis}. Imported through {p.profile} version {p.profile_version}, "
         f"ontology version {p.ontology_version}. Range seed {m['seed']}.",
         MODELLED,
@@ -74,7 +74,21 @@ def format_summary(summary: Summary, provenance: Provenance, problems: Sequence[
         title = first["figure"].replace("_", " ")
         lines += ["", title if first["figure"] in ("count", "share_of_count") else f"{first['measure']}: {title}"]
         lines.append(shown.to_string())
-    return "\n".join([*lines, "", *_notes(summary, provenance)])
+    return printable("\n".join([*lines, "", *(_one_line(n) for n in _notes(summary, provenance))]))
+
+
+# Control characters but tab and line end, and the marks that turn the direction of writing around.
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def printable(text: str) -> str:
+    """Text for a terminal. A saved table or data from elsewhere may hold codes that a terminal would obey."""
+    return _CONTROLS.sub("?", text)
+
+
+def _one_line(text: str) -> str:
+    """So that a text from a file cannot pass for a line of the program's own."""
+    return re.sub(r"[\r\n]+", " ", text)
 
 
 def _touching(row: pd.Series, summary: Summary, whole: bool, problems: Sequence[KnownProblem]) -> list[int]:
@@ -161,39 +175,72 @@ def _ends(row: pd.Series, allocated: bool) -> str:
     return text + " ({:+.1%}/{:+.1%})".format(*((row[end] - value) / abs(value) for end in ("low", "high")))
 
 
-def check_destination(path: Path, *, overwrite: bool = False, formats: tuple[str, ...] = FORMATS) -> None:
-    """Refuse a name that cannot be written, or that would replace something."""
+def check_destination(
+    path: Path,
+    *,
+    overwrite: bool = False,
+    formats: tuple[str, ...] = FORMATS,
+    allow_in_repository: bool = False,
+) -> None:
+    """Refuse a name that cannot be written, that would replace something, or that could be committed by accident.
+
+    ``allow_in_repository`` lets the file be in a git repository, but it never replaces one that git tracks.
+    """
     if path.suffix.lower() not in formats:
         raise StockError(f"cannot write {path}: the name must end in one of {list(formats)}")
     if not path.parent.is_dir():
         raise StockError(f"cannot write {path}: its folder does not exist")
-    if _in_git(path):
+    state = git_state(path.parent.resolve() / path.name)
+    if state in (GitState.TRACKED, GitState.UNKNOWN):
         raise StockError(f"cannot write {path}: it is a file that git keeps, or git cannot say; choose another name")
+    if state is GitState.UNTRACKED and not allow_in_repository:
+        raise StockError(
+            f"cannot write {path}: it is in a git repository, where it could be committed by accident; choose a folder "
+            f"outside it, or give {ALLOW_OPTION}"
+        )
     if os.path.lexists(path) and not overwrite:
         raise StockError(f"cannot write {path}: it exists already (--force replaces it)")
 
 
-def _in_git(path: Path) -> bool:
-    """Whether git tracks this file. Yes also where the folder is in a git work tree and git gives no answer."""
-    folder = path.parent.resolve()
-    if not any((p / ".git").exists() for p in (folder, *folder.parents)):
-        return False
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}  # which could name another repository
-    command = ["git", "-C", str(folder), "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path.name]
-    try:
-        return subprocess.run(command, capture_output=True, check=False, env=env).returncode != 1  # 1: not tracked
-    except OSError:
-        return True
+_FORMULA = ("=", "+", "-", "@", "\t", "\r")  # a cell that starts with one of these is run by a spreadsheet
 
 
-def write_summary(summary: Summary, provenance: Provenance, path: Path | str, *, overwrite: bool = False) -> None:
+def _harmless(table: pd.DataFrame) -> pd.DataFrame:
+    """The table with a ``'`` before every text that a spreadsheet would take for a formula. Numbers are not touched."""
+
+    def cell(value: Any) -> Any:
+        return f"'{value}" if isinstance(value, str) and value.startswith(_FORMULA) else value
+
+    texts = [c for c in table if not (pd.api.types.is_numeric_dtype(table[c]) or pd.api.types.is_bool_dtype(table[c]))]
+    return table.assign(**{str(c): [cell(v) for v in table[c].astype(object)] for c in texts})
+
+
+def _harmless_json(text: str) -> str:
+    """The same JSON, in which no text has a formula after a comma or semicolon, where a spreadsheet splits the line.
+
+    Outside of texts JSON has none of ``=``, ``+`` and ``@`` there, and before a ``-`` it has a space here.
+    """
+    found = re.compile(r"(?<=[,;])( *[=+@]|-)")
+    return found.sub(lambda m: f"{m[0][:-1]}\\u{ord(m[0][-1]):04x}", text)
+
+
+def write_summary(
+    summary: Summary,
+    provenance: Provenance,
+    path: Path | str,
+    *,
+    overwrite: bool = False,
+    allow_in_repository: bool = False,
+) -> None:
     """Write every figure at full precision. A JSON file holds the provenance beside the figures; a CSV file holds it in
-    lines before the header that start with ``#`` (``pandas.read_csv(path, comment="#")`` skips them).
+    lines before the header that start with ``#`` (``pandas.read_csv(path, comment="#")`` skips them). In a CSV file a
+    text that a spreadsheet would run as a formula has a ``'`` before it.
 
-    An existing file is replaced only with ``overwrite``, and one that git tracks never.
+    An existing file is replaced only with ``overwrite``, and one that git tracks never. A place in a git repository is
+    refused without ``allow_in_repository``.
     """
     path = Path(path)
-    check_destination(path, overwrite=overwrite)
+    check_destination(path, overwrite=overwrite, allow_in_repository=allow_in_repository)
     about = {
         "provenance": provenance.to_dict(),
         "filters": list(_filters(summary, provenance)),
@@ -208,23 +255,12 @@ def write_summary(summary: Summary, provenance: Provenance, path: Path | str, *,
         figures = rows.where(rows.notna(), None).to_dict(orient="records")
         text = json.dumps(about | {"figures": figures}, indent=1, allow_nan=False) + "\n"
     else:
-        head = [f"# {key}: {json.dumps(value)}" for key, value in about.items()]
-        text = "\n".join(head) + "\n" + summary.table.to_csv(index=False, lineterminator="\n")
-    _write(path, text)
+        head = [f"# {key}: {_harmless_json(json.dumps(value))}" for key, value in about.items()]
+        text = "\n".join(head) + "\n" + _harmless(summary.table).to_csv(index=False, lineterminator="\n")
+    replace_file(path, lambda out: out.write(text.encode("utf-8")))
 
 
-def _write(path: Path, text: str) -> None:
-    replace_file(path, lambda tmp: tmp.write_text(text, encoding="utf-8", newline=""))
-
-
-def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+def replace_file(path: Path, write: Callable[[IO[bytes]], object]) -> None:
     """Through a temporary file, so that a failed run leaves no half-written result under the final name."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
-    try:
-        os.close(fd)
-        write(Path(tmp))
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    with replacement(path) as out:
+        write(out)

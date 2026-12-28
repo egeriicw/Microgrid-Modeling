@@ -36,7 +36,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from microgrid.datasets.manifest import FileEntry, Manifest, _human, sha256_file
+from microgrid.datasets.manifest import FileEntry, Manifest, _human, arrival_checks, sha256_file
 from microgrid.datasets.oedi import (
     STORE_URL,
     Log,
@@ -47,8 +47,10 @@ from microgrid.datasets.oedi import (
     _download_one,
     _free_bytes,
     _need_root,
+    _new_part,
     _read_or_empty,
     _relative_path,
+    _remove_stale_parts,
     _update_manifest,
     _urlopen,
     list_objects,
@@ -67,6 +69,7 @@ _FACTS_FIELD = "oedi_hourly_facts"  # our top-level field in the manifest: state
 _PART_FIELD = "hourly"  # our field in the entry of a part file
 _NAME = re.compile(r"(?P<model>[1-9][0-9]*)-0\.parquet")
 _RAW_LEFTOVER = re.compile(r"[0-9]+-0\.parquet|\.[0-9]+-0\.parquet\.[0-9a-f]{32}\.part")
+_PART_FILE = re.compile(r"\.?part-[0-9]+\.parquet(\..*)?")  # or a temporary name of one
 _DISK_FULL = (errno.ENOSPC, errno.EDQUOT)
 
 _NOTE = b"note"  # in the schema metadata of a reduced table: something about this model worth keeping
@@ -85,6 +88,7 @@ class Source:
     etag: str
     sha256: str  # of the raw file, which is not kept
     fetched: str  # date, UTC
+    checked: str = ""  # how the raw file was compared with the store: "md5", "size only", or "" if not recorded
     note: str = ""  # what the reduction had to say about this model, if anything
     details: Mapping[str, Any] = field(default_factory=dict)  # the same in figures
 
@@ -208,9 +212,16 @@ def _state_lock(folder: Path) -> Iterator[None]:
         os.close(fd)
 
 
+def _refuse_links(folder: Path) -> None:
+    """Refuse a link where this module writes or deletes: it would do so wherever the link leads."""
+    for path in folder.iterdir():
+        if path.is_symlink() and (path.name == RAW_FOLDER or _PART_FILE.fullmatch(path.name)):
+            raise OediError(f"{path} is a link, not a file or folder of the download; remove it and run this again")
+
+
 def _clear_raw(raw: Path) -> None:
     """Remove the raw files of a run (this one, or one that was killed), and their folder if nothing else is in it."""
-    if not raw.is_dir():
+    if raw.is_symlink() or not raw.is_dir():
         return
     for path in raw.iterdir():
         if _RAW_LEFTOVER.fullmatch(path.name) and not path.is_dir():
@@ -248,25 +259,21 @@ def _write_part(path: Path, tables: Iterable[pa.Table]) -> None:
     schema = tables[0].schema
     floats = [f.name for f in schema if pa.types.is_floating(f.type)]
     times = [f.name for f in schema if pa.types.is_timestamp(f.type)]
-    tmp = path.with_name(f".{path.name}.part")
-    try:
-        with open(tmp, "wb") as out:
-            with pq.ParquetWriter(
-                out,
-                schema,
-                compression="zstd",
-                compression_level=9,
-                use_dictionary=[f.name for f in schema if f.name not in floats + times],
-                column_encoding=dict.fromkeys(floats, "BYTE_STREAM_SPLIT")
-                | dict.fromkeys(times, "DELTA_BINARY_PACKED"),
-            ) as writer:
-                for table in tables:
-                    writer.write_table(table, row_group_size=len(table))
-            out.flush()
-            os.fsync(out.fileno())
+    _remove_stale_parts([path])  # of a run that was killed
+    with _new_part(path) as (tmp, out):
+        with pq.ParquetWriter(
+            out,
+            schema,
+            compression="zstd",
+            compression_level=9,
+            use_dictionary=[f.name for f in schema if f.name not in floats + times],
+            column_encoding=dict.fromkeys(floats, "BYTE_STREAM_SPLIT") | dict.fromkeys(times, "DELTA_BINARY_PACKED"),
+        ) as writer:
+            for table in tables:
+                writer.write_table(table, row_group_size=len(table))
+        out.flush()
+        os.fsync(out.fileno())
         os.replace(tmp, path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def _with_state(manifest: Manifest, sel: Selection, state: SeriesState) -> Manifest:
@@ -364,6 +371,7 @@ def download_series(
         raise OediError(f"{folder} is outside the data root {root}; refusing")
     folder.mkdir(parents=True, exist_ok=True)
     with _state_lock(folder):
+        _refuse_links(folder)
         raw = folder / RAW_FOLDER
         _clear_raw(raw)
         here, gone = _present(sel, root, listed, log)
@@ -403,7 +411,7 @@ def download_series(
             labels = dict(table.schema.metadata or {})
             note = labels.pop(_NOTE, b"").decode()
             details = json.loads(labels.pop(_DETAILS, b"{}"))
-            source = Source(model, url, obj.size, obj.etag, entry.sha256, today, note, details)
+            source = Source(model, url, obj.size, obj.etag, entry.sha256, today, obj.checked, note, details)
             return source, table.replace_schema_metadata(labels)
 
         failed: dict[str, str] = {}
@@ -439,6 +447,8 @@ def download_series(
             _clear_raw(raw)
         complete = not set(listed) - here
         _update_manifest(root, lambda m: _with_state(m, sel, SeriesState(tuple(listed), complete)))
+        if arrived := arrival_checks(p.entry for p in recorded_parts(sel, root)):
+            log(f"sources of the models here, {arrived}")
     return SeriesResult(done, len(chosen) - len(todo), bytes_done, complete, failed, not_tried)
 
 

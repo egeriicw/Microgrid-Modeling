@@ -1,15 +1,32 @@
 # Custom ignores for project specific files
 
-*.parquet
-*.csv
+# Data and results, in capitals or not: git tells them apart on Linux. A utility's meter readings are often .xml
+# (Green Button). .json is not here, because the repository has its own: private .json belongs in /private/.
+*.[pP][aA][rR][qQ][uU][eE][tT]
+*.[cC][sS][vV]
+*.[tT][sS][vV]
+*.[tT][xX][tT]
+*.[xX][mM][lL]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[zZ][iI][pP]
+*.[gG][zZ]
 *.png
-*.xlsx
+!/web/spikes/**/*.png
 *.ipynb-test
-*.tsv
-*.txt
 
-# Downloaded data (top-level folder only: tests/fixtures/data/ is part of the repo)
-/data/
+# Downloaded data (top-level folder only: tests/fixtures/data/ is part of the repo), but for the empty folders' markers
+/data/**
+!/data/**/
+!/data/**/.placeholder
+
+# Private files, such as meter readings: nothing in this folder is ever committed but its README
+/private/*
+!/private/README.md
+
+# Websites made with "python -m microgrid.reports site --out site", or another name that ends in -site
+/site/
+/*-site/
 
 
 

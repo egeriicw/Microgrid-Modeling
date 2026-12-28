@@ -131,7 +131,9 @@ what must be settled before anything is reachable over a network.
 - **Site pages**: a place name with script, image and link code came out escaped on every page. Nothing loads from outside.
   In the Markdown report it is escaped too. The JSON has it raw, which is right for JSON.
 - **Server**: 127.0.0.1 only; `Host` checked; only listed files; links out of the folder, `..` and `%00` refused; GET and HEAD only.
-- **Writers**: temporary file then rename; `--force` replaces only an earlier report or site; tracked files and the data root are refused.
+- **Writers**: temporary file then rename; tracked files and the data root are refused.
+  *Correction, 2026-12-28:* this said that `--force` replaces only an earlier report or site. That is true for the report
+  and site commands. For `stock --out` and `--save-table`, `--force` replaces any untracked file with the right ending.
 - **Regular expressions**: none seen with catastrophic backtracking (by reading).
 - **Secrets**: no known token or key format in the 366 commits of this branch. A broader search hit only
   `docs/infrastructure.md` and `docs/handoff/wip/` among documents; those are outside stage 1 and were not judged.

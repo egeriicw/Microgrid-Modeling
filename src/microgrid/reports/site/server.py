@@ -13,6 +13,7 @@ from microgrid.reports.errors import ReportError
 from microgrid.reports.site.build import own_files
 
 ADDRESS = "127.0.0.1"
+POLICY = "default-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 
 
 def make_server(folder: Path | str, port: int) -> ThreadingHTTPServer:
@@ -45,6 +46,7 @@ class _Server(ThreadingHTTPServer):
 class _Handler(SimpleHTTPRequestHandler):
     """Gives out the files that the site's marker lists, and nothing else that may be in or beside the folder."""
 
+    timeout = 30  # seconds without a word from the browser, after which the connection and its thread are let go
     site: Path
     files: frozenset[str]
     extensions_map = SimpleHTTPRequestHandler.extensions_map | {".md": "text/plain; charset=utf-8"}
@@ -64,7 +66,7 @@ class _Handler(SimpleHTTPRequestHandler):
         return super().send_head()
 
     def end_headers(self) -> None:
-        self.send_header("Content-Security-Policy", "default-src 'self'; img-src data:; base-uri 'none'")
+        self.send_header("Content-Security-Policy", POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()

@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from microgrid.datasets.outputs import run_git
 from microgrid.ontology import Ontology, load_ontology
 from microgrid.reference import (
     DataWarning,
@@ -729,8 +730,9 @@ def code_version() -> str:
     here = Path(__file__).resolve()
 
     def git(*command: str) -> str:
-        done = subprocess.run(["git", "-C", str(here.parent), *command], capture_output=True, text=True, check=True)
-        return done.stdout.strip()
+        done = run_git(here.parent, *command)
+        done.check_returncode()
+        return done.stdout.decode().strip()
 
     try:
         if Path(git("rev-parse", "--show-toplevel")).resolve() != here.parents[3]:

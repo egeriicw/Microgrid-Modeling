@@ -4,6 +4,8 @@ This runs one command on your Mac. It looks at your real ResStock/ComStock files
 back to the team. It answers: what is on disk, which release it looks like, whether the files match what the model
 expects, and whether any buildings are incomplete. You do not need to know pandas.
 
+The report calls your data folder `<data root>` and does not say where it is on your computer.
+
 **The tool never changes your data.** It only reads. It refuses to write its report inside your data folder, and it
 refuses to overwrite an existing file. It does not download anything and does not delete anything.
 

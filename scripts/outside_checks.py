@@ -19,6 +19,7 @@ import csv
 import hashlib
 import io
 import math
+import os
 import re
 import sys
 import zipfile
@@ -289,8 +290,10 @@ def city_tracts(census: Path, place: str, county: str | None = None) -> pd.DataF
     return out
 
 
-def write_tracts(census: Path, place: str, path: Path) -> None:
+def write_tracts(census: Path, place: str, path: Path, *, overwrite: bool = False) -> None:
     """The tracts that touch the place, as the ``tract_file`` of an entry in ``outside/places.yaml``."""
+    if os.path.lexists(path) and not overwrite:
+        raise OutsideCheckError(f"cannot write {path}: it exists already (--force replaces it)")
     tracts = city_tracts(census, place)
     tracts = tracts[tracts["land_share"] > 0].round(4).reset_index()
     tracts.insert(1, "nhgis_tract_gisjoin", tracts["tract_geoid"].map(geoid_to_gisjoin_tract))
@@ -779,14 +782,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checksums", action="store_true", help="print the outside files' SHA-256 and stop")
     parser.add_argument("--write-tracts", type=Path, metavar="FILE", help="write a city's tract list and stop")
     parser.add_argument("--census-place", metavar="CODE", help="the city for --write-tracts: seven digits, state first")
+    parser.add_argument("--force", action="store_true", help="replace the --write-tracts file if it exists")
     args = parser.parse_args(argv)
     if (args.write_tracts is None) != (args.census_place is None):
         parser.error("--write-tracts and --census-place go together (for Cleveland, Ohio: --census-place 3916000)")
+    if args.force and args.write_tracts is None:
+        parser.error("--force only applies to --write-tracts")
     try:
         if args.checksums:
             print_checksums(args.data_root / "outside")
         elif args.write_tracts:
-            write_tracts(args.data_root / "outside/census", args.census_place, args.write_tracts)
+            write_tracts(args.data_root / "outside/census", args.census_place, args.write_tracts, overwrite=args.force)
         else:
             data = Data(args.data_root)
             for name in args.section or SECTIONS:
