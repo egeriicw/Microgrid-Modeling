@@ -38,6 +38,7 @@ where = ["src"]
 "microgrid.ontology" = ["*.yaml"]
 "microgrid.reference" = ["*.yaml"]
 "microgrid.mapping" = ["profiles/*.yaml"]
+"microgrid.reports.site" = ["assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
