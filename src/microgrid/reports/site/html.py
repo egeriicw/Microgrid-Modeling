@@ -13,6 +13,7 @@ MARK_IDS = {
     "(fixed)": "mark-fixed",
     "[few models]": "mark-few-models",
     "[too narrow]": "mark-too-narrow",
+    "[state warning]": "mark-state-warning",
 }
 _MARK = re.compile(r"\[warnings? ([0-9, ]+)\]|" + "|".join(map(re.escape, MARK_IDS)))
 # "section 6" of this report, but not "docs/x.md, section 8"

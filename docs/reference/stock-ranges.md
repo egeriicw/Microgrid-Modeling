@@ -100,7 +100,13 @@ because the number of homes cancels out.
 
 **Which to use:** for one county, `--county`, as the stock report does. NREL shares out the homes by an older census survey,
 so their number in a county is not left to chance in the way the breakdown's range suggests. To compare counties, use the
-averages, or read the wider ranges of the totals as cautious ones.
+averages, or read the wider ranges of the totals as cautious ones. The command prints a note on this under a breakdown of
+homes by place. Printing the narrower range there would change the method; the owner has been asked.
+
+**Commercial shares by county are cautious too.** Counties share models, so large counties rise and fall together. Drawing each
+county by itself misses that, and the range of a large county's share of the state's total comes out up to about twice too
+wide (1.25 to 1.9 times for Ohio's five largest, [final review](../validation/s1-final-round-review.md), section 1). The command
+prints a note. A county's own total is not affected.
 
 ### Choosing rows in Python
 

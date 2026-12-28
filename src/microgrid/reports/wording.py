@@ -29,6 +29,15 @@ WARNED = (
     "[warning 1]: the figure has a known problem, or part of what it covers has. The number is that of the warning "
     "below."
 )
+STATE_WARNED = (
+    "[state warning]: the figure is a total for the whole state, or worked out from one, and that includes a place "
+    "with a known problem. The note under the table says which."
+)
+SALES_INCLUDE_WARNED = (
+    "NREL's totals marked [{mark}] are for all of {state}. They are marked because they include {where}, whose "
+    "{sector} figures have a known problem ({evidence}). How much that shifts the total of {state} is not known. "
+)
+NOT_THIS_PLACE = "The mark does not concern the figures of {place} itself."
 WARNED_HEADLINE = (
     "WARNING: some figures in this report have a known problem. They are marked, such as [warning 1]. See the warnings "
     "in section 2 before you use them."

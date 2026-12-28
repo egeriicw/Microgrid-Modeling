@@ -57,6 +57,11 @@ For what stage 1 does, how to use it and its limits, start with [`stage-1-closeo
 | [`validation/s1-6-outside-checks.md`](./validation/s1-6-outside-checks.md) | NREL's totals against utility sales, census and federal surveys. |
 | [`validation/s1-7-report-review.md`](./validation/s1-7-report-review.md) | Review of the stock report. |
 | [`validation/s1-8-hourly-review.md`](./validation/s1-8-hourly-review.md) | Review of the hourly figures. |
+| [`validation/s1-fix-passes-review-2.md`](./validation/s1-fix-passes-review-2.md) | Second review of the fixes to the report and the hourly figures. |
+| [`validation/s1-end-to-end-qc.md`](./validation/s1-end-to-end-qc.md) | Stage 1 run from a clean copy on a state nobody had tried (Delaware). |
+| [`validation/s1-10-viewer-review.md`](./validation/s1-10-viewer-review.md) | Review of the results pages. |
+| [`validation/s1-final-round-review.md`](./validation/s1-final-round-review.md) | Review of the last round of changes, S1-9 and S1-11 to S1-14. |
+| [`security/s1-security-review.md`](./security/s1-security-review.md) | Security review of stage 1. |
 
 The `s2-` files in the same folder belong to the stage 2 design.
 

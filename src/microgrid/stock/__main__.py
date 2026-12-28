@@ -50,15 +50,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--table",
         type=Path,
-        help="summarise this .parquet file made with --save-table, not the downloads. It is refused if its rows were "
+        help="summarise this .parquet file made with --save-table, not the downloads. It is refused if its content was "
         "changed by accident or a careless edit; that does not detect a determined forger, so use only files whose "
-        "origin you know",
+        "origin you know. A loaded table is not compared with the downloads again",
     )
     ap.add_argument(
         "--accept-other-versions",
         action="store_true",
-        help="read a --table that was made with another version of the ontology or the mapping profile, or before its "
-        "rows could be checked for changes",
+        help="read a --table that was made with another version of the ontology or the mapping profile, or before it "
+        "could be checked for changes. The output says what differs. A profile this program does not have is refused",
     )
     ap.add_argument(
         "--county", action="append", help="only this county, by five-digit census code such as 42101; repeatable"
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
                 overwrite=args.force,
                 allow_in_repository=args.allow_in_repository,
             )
-        print(format_summary(summary, stock.provenance, _known_problems(stock)))
+        print(format_summary(summary, stock.provenance, _known_problems(stock), stock.load_remarks))
         if written := [str(path) for path in (args.out, args.save_table) if path is not None]:
             print("\n" + "\n".join(f"wrote {path}" for path in written))
         return 0

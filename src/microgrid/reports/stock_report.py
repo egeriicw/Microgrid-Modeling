@@ -16,11 +16,14 @@ from microgrid.reference import (
     HousingUnits,
     Place,
     ReferenceDataError,
+    city_in_name,
     close_place_names,
     find_place_name,
     housing_units,
     load_places,
     match_tracts,
+    says_county,
+    state_in_name,
     state_name,
     tracts_for,
     warnings_for,
@@ -54,6 +57,7 @@ from microgrid.stock.marks import warning_line, warning_words, warnings_on
 from microgrid.stock.summary import SHARES
 
 TITLE = "Building stock report"
+MOSTLY = 0.99  # of the homes in a city's counties; below it a report on the counties is not one on the city
 FORMAT = 2  # of the data; raise it when a key changes its meaning (2: single_model_share counts groups of 2 and 3)
 RELEASES = {"homes": ("resstock", "2025_release_1"), "commercial": ("comstock", "2025_release_3")}
 WEATHER = "amy2018"
@@ -160,13 +164,17 @@ def build_stock_report(
     }
     warnings = tuple(found.values())
     name = where.name if where else _whole(state)
-    sales = compare_with_sales(root, state, tables, ontology)
+    # On parts of the state that the place is not in. They touch only the state's totals beside the utility sales.
+    of_state = [] if where is None else [w for product, _ in RELEASES.values() for w in warnings_for(product, state)]
+    beyond = [w for w in of_state if w.id not in found]
+    sales = compare_with_sales(root, state, tables, ontology, beyond)
     whole = all(len(s.stock.table) == s.whole_rows for s in selected.values())
     maker = _Maker(ontology, summaries, census, scale_homes_to_census, warnings)
     homes, commercial = maker.part("homes"), maker.part("commercial")
     withheld = maker.withheld()
     cautions = list(dict.fromkeys(c for s in selected.values() for c in s.cautions))
     home_cautions = [text(c) for c in selected["homes"].cautions]
+    marked_beyond = any(sales.touched_beyond(i) for i in range(len(sales.rows)))
     printed = (date or datetime.date.today()).isoformat()
     code = code_version()
     files = _census_files(census.units)
@@ -186,7 +194,13 @@ def build_stock_report(
                 text(wording.OTHER_FUELS),
                 text(wording.WHAT_A_RANGE_MEANS),
                 text("Marks used in the tables:"),
-                bullets([*wording.MARKS, *([wording.WARNED] if warnings else [])]),
+                bullets(
+                    [
+                        *wording.MARKS,
+                        *([wording.WARNED] if warnings else []),
+                        *([wording.STATE_WARNED] if marked_beyond else []),
+                    ]
+                ),
                 *sales_blocks(
                     sales,
                     name,
@@ -194,6 +208,8 @@ def build_stock_report(
                     whole=whole,
                     scaled=scale_homes_to_census,
                     warned=lambda part, measure: maker.warned(part, None, "total", measure, None),
+                    warnings=warnings,
+                    county_name=lambda code: _county_name(code, tables["homes"]),
                 ),
                 *_warnings_blocks(warnings, name),
                 *[text(c) for c in cautions],
@@ -206,7 +222,7 @@ def build_stock_report(
         {"title": "3. Homes", "blocks": [*home_cautions, *homes]},
         {
             "title": "4. Commercial buildings",
-            "blocks": commercial,
+            "blocks": [*[text(c) for c in selected["commercial"].cautions], *commercial],
         },
         {"title": "5. How the place was selected", "blocks": _selection_blocks(selected, summaries, cautions)},
         {"title": "6. Figures without a range, and marked figures", "blocks": _withheld_blocks(withheld, maker)},
@@ -266,7 +282,22 @@ def _where(root: Path, place: str | None, state: str | None) -> tuple[Place | No
     states = sorted({state_of(code) for code in (found.counties or [str(found.census_place)])})
     if len(states) > 1:
         raise ReportError(f"{found.name} is in more than one state ({', '.join(states)}); a report covers one")
+    named = state_in_name(found.name)
+    if named is not None and named != states[0]:
+        area = f"counties {', '.join(found.counties)} are" if found.counties else f"code {found.census_place} is"
+        raise ReportError(
+            f"{found.name}: the name and the area do not belong together. The name is of a place in {named}, and the "
+            f"{area} in {states[0]}. Correct one of them in outside/places.yaml"
+        )
     return found, states[0]
+
+
+def _county_name(code: str, homes: StockTable) -> str:
+    """The name of the city that a county consists of, where it is one, and the code."""
+    names = homes.table["location_place"][homes.table["location_county"] == code]
+    distinct = names.dropna().unique()
+    one = len(distinct) == 1 and names.notna().all()
+    return f"{distinct[0]} (census county {code})" if one else f"census county {code}"
 
 
 def _select(
@@ -278,9 +309,11 @@ def _select(
         how = "every row of the state's table"
         return {part: _Selected(stock, rows[part], how) for part, stock in tables.items()}, (), None
     if where.counties:
-        _check_name_is_in(where, tables["homes"])
+        cautions = _check_name_is_in(where, tables["homes"])
         how = f"by county: census county {', '.join(where.counties)}"
-        chosen = {part: _Selected(s.in_counties(where.counties), rows[part], how) for part, s in tables.items()}
+        chosen = {
+            part: _Selected(s.in_counties(where.counties), rows[part], how, cautions) for part, s in tables.items()
+        }
         return chosen, where.counties, where
     tracts = tracts_for(where, root)
     counties = tuple(sorted({code[:5] for code in tracts.either}))
@@ -307,24 +340,58 @@ def _select(
     return {"homes": homes, "commercial": commercial}, counties, counted
 
 
-def _check_name_is_in(where: Place, stock: StockTable) -> None:
-    """A place of counties is found by its codes; its name is a label. But if the label is a city whose homes are all
-    elsewhere, the name or the codes are wrong."""
-    known = stock.table["location_place"].dropna().astype(str).unique()
+def _check_name_is_in(where: Place, stock: StockTable) -> tuple[str, ...]:
+    """A place of counties is found by its codes; its name is a label. But a label that is a city's must fit them: it is
+    refused if most of the city's homes are elsewhere, or if NREL does not know the city, unless ``whole_counties``
+    states what is meant. Returns what a reader must know where the label could still mislead."""
+    state = stock.provenance.state
+    city = city_in_name(where.name, state)
+    placed = stock.table[["location_place", "location_county"]].astype(object)
+    known = placed["location_place"].dropna().unique()
     try:
-        name = find_place_name(where.name, stock.provenance.state, known)
+        name = find_place_name(city or where.name, state, known)
     except ReferenceDataError:  # it fits two cities, so nothing follows from it
-        return
+        return ()
+    listed = ", ".join(where.counties)
+    all_of_it = f"every figure is for all of census county {listed}"
     if name is None:
-        return
-    homes = sorted(set(stock.table["location_county"][stock.table["location_place"] == name].astype(object)))
-    if not set(homes) & set(where.counties):
+        if where.whole_counties:
+            return (f"CAUTION: {where.name} is defined as the whole of its counties, so {all_of_it}.",)
+        if city is None:  # a county by its name, the state, or a label that cannot be a city's
+            whole_state = set(placed["location_county"].dropna()) <= set(where.counties)
+            return () if says_county(where.name) or whole_state else (_unknown_label(where, all_of_it),)
+        if len(where.counties) > 1:
+            return (_unknown_label(where, all_of_it),)
         raise ReportError(
-            f"{where.name}: the name and the counties do not belong together. ResStock's homes under {name} are in "
-            f"census county {', '.join(homes)}, and the counties given are {', '.join(where.counties)}. Correct one of "
-            f"them in outside/places.yaml. If you mean a county of that name, write it as {name.partition(',')[0]} "
-            f"County, {stock.provenance.state}"
+            f"{where.name}: ResStock has no homes under this name, so it cannot be checked that it belongs to census "
+            f"county {listed}. A report would have the figures of the whole county under the name of a city. If you "
+            f"mean the county, write its name with the word County in outside/places.yaml, such as {city} County, "
+            f"{state}, or add whole_counties: true to state that the place is all of the county. If you mean the city, "
+            "give census_place and tract_file"
         )
+    homes = placed["location_county"][placed["location_place"] == name]
+    inside = int(homes.isin(where.counties).sum())
+    if inside * 2 < len(homes):
+        raise ReportError(
+            f"{where.name}: the name and the counties do not belong together. ResStock's homes under {name} are "
+            f"{'mostly ' if inside else ''}in census county {', '.join(sorted(set(homes)))}, and the counties given "
+            f"are {listed}. Correct one of them in outside/places.yaml. If you mean a county of that name, write it as "
+            f"{name.partition(',')[0]} County, {state}"
+        )
+    everything = int(placed["location_county"].isin(where.counties).sum())
+    if inside < MOSTLY * everything:
+        return (
+            f"CAUTION: {where.name} is given here by its counties, so {all_of_it}, not for the city alone. "
+            f"{inside / everything:.0%} of the homes NREL has there are in {name}.",
+        )
+    return ()
+
+
+def _unknown_label(where: Place, all_of_it: str) -> str:
+    return (
+        f"CAUTION: {where.name} is not the name of a city or town in ResStock, so it cannot be checked that the name "
+        f"fits the area. In this report {all_of_it}."
+    )
 
 
 def _homes_of_city(where: Place, counties: tuple[str, ...], stock: StockTable) -> tuple[_Selected, Place]:

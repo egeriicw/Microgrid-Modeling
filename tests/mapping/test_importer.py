@@ -576,3 +576,28 @@ def test_a_wide_table_imports_in_reasonable_time(tmp_path):
     print(f"wide table: {seconds:.2f} s")
     assert r.table.shape == (rows, len(family.members) + 2)
     assert seconds < 30  # about 1 s on a development machine; the ceiling only catches a change in kind
+
+
+# --- files that would fill the memory (S1-SEC-03) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ending", "limit", "words"),
+    [
+        (".csv", "MAX_FILE_BYTES", "bytes;"),
+        (".csv", "MAX_ROWS", "lines;"),
+        (".parquet", "MAX_FILE_BYTES", "bytes;"),
+        (".parquet", "MAX_ROWS", "rows;"),
+        (".parquet", "MAX_UNPACKED_BYTES", "bytes when unpacked;"),
+    ],
+)
+def test_a_file_too_large_is_refused_before_it_is_read(tmp_path, monkeypatch, ending, limit, words):
+    import microgrid.mapping.importer as module
+
+    path, df = tmp_path / f"big{ending}", pd.DataFrame({"a": range(50)})
+    df.to_csv(path, index=False) if ending == ".csv" else df.to_parquet(path)
+    monkeypatch.setattr(module, limit, 20)
+    for name in ("_read_csv", "_read_parquet", "_csv_fields", "_parquet_fields"):
+        monkeypatch.setattr(module, name, lambda *a: pytest.fail("was read"))
+    with pytest.raises(MappingError, match=f"big{ending}.*{words} more than 20 are not read"):
+        import_file(path, None, None)

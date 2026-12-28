@@ -102,6 +102,7 @@ class StockTable:
     ``reports`` holds the import report of each file, in the order of ``provenance.files``. ``range_basis`` is kept by
     ``subset`` and ``in_counties``. ``subset_kinds`` says for each of ``provenance.filters`` whether it went by "place"
     or by a property of the "model"; None if that was not said and is not known.
+    ``load_remarks``: for a table read from a saved file, what was not checked then.
     """
 
     table: pd.DataFrame
@@ -109,13 +110,14 @@ class StockTable:
     reports: tuple[ImportReport, ...]
     range_basis: RangeBasis = RangeBasis()
     subset_kinds: tuple[str | None, ...] = ()
+    load_remarks: tuple[str, ...] = ()
 
-    def save(self, path: Path | str, *, overwrite: bool = False) -> None:
+    def save(self, path: Path | str, *, overwrite: bool = False, allow_in_repository: bool = False) -> None:
         """Write the table with everything a summary needs to one ``.parquet`` file, for ``load_stock_table``. Never
-        among NREL's downloaded files."""
+        among NREL's downloaded files, and in a git repository only with ``allow_in_repository``."""
         from microgrid.stock.store import save_stock_table  # which needs this module
 
-        save_stock_table(self, path, overwrite=overwrite)
+        save_stock_table(self, path, overwrite=overwrite, allow_in_repository=allow_in_repository)
 
     def subset(self, mask: Any, description: str, *, kind: str | None = None) -> StockTable:
         """The rows where ``mask`` is true, as a stock table that says so in every output.

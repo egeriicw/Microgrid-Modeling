@@ -192,12 +192,13 @@ uv run --extra dev python -m microgrid.stock --table ~/ohio-commercial.parquet -
 
 - With the same options, a saved table gives exactly the figures and ranges of the table it was made from.
 - With `--county`, only that part is saved, and every later summary says so.
-- The file carries where it came from: product, release, weather, state, versions, and the checksum of each NREL file. It
-  is not compared with the downloads again.
+- The file carries where it came from: product, release, weather, state, versions, and the checksum of each NREL file. A
+  loaded table is not compared with the downloads again; the output says so.
 - A file made with another version of the ontology or the mapping profile is refused, because columns may have changed
-  their meaning. Build it again, or add `--accept-other-versions` if you know that the change does not matter.
-- A file whose rows were changed after it was saved is refused. This finds accidents and careless edits, not a determined
-  forger. A file saved before 28 December 2026 has nothing to check its rows against, and needs `--accept-other-versions`.
+  their meaning. Build it again, or add `--accept-other-versions` if you know that the change does not matter. The
+  output then says exactly what differs. A file with a mapping profile that this program does not have is always refused.
+- A file that was changed after it was saved is refused, whether in its rows or in its description (state, product,
+  release, category names, selection). This finds accidents and careless edits, not a determined forger. A file saved before 28 December 2026 has nothing to check its rows against, and needs `--accept-other-versions`.
 - It is never written into the `oedi/` folder. An existing file is replaced only with `--force`. A place in a git
   repository is refused without `--allow-in-repository`.
 

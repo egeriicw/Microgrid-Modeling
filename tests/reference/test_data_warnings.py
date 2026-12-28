@@ -134,15 +134,41 @@ def test_too_much_of_one_use_shifts_the_ratio_of_a_group_that_mixes_it_with_othe
 
 
 def test_what_each_shipped_warning_says_of_energy_per_square_foot():
-    """Sections 7 and 8 of the outside checks: normal in Richmond and Maryland, and within the health care row."""
-    energy = "annual_energy.electricity.total"
+    """Section 7 of the outside checks: normal in Richmond, and for electricity, the only one compared, in Maryland.
+    Doubtful in the health care row of Pennsylvania, which mixes hospitals with clinics (section 5 of the final review
+    of stage 1)."""
+    energy, gas = "annual_energy.electricity.total", "annual_energy.natural_gas.total"
     richmond, hospitals, maryland = load_warnings()
     for w in (richmond, maryland):
         assert w.touches(None, energy) and not w.touches(None, energy, "per_floor_area")
-        assert "energy per square foot" in w.text.lower()
+        assert "per square foot" in w.text.lower()
+    for fuel in (gas, "annual_energy.propane.total", "annual_energy", "annual_energy.electricity.heating"):
+        assert maryland.touches("office", fuel, "per_floor_area") and maryland.touches(None, fuel, "per_floor_area")
+    assert maryland.touches(None, energy, "per_building")  # the evidence says nothing of it
     assert hospitals.touches("health_care", energy) and hospitals.touches(None, energy, "per_floor_area")
-    assert not hospitals.touches("health_care", energy, "per_floor_area")
+    assert all(hospitals.touches("health_care", fuel, "per_floor_area") for fuel in (energy, gas))
+    assert not hospitals.touches("office", gas, "per_floor_area")
+    assert "not in doubt" not in hospitals.text and all(f in hospitals.text for f in ("18 to 23%", "5 to 6%"))
     assert richmond.touches(None, energy, "per_building")  # its small warehouses distort the count
+
+
+NORMAL = "normal_ratios: {per_floor_area: [annual_energy.electricity.total]}, "
+
+
+def test_a_ratio_can_be_normal_for_one_measure_and_doubtful_for_the_others(tmp_path):
+    energy, gas, area = "annual_energy.electricity.total", "annual_energy.natural_gas.total", "floor_area"
+    (w,) = _load(tmp_path, ENTRY.replace(", measure: annual_energy", ", " + NORMAL.rstrip(", ")))
+    assert w.normal_ratios == (("per_floor_area", energy),)
+    assert w.touches(None, energy) and w.touches(None, energy, "per_building")
+    assert not w.touches(None, energy, "per_floor_area") and w.touches(None, gas, "per_floor_area")
+    # The floor area that a ratio is divided by does not bring the doubt back.
+    assert not w.touches(None, area, "per_floor_area", energy) and w.touches(None, area, "per_floor_area", gas)
+
+
+def test_too_much_of_one_use_shifts_a_normal_ratio_too(tmp_path):
+    energy = "annual_energy.electricity.total"
+    (w,) = _load(tmp_path, ENTRY.replace("measure:", "building_use: office, " + NORMAL + "measure:"))
+    assert w.touches(None, energy, "per_floor_area") and not w.touches("office", energy, "per_floor_area")
 
 
 @pytest.mark.parametrize(
@@ -173,6 +199,13 @@ def test_what_each_shipped_warning_says_of_energy_per_square_foot():
         ("measure: annual_energy", "measure: annual_energy, ratios: [none]", "ratios.*none"),
         ("measure: annual_energy", "measure: annual_energy, ratios: [per_building, per_building]", "twice"),
         ("measure: annual_energy", "measure: annual_energy, ratios: null", "ratios"),
+        ("measure:", "normal_ratios: {per_home: [weight]}, measure:", "normal_ratios.*per_home"),
+        ("measure:", "normal_ratios: none, measure:", "normal_ratios.*none"),
+        ("measure:", "normal_ratios: {per_floor_area: [energy]}, measure:", "normal_ratios.*energy"),
+        ("measure:", "normal_ratios: {per_floor_area: []}, measure:", "normal_ratios.*at least one"),
+        ("measure:", "ratios: [per_building], " + NORMAL + "measure:", "normal_ratios.*per_floor_area is not"),
+        ("measure: annual_energy", "measure: " + "x" * 5000, r"^.{0,400}$"),
+        ("state: VA", "state: " + "x" * 5000, r"^.{0,400}$"),
         ("2026-01-02", "yesterday", "added"),
         ("id: a", "id: A b", "id"),
         ("version: 1", "version: 3", "version"),

@@ -42,7 +42,9 @@ def test_a_saved_table_cannot_send_control_codes_to_the_terminal(tmp_path, capsy
     about["provenance"]["filters"] = ["\x1b]0;owned\x07\x1b[2Jonly this"]
     about["subset_kinds"] = ["place"]
     pq.write_table(table.replace_schema_metadata({**table.schema.metadata, KEY: json.dumps(about).encode()}), path)
-    assert main(["--table", str(path), "--measure", "floor_area", "--resamples", "200"]) == 0
+    # Changed by the lead on 2026-12-28: since the final-round review (D5) a saved table whose description was edited
+    # is refused, so the command exits 2. The refusal itself must not carry the control codes either.
+    assert main(["--table", str(path), "--measure", "floor_area", "--resamples", "200"]) == 2
     printed = capsys.readouterr()
     assert "\x1b" not in printed.out + printed.err
 

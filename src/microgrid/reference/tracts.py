@@ -11,6 +11,7 @@ import pandas as pd
 
 from microgrid.reference.errors import MissingFileError, ReferenceDataError
 from microgrid.reference.files import read_tract_codes
+from microgrid.reference.strict import shorten
 
 RELATIONSHIP_FILE = "outside/census/tab20_tract20_tract10_natl.txt"
 RELATIONSHIP_URL = "https://www2.census.gov/geo/docs/maps-data/data/rel2020/tract/tab20_tract20_tract10_natl.txt"
@@ -51,13 +52,13 @@ class TractMatch:
 def gisjoin_tract_to_geoid(code: str) -> str:
     """G3900350107701 -> 39035107701: NHGIS adds a zero after the state and after the county."""
     if not re.fullmatch(r"G\d{2}0\d{3}0\d{6}", code):
-        raise ReferenceDataError(f"not a tract code: {code!r}")
+        raise ReferenceDataError(f"not a tract code: {shorten(code)}")
     return code[1:3] + code[4:7] + code[8:]
 
 
 def geoid_to_gisjoin_tract(geoid: str) -> str:
     if not re.fullmatch(r"\d{11}", geoid):
-        raise ReferenceDataError(f"not a tract GEOID: {geoid!r}")
+        raise ReferenceDataError(f"not a tract GEOID: {shorten(geoid)}")
     return f"G{geoid[:2]}0{geoid[2:5]}0{geoid[5:]}"
 
 
@@ -76,7 +77,7 @@ def check_tract_codes(codes: Iterable[object], where: str) -> None:
     bad = [c for c in codes if not (isinstance(c, str) and re.fullmatch(r"[0-9]{11}", c))]
     if bad:
         raise ReferenceDataError(
-            f"{where}: a tract code must be text of eleven digits, got {bad[0]!r} ({len(bad)} such codes). "
+            f"{where}: a tract code must be text of eleven digits, got {shorten(bad[0])} ({len(bad)} such codes). "
             "NREL's own form (G3900350107701) is converted by gisjoin_tract_to_geoid."
         )
 

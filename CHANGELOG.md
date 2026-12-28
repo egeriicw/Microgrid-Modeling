@@ -5,6 +5,20 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Added and fixed (stage 1, stories S1-9 to S1-16, 2026-12-28)
+No figure or range of the seven stock reports changed. Reviews: `docs/validation/s1-fix-passes-review-2.md`,
+`s1-end-to-end-qc.md`, `s1-10-viewer-review.md`, `s1-final-round-review.md`, and `docs/security/s1-security-review.md`.
+- Added: hourly energy in the ontology; saved stock tables (`--save-table`, `--table`); summaries by county, city, microdata area or tract (S1-9).
+- Added: read-only results pages, `python -m microgrid.reports site` and `serve` (S1-10, S1-14; `docs/runbooks/view-stage-1-results.md`).
+- Added: data warnings and marks in `python -m microgrid.stock`; tract lists for any census place (S1-13).
+- Added: `whole_counties` in `outside/places.yaml`; `normal_ratios` in `warnings.yaml`; notes on ranges by county; `[state warning]` on state totals that include a county with a known problem (S1-16).
+- Changed: **a place whose name and area do not belong together is refused** (S1-11, S1-16). A place such as "Fairfax, VA" with a county code must be renamed or say `whole_counties: true`.
+- Changed: energy per ft2 is marked in Pennsylvania's health care row, and gas per ft2 in Maryland (S1-16).
+- Changed: **results are not written into a git repository** without `--allow-in-repository`; the folder `private/` is ignored by git (S1-15).
+- Changed: a saved table is refused if its rows or its description were changed. Tables saved earlier must be made again (S1-15, S1-16).
+- Fixed: a killed download no longer blocks its state; the import check refuses damaged or unfinished data (S1-12). A sound large building is no longer refused for rounding (S1-13). Clock limits of 5 and 30 minutes for hourly files (S1-11).
+- Security: size limits before files are read, links and redirects to other hosts refused, CSV and terminal output made harmless, CI installs from the lock file (S1-15, S1-16).
+
 ### Added (stage 1: building stock layer, 2026-12-24 to 2026-12-27)
 Summary, commands and known limits: `docs/stage-1-closeout.md`.
 - Stock table and weighted summaries with sampling ranges, `python -m microgrid.stock` (`docs/reference/stock-ranges.md`). Commercial ranges redraw models within NREL's allocation and hold floor area fixed.

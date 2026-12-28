@@ -12,6 +12,8 @@ from typing import IO, Any
 import pandas as pd
 
 from microgrid.datasets.outputs import ALLOW_OPTION, GitState, git_state, replacement
+from microgrid.mapping.shipped import load_shipped_profile, shipped_profiles
+from microgrid.ontology import load_ontology
 from microgrid.stock.design import SAMPLE_DESIGNS
 from microgrid.stock.errors import StockError
 from microgrid.stock.marks import KnownProblem, warning_line, warning_mark, warnings_on
@@ -26,11 +28,34 @@ WARNED = (
 NO_WARNING = "No warning is on file for this data. That does not mean that the data has no problems."
 
 
-def format_summary(summary: Summary, provenance: Provenance, problems: Sequence[KnownProblem] | None = None) -> str:
+def version_differences(p: Provenance) -> list[str]:
+    """How the versions that a table was made with differ from this program's, in words. Only a saved table can."""
+    differ = []
+    if p.ontology_version != (now := load_ontology().version):
+        differ.append(f"ontology version {p.ontology_version}, and this program has version {now}")
+    if p.profile in shipped_profiles() and p.profile_version != (now := load_shipped_profile(p.profile).version):
+        differ.append(f"mapping profile {p.profile} version {p.profile_version}, and this program has version {now}")
+    return differ
+
+
+def _other_version(p: Provenance) -> list[str]:
+    if not (differ := version_differences(p)):
+        return []
+    differences = "; and ".join(differ)
+    return [f"CAUTION: this table was made with another version: {differences}. Its columns may mean something else."]
+
+
+def format_summary(
+    summary: Summary,
+    provenance: Provenance,
+    problems: Sequence[KnownProblem] | None = None,
+    remarks: Sequence[str] = (),
+) -> str:
     """Text for a person: one block per figure.
 
     ``problems``: what is known to be wrong with the data of this state or place. Those that touch a figure shown are
     printed first, and the figures are marked. None if nobody looked; the text then says nothing about them.
+    ``remarks``: what a reader must know about where the table is from (``StockTable.load_remarks``).
     """
     p, m, t = provenance, summary.method, summary.table
     whole = sum(f.rows for f in p.files)
@@ -41,6 +66,8 @@ def format_summary(summary: Summary, provenance: Provenance, problems: Sequence[
         *(f"Filter: {_one_line(f)}" for f in _filters(summary, p)),
         f"Weights count {summary.basis}. Imported through {p.profile} version {p.profile_version}, "
         f"ontology version {p.ontology_version}. Range seed {m['seed']}.",
+        *_other_version(p),
+        *remarks,
         MODELLED,
     ]
     groups = t[list(summary.by)].agg(" / ".join, axis=1) if summary.by else pd.Series(TOTAL, index=t.index)
@@ -248,7 +275,7 @@ def write_summary(
         "by": list(summary.by),
         "measures": list(summary.measures),
         "method": summary.method,
-        "notes": _notes(summary, provenance),
+        "notes": [*_other_version(provenance), *_notes(summary, provenance)],
     }
     if path.suffix.lower() == ".json":
         rows = summary.table.astype(object)

@@ -57,7 +57,7 @@ def test_hourly_figures_carry_the_warning_that_the_same_electricity_has_in_the_r
 def test_hourly_cautions_come_before_the_hourly_figures(panel):
     """On a phone, and for a screen reader, the order of the file is the order of the page."""
     nodes = [id(n) for n in panel.all()]
-    assert nodes.index(id(panel.one("aside"))) < nodes.index(id(panel.one("p", cls="lead")))
+    assert nodes.index(id(panel.one("div", cls="first"))) < nodes.index(id(panel.all("table")[0]))
 
 
 def test_the_headline_of_the_hourly_tab_says_that_it_is_modelled(panel):

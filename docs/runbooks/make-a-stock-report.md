@@ -69,7 +69,10 @@ The marks in the other tables:
 - **[warning 1]**: the figure has a known problem, or part of what it covers has. The warning of that number is in
   section 2, and again at the top of the section on homes or commercial buildings. Which figures are marked follows from
   the scope of the warning in `warnings.yaml` ([`reference-data.md`](../reference/reference-data.md), section "Warnings").
-  Energy per ft2 is often not marked where the totals are, because it can be normal while the totals are not.
+  Energy per ft2 is not marked where it was compared and found normal, although the totals are marked.
+- **[state warning]**: only in the table of utility sales. NREL's total for the state includes a county with a known problem, and
+  the place of the report is not in it. In every Virginia report except Richmond's, this is about Richmond. A note under
+  the table says which county, and that the figures of the place itself are not concerned.
 - **Energy** is electricity and gas only, except in the tables "energy by fuel" in sections 3 and 4. They give the total
   of every fuel NREL has, and NREL's own total of them all. NREL gives no energy for homes heated with wood.
 - **Homes** are counted by the census. The energy totals are for NREL's own count, which can differ by a few percent,
@@ -102,6 +105,19 @@ For a city, write `name` in `places.yaml` as NREL writes it: `Cleveland, OH`. Wh
   report is refused, and the error names the counties of both. The same goes for a place of counties that has the name of
   a city elsewhere. A city that spans two counties is fine; if the list has tracts in only one of them, there is a
   CAUTION that names the other. Two cities in the *same* county are not told apart, so check the list yourself.
+
+For a place given as `counties`, the name must say what the area is. Otherwise a report on a whole county would carry
+the name of a city in it:
+
+| The name | What happens |
+|---|---|
+| Names another state than the codes: `Cleveland, OH` with 42101 | Refused, also for a city with a tract list |
+| A city with all, or 99%, of its homes in those counties, such as `Philadelphia, PA` | Accepted |
+| A city with half or more of its homes there, but under 99% | Accepted with a CAUTION: the figures are for the whole counties |
+| A city with under half of its homes there | Refused |
+| A city that NREL does not name, with one county: `Fairfax, VA` with 51059 | Refused. If you mean the county, call it `Fairfax County, VA`. If you mean the city, give `census_place` and `tract_file`. If the name must stay, add `whole_counties: true`; the report then has a CAUTION |
+| Any other name NREL does not know, such as `The hills`, or several counties under one | Accepted with a CAUTION |
+| A county by name, or the state itself | Accepted. The name of a county is not checked against its code, so check it yourself |
 
 Every CAUTION is in sections 1, 2, 3 and 5.
 

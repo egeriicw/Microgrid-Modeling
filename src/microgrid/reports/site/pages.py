@@ -389,10 +389,11 @@ def _hourly(page: Page, others: Sequence[Page]) -> str:
         "commercial": _warnings_on(page.data, "commercial", "count"),
     }
     cautions = hourly_cautions(load, warned, counted, _section_two(page.data).warnings)
-    first = f"<div>{said}{first_cautions()}{table}{notes}</div>"
+    first = f'<div class="headline">{said}{first_cautions()}</div>'
     then = f'<div class="charts">{"".join(_hourly_charts(load, marks))}</div>'
-    # The cautions come first in the file, so that a phone and a screen reader have them before the figures.
-    return f'{title}<div class="hourly-grid">{cautions}<div class="beside-grid">{first}{then}</div></div>'
+    # The order for a phone and a screen reader: the headline, the cautions on it, all other cautions, the figures.
+    rest = f'<div class="beside-grid"><div>{table}{notes}</div>{then}</div>'
+    return f'{title}<div class="hourly-grid">{first}{cautions}{rest}</div>'
 
 
 def hourly_cautions(

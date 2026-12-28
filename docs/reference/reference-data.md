@@ -131,6 +131,7 @@ places:
 | `counties` | Five-digit county codes, **in quotes** |
 | `census_place` | Seven-digit city or town code, in quotes (two for the state, five for the place) |
 | `tract_file` | The city's tract list, as a path inside the data root. Required with `census_place` |
+| `whole_counties` | Optional, only with `counties`, and only `true`. States that the place is all of its counties, although its name reads like that of a city |
 
 Give `counties` or `census_place`, not both. A county's tracts are looked up, so it needs no list. Philadelphia, Richmond,
 Alexandria and DC are each a county of their own in census terms. Unknown keys, repeated names and codes in the wrong form
@@ -148,9 +149,21 @@ Anything else, such as a misspelling, is no match (`None`). `close_place_names` 
 message. If the county was written too (`Cleveland, Cuyahoga County, OH`), the city beside it comes first in that list. A
 name that fits two of NREL's is an error.
 
-**The name and the area must belong together.** The stock report refuses a place if none of the homes NREL has under its
-name are in the counties of its tract list, or in the `counties` given. If you mean a county that shares its name with a city
-elsewhere, write `Cumberland County, MD`, not `Cumberland, MD`. This does not catch two cities in the same county.
+**The name and the area must belong together.** The stock report refuses a place in these cases:
+
+- The name gives another state than the codes: `Cleveland, OH` with county 42101.
+- None of the homes NREL has under the city's name are in the counties of its tract list, or under half are in the `counties`
+  given. If you mean a county that shares its name with a city elsewhere, write `Cumberland County, MD`, not `Cumberland, MD`.
+- The name reads like a city's, NREL has no such city, and the area is one whole county: `Fairfax, VA` with 51059. Write
+  `Fairfax County, VA`. If the name must stay, state that the county is meant, and the report has a CAUTION instead:
+
+```yaml
+  - {key: fairfax, name: "Fairfax, VA", counties: ["51059"], whole_counties: true}
+```
+
+`whole_counties` does not lift the first two. All cases: [report guide](../runbooks/make-a-stock-report.md#how-a-place-is-found-in-the-tables).
+
+**Not caught:** two cities in the same county, and the name of one county with the code of another in the same state.
 
 **The tract list** is a CSV file with one row per tract code. Other columns are allowed and not used.
 
@@ -243,9 +256,16 @@ To add a warning, add an entry to `src/microgrid/reference/warnings.yaml`:
 | `scope: building_use` | Optional. A value of `building_use` in the [ontology](./ontology.md), such as `health_care` |
 | `scope: measure` | Optional. The figure affected: `weight` (the count of buildings or homes), `floor_area`, `annual_energy`, or one energy figure such as `annual_energy.electricity.total`. One of these, or a list of them |
 | `scope: ratios` | Optional. Whether ratios are doubtful too, or totals only. See [below](#totals-only-or-ratios-too) |
+| `scope: normal_ratios` | Optional. Ratios that are normal for the measures named, though doubtful for others. See [below](#totals-only-or-ratios-too) |
 | `text` | The warning shown to the reader. Say only what the evidence supports |
 | `evidence` | The document in this repository, and the heading of the section that shows it |
 | `added` | The date |
+
+**A warning on one county, seen from elsewhere in the state.** The stock report sets NREL's totals for the whole state beside
+utility sales, and these include the county. In the county's own report and the state's they have the number of the
+warning. In every other place's report they have `[state warning]`. The note under the table is the same: it names the county and the
+evidence. So Virginia's totals are marked in every Virginia report, because of Richmond. Pennsylvania's and Maryland's warnings are on the whole
+state, so every place there has them with a number already.
 
 The tests in `tests/reference/test_data_warnings.py` list the shipped warnings and check that each evidence section exists,
 so update them too.
@@ -281,6 +301,13 @@ high as well, but energy per square foot is normal. So a warning says which it i
 that mixes it with others is shifted, even where the ratio of that kind is right. So such a ratio is marked whatever `ratios`
 says.
 
+**If only some fuels were compared,** leave `ratios` as doubtful and name what was found normal in `normal_ratios`. Each entry is a
+kind of ratio with a list of measures:
+
+```yaml
+      normal_ratios: {per_floor_area: [annual_energy.electricity.total]}    # gas per ft2 stays marked
+```
+
 **ComStock's floor area and energy go together.** Its energy is floor area times energy per square foot. A warning that
 doubts floor area should name `annual_energy` too, unless the evidence says that the energy is right.
 
@@ -289,8 +316,8 @@ What the shipped warnings say, and why (sections are those of the outside checks
 | Warning | `ratios` | Evidence |
 |---|---|---|
 | Richmond | `[per_building]` | Floor area per resident is the highest of 148 counties. Energy per square foot is normal: 14.3 kWh, against 14.9 in Virginia (sections 6 and 7). The building count is distorted, so averages per building are doubtful |
-| Pennsylvania hospitals | `none` | There is too much hospital floor area (section 8). Nothing doubts the energy per square foot of hospitals. By the exception, energy per square foot is marked for all buildings together and for groups by age, fuel or heating system, but not in the health care row |
-| Maryland | `none` | "Maryland's low commercial total does not come from low energy per square foot" (section 7). That was compared for electricity, not for gas |
+| Pennsylvania hospitals | left out | There is too much hospital floor area (section 8). The health care row mixes hospitals with clinics, so its energy per square foot is shifted too: if there are 2.5 to 3 times too many hospitals, gas is about 18 to 23% too high and electricity 5 to 6% ([final review](../validation/s1-final-round-review.md), section 5). Until 28 December 2026 the row was not marked |
+| Maryland | left out, with `normal_ratios` for electricity per square foot | "Maryland's low commercial total does not come from low energy per square foot" (section 7). That was compared for electricity only, so gas per square foot is marked |
 
 **When you add a warning, decide this from the evidence.** Leave `ratios` out only if the evidence doubts the ratios, or does
 not say.
