@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -126,10 +127,10 @@ def _ends(row: pd.Series, allocated: bool) -> str:
     return text + " ({:+.1%}/{:+.1%})".format(*((row[end] - value) / abs(value) for end in ("low", "high")))
 
 
-def check_destination(path: Path, *, overwrite: bool = False) -> None:
+def check_destination(path: Path, *, overwrite: bool = False, formats: tuple[str, ...] = FORMATS) -> None:
     """Refuse a name that cannot be written, or that would replace something."""
-    if path.suffix.lower() not in FORMATS:
-        raise StockError(f"cannot write {path}: the name must end in one of {list(FORMATS)}")
+    if path.suffix.lower() not in formats:
+        raise StockError(f"cannot write {path}: the name must end in one of {list(formats)}")
     if not path.parent.is_dir():
         raise StockError(f"cannot write {path}: its folder does not exist")
     if _in_git(path):
@@ -179,11 +180,15 @@ def write_summary(summary: Summary, provenance: Provenance, path: Path | str, *,
 
 
 def _write(path: Path, text: str) -> None:
+    replace_file(path, lambda tmp: tmp.write_text(text, encoding="utf-8", newline=""))
+
+
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
     """Through a temporary file, so that a failed run leaves no half-written result under the final name."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
-            out.write(text)
+        os.close(fd)
+        write(Path(tmp))
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
     except BaseException:

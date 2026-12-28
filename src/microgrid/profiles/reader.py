@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +15,11 @@ import pyarrow.parquet as pq
 from microgrid.datasets.catalog import CatalogError
 from microgrid.datasets.oedi import LAYOUTS, Selection, select
 from microgrid.datasets.timeseries import Part, Source, check_part, recorded_facts, recorded_parts, recorded_state
-from microgrid.ontology import load_ontology
 from microgrid.profiles.clock import STATES, TIME_CONVENTION, hour_starts, state_of_county, weather_year
+from microgrid.profiles.concepts import basis, definitions, energy_unit, units
 from microgrid.profiles.errors import ProfileError
 from microgrid.profiles.places import COUNTY_FIELD
-from microgrid.profiles.reduce import HOUR, MODEL, UNIT, kept_columns
+from microgrid.profiles.reduce import HOUR, MODEL, kept_columns
 
 
 @dataclass(frozen=True)
@@ -46,6 +45,7 @@ class HourlyProfile:
     model_id: str
     data: pd.DataFrame
     units: dict[str, str]
+    definitions: dict[str, str]  # what each column means, in words, from the ontology
     provenance: ProfileProvenance
 
 
@@ -57,6 +57,7 @@ class HourlyProfiles:
     hours: pd.DatetimeIndex
     values: dict[str, np.ndarray]
     units: dict[str, str]
+    definitions: dict[str, str]
     provenance: ProfileProvenance
 
 
@@ -66,6 +67,7 @@ class HourlyTotal:
 
     data: pd.DataFrame
     units: dict[str, str]
+    definitions: dict[str, str]  # of one model's figure; here, each is multiplied by its weight and added up
     models: int
     weight: float  # the sum of the weights: dwelling units (ResStock) or buildings (ComStock)
     provenance: ProfileProvenance
@@ -84,7 +86,7 @@ def load_profile(
     """One model's hourly energy in kWh, for the model itself: not multiplied by its weight."""
     many = load_profiles([model_id], product, state, data_root, columns=columns, release=release, weather=weather)
     data = pd.DataFrame({c: v[0] for c, v in many.values.items()}, index=many.hours)
-    return HourlyProfile(model_id, data, many.units, many.provenance)
+    return HourlyProfile(model_id, data, many.units, many.definitions, many.provenance)
 
 
 def load_profiles(
@@ -111,7 +113,9 @@ def load_profiles(
     except (CatalogError, OSError, pa.ArrowException) as exc:
         raise ProfileError(str(exc)) from exc
     index = pd.DatetimeIndex(ask.hours, name=HOUR)
-    return HourlyProfiles(ask.models, index, values, dict.fromkeys(ask.columns, UNIT), ask.provenance)
+    return HourlyProfiles(
+        ask.models, index, values, units(ask.columns, product), definitions(ask.columns, product), ask.provenance
+    )
 
 
 def load_weighted_total(
@@ -143,8 +147,15 @@ def load_weighted_total(
     except (CatalogError, OSError, pa.ArrowException) as exc:
         raise ProfileError(str(exc)) from exc
     data = pd.DataFrame(total, index=pd.DatetimeIndex(ask.hours, name=HOUR))
-    units = dict.fromkeys(ask.columns, UNIT)
-    return HourlyTotal(data, units, len(ask.models), float(sum(factor.values())), ask.provenance)
+    weight = float(sum(factor.values()))
+    return HourlyTotal(
+        data,
+        units(ask.columns, product),
+        definitions(ask.columns, product),
+        len(ask.models),
+        weight,
+        ask.provenance,
+    )
 
 
 def _weight(model: str, weight: Any) -> float:
@@ -196,7 +207,7 @@ def _find(
         release=sel.release,
         weather=sel.weather,
         state=sel.state,
-        basis=_basis(sel.product),
+        basis=basis(wanted_columns, sel.product),
         time_convention=TIME_CONVENTION,
         sources=tuple(where[m][0].sources[where[m][1]] for m in wanted),
         files=tuple(sorted(groups)),
@@ -236,9 +247,12 @@ def _cautions(sel: Selection, simulated: tuple[Mapping[str, Any], ...]) -> tuple
     )
 
 
-@cache
-def _basis(product: str) -> str:
-    return dict(load_ontology().concept("annual_energy.electricity.total").basis)[product]
+def check_stored_units(name: str, schema: pa.Schema, columns: Sequence[str], product: str) -> None:
+    """Refuse a file whose columns are not stated to be in the unit that the ontology gives them."""
+    for column in columns:
+        stated = (schema.field(column).metadata or {}).get(b"unit", b"").decode()
+        if stated != (unit := energy_unit(column, product)):
+            raise ProfileError(f"{name}: the unit of {column} is {stated or 'not stated'}, not {unit} in each hour")
 
 
 def _read_part(
@@ -252,6 +266,7 @@ def _read_part(
     with pq.ParquetFile(root / part.path) as file:
         if file.num_row_groups != len(part.sources):
             raise ProfileError(f"{part.path} does not hold the {len(part.sources)} models the manifest lists")
+        check_stored_units(part.path, file.schema_arrow, list(values), ask.provenance.product)
         for row, model in rows:
             table = file.read_row_group(ask.where[model][1], [MODEL, HOUR, *values])
             if table[MODEL].unique().to_pylist() != [model] or not np.array_equal(table[HOUR].to_numpy(), ask.hours):

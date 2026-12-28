@@ -90,7 +90,9 @@ heating_fuel: {from: HEAT, values: {Gas: natural_gas, Electric: electricity}}
 ```
 
 A lookup from source values to allowed values. For category concepts only. Matching is exact: text matches text
-including capitals and spaces, and a number never matches text.
+including capitals and spaces, and a number never matches text. Put `"yes"`, `"no"`, `"on"` and `"off"` in quotes; without
+them the profile is refused. The keys `true` and `false` without quotes are for a column of true/false values (a Parquet
+file can have one); quote them for a column of text, such as any CSV column.
 
 ### Constant: `constant`
 
@@ -244,12 +246,14 @@ all.
 | Unquoted number with a leading zero (`010`, `08`) or a `0x`, `0b`, `0o` prefix | YAML may read it as a different number (`010` as 8). Quote it if it is a code. |
 | Unquoted number with `_` or `:` (`15_25`, `1:30`) | YAML reads `15_25` as 1525 and `1:30` as 90. |
 | Unquoted `yes`, `no`, `true`, `false`, `on`, `off` in a `missing_tokens`, `estimate_when` or `skip` list | YAML reads them as true/false, not as text. |
+| Unquoted `yes`, `no`, `on`, `off` as a key, as in a `values` table | YAML reads them as true/false, which never match the text in your file. |
 | An unknown key, a key written twice, or a YAML merge key (`<<`) | A typo would otherwise be ignored. |
 | Unknown concept, function, argument or unit; a `values` target that is not allowed; `default` or `constant` that does not fit | It could never work. |
 | `default` without `default_is_estimate` | Guesses must be declared. |
 
-> **Watch out:** as a **key** in a `values` table, unquoted `yes` or `no` is **not** refused. It is read as true/false
-> and will not match the text in your file. Always write `"yes":` and `"no":`.
+> **Watch out:** as a **key** in a `values` table, unquoted `true` or `false` is **not** refused, because it can match a
+> column of true/false values. It does not match text: for a CSV, write `"true":` and `"false":`. If you forget, the import
+> says that `'true'` is not in the values table.
 
 **Refused when the file is imported**
 
