@@ -68,5 +68,8 @@ own clock; naive stamps are taken as they are (no zone is assumed). Weather file
   still carries them and is therefore refused until they are removed.
 - **`derive_run_rng` adding `run_index` to a seed:** fixed on this trunk (every stream is a `SeedSequence` of
   seed, layer and run index).
-- **The perturbation's end-use factors are not applied** on the ensemble path (engine-reference §7).
+- **The perturbation's end-use factors:** fixed on this trunk; they were accepted and never applied. Now each
+  building's electric end uses are scaled by group and its total moves by exactly the change, in the hourly and
+  15-minute series (engine-reference §9). Checked on five real DC ResStock files. Not scaled: sampled multifamily
+  buildings and commercial (ComStock) buildings; the results count both.
 - **A multifamily row with no unit count** is still modelled as one unit; it is now logged once per building.

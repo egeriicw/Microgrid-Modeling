@@ -24,7 +24,8 @@ import pandas as pd
 
 from microgrid.community_load.synthetic import representative
 from microgrid.community_load.synthetic._types import EnsembleResult, NeighborhoodResult
-from microgrid.community_load.synthetic.config import CompositionConfig
+from microgrid.community_load.synthetic.config import CompositionConfig, PerturbationConfig
+from microgrid.community_load.synthetic.perturbation import active_end_use_groups
 from microgrid.community_load.synthetic.temperature import UNITS as TEMPERATURE_UNITS
 from microgrid.community_load.synthetic.temperature import not_available
 
@@ -42,7 +43,10 @@ from microgrid.community_load.synthetic.temperature import not_available
 #      true when every run recorded what it found, and new texts for ``interval_stamp_note`` /
 #      ``interval_stamp_verified_note``; in multifamily sampled mode the coincidence-factor ``definitions`` say that
 #      a building is the sum of distinct units. ``config_snapshot.multifamily`` appears only in sampled mode.
-SCHEMA_VERSION = "1.4"
+# 1.5: ``end_use_factors`` (settings, how many buildings were scaled, how many were not and why), present only when
+#      ``perturbation.enabled`` is true and ``perturbation.end_use_factors`` names at least one group. A document
+#      without it is a 1.4 document with another version number. Load numbers change only when factors are on.
+SCHEMA_VERSION = "1.5"
 PERCENTILES = (10, 50, 90)
 #: 15-minute and hourly energy must agree to this relative tolerance (float32 source data summed in float64).
 ENERGY_RTOL = 1e-5
@@ -234,6 +238,51 @@ def _multifamily_block(runs: list[NeighborhoodResult], mode: str) -> dict[str, A
     return block
 
 
+def _end_use_note(cfg: PerturbationConfig, groups: list[str]) -> str:
+    means = ", ".join(f"{g} {math.exp(cfg.end_use_factors[g].sigma ** 2 / 2):.4f}" for g in groups)
+    return (
+        "Each scaled building's electric end-use columns were multiplied by one random factor per group, constant over "
+        "the year, drawn per building and variation from a lognormal distribution with median 1. The mean multiplier "
+        f"is exp(sigma^2 / 2): {means}; so average energy rises. The building's total moved by exactly the change. The "
+        "sigmas are assumptions, so the spread is a sensitivity assumption, not calibrated uncertainty. Commercial "
+        "buildings are not scaled; one factor covers all units of a copied multifamily building. Counts are over all "
+        "accepted variations, so a building drawn twice counts twice; a building whose columns are zero for a group "
+        "counts as scaled."
+    )
+
+
+def _end_use_block(runs: list[NeighborhoodResult], cfg: PerturbationConfig | None) -> dict[str, Any]:
+    """``{"end_use_factors": {...}}`` (1.5) when the factors were on, else ``{}``: the key is then absent."""
+    groups = [] if cfg is None else active_end_use_groups(cfg)
+    if cfg is None or not groups:
+        return {}
+    logs = [log for r in runs for log in r.perturbation_logs]
+    skipped = [log["end_use_factors_skipped"] for log in logs if "end_use_factors_skipped" in log]
+    n_scaled = sum("end_use_factors" in log for log in logs)
+    return {
+        "end_use_factors": {
+            "applied": n_scaled > 0,
+            "groups": {
+                g: {
+                    "sigma": float(cfg.end_use_factors[g].sigma),
+                    "n_buildings_scaled": sum(g in log.get("end_use_factors", {}) for log in logs),
+                    "n_buildings_without_columns": sum(
+                        g in log.get("end_use_groups_without_columns", []) for log in logs
+                    ),
+                }
+                for g in groups
+            },
+            "n_buildings": len(logs),
+            "n_buildings_scaled": n_scaled,
+            "n_buildings_not_scaled": {reason: skipped.count(reason) for reason in sorted(set(skipped))},
+            "unrecognised_end_uses": sorted({u for log in logs for u in log.get("end_uses_unrecognised", [])}),
+            "energy_tolerance": float(cfg.energy_tolerance),
+            "n_buildings_beyond_energy_tolerance": sum("energy_drift_warning" in log for log in logs),
+            "note": _end_use_note(cfg, groups),
+        }
+    }
+
+
 def _representative_cases(ensemble: EnsembleResult) -> dict[str, Any]:
     """Each representative variation the ensemble selected: its rule, metrics, composition and hourly total (kW)."""
     out: dict[str, Any] = {}
@@ -306,7 +355,7 @@ class ResultsModel:
         return self.data
 
 
-def _empty(temperature: dict[str, Any], multifamily_mode: str) -> ResultsModel:
+def _empty(temperature: dict[str, Any], multifamily_mode: str, perturbation: PerturbationConfig | None) -> ResultsModel:
     return ResultsModel(
         {
             "schema_version": SCHEMA_VERSION,
@@ -325,6 +374,7 @@ def _empty(temperature: dict[str, Any], multifamily_mode: str) -> ResultsModel:
             "composition_summary": None,
             "definitions": definitions(multifamily_mode),
             "multifamily": _multifamily_block([], multifamily_mode),
+            **_end_use_block([], perturbation),
         }
     )
 
@@ -396,6 +446,7 @@ def build_results(
     temperature: dict[str, Any] | None = None,
     composition: CompositionConfig | None = None,
     multifamily_mode: str = "copy",
+    perturbation: PerturbationConfig | None = None,
 ) -> ResultsModel:
     """Compute the results document from the feasible runs of ``ensemble`` (see module docstring).
 
@@ -403,12 +454,13 @@ def build_results(
     it the block says explicitly that temperature was not computed. It never affects any load number.
     ``composition`` (the run's ``cfg.composition``) supplies the requested rules of ``composition_summary``;
     without it they are null. ``multifamily_mode`` (the run's ``cfg.multifamily.mode``) is stated in
-    ``multifamily`` and chooses the coincidence-factor definitions.
+    ``multifamily`` and chooses the coincidence-factor definitions. ``perturbation`` (the run's ``cfg.perturbation``)
+    adds the ``end_use_factors`` block when factors were on.
     """
     temperature = not_available(_NOT_COMPUTED) if temperature is None else temperature
     runs: list[NeighborhoodResult] = list(ensemble.runs)
     if not runs:
-        return _empty(temperature, multifamily_mode)
+        return _empty(temperature, multifamily_mode, perturbation)
 
     index = runs[0].total_profile.index
     time: dict[str, Any] = {"hourly": _axis(index, "hourly"), "15min": None}
@@ -522,5 +574,6 @@ def build_results(
             "composition_summary": _composition_summary(runs, composition),
             "definitions": definitions(multifamily_mode),
             "multifamily": _multifamily_block(runs, multifamily_mode),
+            **_end_use_block(runs, perturbation),
         }
     )

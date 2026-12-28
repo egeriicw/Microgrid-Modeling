@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -31,10 +32,10 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodResult,
     PerturbedProfile,
 )
-from microgrid.community_load.synthetic.composition import sample_buildings, sample_composition
+from microgrid.community_load.synthetic.composition import home_presence, sample_buildings, sample_composition
 from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig, check_runnable
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck, ConvergenceTracker
-from microgrid.community_load.synthetic.loader import load_and_scale_profile
+from microgrid.community_load.synthetic.loader import load_and_scale_profile, load_end_use_change
 from microgrid.community_load.synthetic.multifamily import check_donor_columns
 from microgrid.community_load.synthetic.results import ENERGY_RTOL
 from microgrid.community_load.synthetic.rng import (
@@ -77,6 +78,43 @@ def _load_selection(
     )
 
 
+def _scale_end_uses(
+    loaded: PerturbedProfile,
+    sel: BuildingSelection,
+    pool: ArchetypePool,
+    cfg: ScenarioConfig,
+    data_dirs: dict[str, Path],
+    factors: dict[str, float],
+) -> PerturbedProfile:
+    """Apply this building's end-use factors and note in its log what was, and was not, scaled.
+
+    A sampled multifamily building is skipped: it is a sum of distinct real apartments, which already differ from
+    each other. A commercial building is never scaled, whatever its columns are called; its file is not examined. A
+    home file without any electric end-use column is refused.
+    """
+    if sel.source == "comstock":
+        return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_COMMERCIAL})
+    if sel.donor_ids:
+        return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_SAMPLED})
+    found = load_end_use_change(sel, data_dirs, cfg, factors, building_type=_building_type(sel, pool))
+    if not found.has_end_uses:
+        raise ValueError(
+            f"{found.path}: no electric end-use column (out.electricity.<end_use>.energy_consumption..kwh), only "
+            "totals; perturbation.end_use_factors cannot be applied. Remove end_use_factors or use the full file"
+        )
+    log: dict = {}
+    if found.groups:
+        log["end_use_factors"] = {g: factors[g] for g in found.groups}
+    else:
+        log["end_use_factors_skipped"] = perturbation.SKIP_NO_GROUP
+    if absent := [g for g in factors if g not in found.groups]:
+        log["end_use_groups_without_columns"] = absent
+    if found.unrecognised:
+        log["end_uses_unrecognised"] = list(found.unrecognised)
+    scaled = loaded if found.change is None else perturbation.add_end_use_change(loaded, found.change)
+    return replace(scaled, perturbation_log=log)
+
+
 def building_profiles(
     run: NeighborhoodResult, pool: ArchetypePool, cfg: ScenarioConfig, data_dirs: dict[str, Path]
 ) -> list[PerturbedProfile]:
@@ -85,8 +123,7 @@ def building_profiles(
     Rebuilt from the files with the run's own loading and multifamily scaling (or its donor units in sampled
     mode), then the perturbation recorded in
     ``run.perturbation_logs`` is replayed (no random numbers are drawn), so the buildings sum to the run's totals.
-    Use the same ``pool``, ``cfg`` and ``data_dirs`` the run used. Only temporal shifts can be replayed; a log
-    with end-use factors (which the ensemble does not apply today) raises NotImplementedError.
+    Use the same ``pool``, ``cfg`` and ``data_dirs`` the run used.
     """
     if len(run.perturbation_logs) != len(run.selections):
         raise ValueError(
@@ -95,12 +132,9 @@ def building_profiles(
         )
     out: list[PerturbedProfile] = []
     for sel, log in zip(run.selections, run.perturbation_logs, strict=True):
-        if "end_use_factors" in log:
-            raise NotImplementedError(
-                f"run {run.run_index}, building {sel.source}/{sel.bldg_id}: replaying end_use_factors is not "
-                "supported (the ensemble does not apply them today)"
-            )
         p = _load_selection(sel, pool, cfg, data_dirs)
+        if "end_use_factors" in log:
+            p = _scale_end_uses(p, sel, pool, cfg, data_dirs, log["end_use_factors"])
         shift = int(log.get("shift_hours", 0))
         if shift:
             p.hourly_kwh = perturbation.apply_temporal_shift(p.hourly_kwh, shift)
@@ -170,10 +204,15 @@ def _run_single(
     profiles: list[PerturbedProfile] = []
     perturbation_logs: list[dict] = []
     interval_stamps: dict[str, str] = {}
+    scale_end_uses = bool(perturbation.active_end_use_groups(cfg.perturbation))
 
     for sel in selections:
         loaded = _load_selection(sel, pool, cfg, data_dirs)
         interval_stamps.update(loaded.interval_stamps)
+        if scale_end_uses:
+            assert run_rng.end_use is not None, "end-use factors need a bundle from make_rng_bundle/derive_run_rng"
+            factors = perturbation.draw_end_use_factors(cfg.perturbation, run_rng.end_use)
+            loaded = _scale_end_uses(loaded, sel, pool, cfg, data_dirs, factors)
 
         perturbed = perturbation.perturb_building(loaded, cfg.perturbation, run_rng.perturbation)
         profiles.append(perturbed)
@@ -386,6 +425,10 @@ def run_ensemble(
     check_runnable(cfg)
     if cfg.multifamily.mode == "sampled":
         check_donor_columns(pool.resstock_chars, cfg.multifamily)  # before any run, not at the first building
+    home_possible = home_certain = False
+    if perturbation.active_end_use_groups(cfg.perturbation):
+        home_possible, home_certain = home_presence(cfg, pool)
+        perturbation.check_can_be_scaled(cfg.perturbation, home_possible)
     # Random seeds unless the config fixes them; always recorded in the result so the run can be replayed.
     used = seed_triple(resolve_seeds(cfg.rng))
     root_rng = make_rng_bundle(*used)
@@ -406,6 +449,14 @@ def run_ensemble(
         result = _run_single(i, pool, cfg, run_rng, data_dirs)
         all_runs.append(result)
         n_attempted += 1
+        if i == 0 and (missing := perturbation.groups_not_found(cfg.perturbation, result.perturbation_logs)):
+            if home_certain:  # decided from the config, not from this draw
+                perturbation.refuse_groups(missing, "after the first variation, no home in it")
+            logger.warning(
+                "perturbation.end_use_factors: no home in the first variation has a column for %s; if none has by the "
+                "last variation the run will be refused",
+                ", ".join(missing),
+            )
 
         if result.feasible:
             feasible_runs.append(result)
@@ -444,6 +495,11 @@ def run_ensemble(
                         n_feasible,
                     )
                     break
+
+    # Over every variation tried: a group is refused when homes were examined and none had a column for it.
+    all_logs = [log for r in all_runs for log in r.perturbation_logs]
+    if missing := perturbation.groups_not_found(cfg.perturbation, all_logs):
+        perturbation.refuse_groups(missing, "no home in the run")
 
     if ens_cfg.mode == "fixed":
         converged = None  # fixed mode never checks convergence: "not checked", not "converged"

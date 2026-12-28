@@ -163,7 +163,7 @@ def test_multifamily_building_is_one_building(mixed_run, synthetic_dataset):
 def test_existing_keys_are_unchanged_in_order(mixed_run):
     _, _, result = mixed_run
     d = result.to_dict()
-    assert d["schema_version"] == SCHEMA_VERSION == "1.4"
+    assert d["schema_version"] == SCHEMA_VERSION == "1.5"
     for row in d["metrics"]:
         assert list(row) == OLD_ROW_KEYS + NEW_ROW_KEYS
     res = d["results"]

@@ -55,9 +55,9 @@ def test_buildings_sum_to_the_run_totals(synthetic_dataset, perturb):
         assert shifted, "the shift case must actually exercise a non-zero recorded shift"
 
 
-def test_unreplayable_perturbation_log_fails_loudly(synthetic_dataset):
+def test_factors_the_run_did_not_apply_fail_loudly_on_replay(synthetic_dataset):
     cfg, pool, result = _setup(synthetic_dataset, {"enabled": False})
     r = result.ensemble.runs[0]
     r.perturbation_logs[0] = {"end_use_factors": {"hvac": 1.1}}
-    with pytest.raises(NotImplementedError, match="end_use_factors"):
+    with pytest.raises(ValueError, match="do not sum to the run's hourly total"):
         ensemble.building_profiles(r, pool, cfg, synthetic_dataset.data_dirs)

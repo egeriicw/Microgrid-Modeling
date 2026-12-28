@@ -137,7 +137,7 @@ ScenarioConfig
 │     ├── enabled: bool = False
 │     ├── max_temporal_shift_hours: int = 2
 │     ├── energy_tolerance: float = 0.05
-│     └── end_use_factors: dict[str, EndUseFactorConfig{ sigma: float=0.0 }]
+│     └── end_use_factors: dict[str, EndUseFactorConfig{ sigma: float, 0 < sigma <= 1 }]
 ├── feasibility: FeasibilityConfig
 │     ├── hard: HardConstraints{ peak_kw_min=0, peak_kw_max=1e9,
 │     │        annual_energy_kwh_min=0, annual_energy_kwh_max=1e12,
@@ -164,8 +164,11 @@ ScenarioConfig
   flattened into `HardConstraints.peak_kw_min/max` etc. by `_parse_feasibility`.
 - `feasibility.soft.bounds.<metric>.{min,max}` → `SoftConstraintBound`.
 - `perturbation.end_use_factors.<group>.sigma` → `EndUseFactorConfig`.
-  Groups referenced by the engine: `lighting`, `plug_loads`, `hvac`,
-  `hot_water` (see §7 `perturbation`).
+  The groups are `lighting`, `plug_loads`, `hvac`, `hot_water` (see §9). An unknown
+  group, a missing `sigma`, or a `sigma` that is not a number above 0 and at most 1
+  (0, negative, NaN, text) is refused at load, also when `enabled` is false. In a file
+  that uses `extends`, `<group>: null` removes an inherited group, and
+  `end_use_factors: null` (or `{}`) removes them all.
 
 ### 4.3 `validate_config(cfg)`
 
@@ -199,7 +202,8 @@ interfere:
 |---|---|---|
 | 1 | `RNGBundle.composition` | category mix, integer building counts |
 | 2 | `RNGBundle.archetype` | building-instance selection (`rng.choice` w/ replacement) |
-| 3 | `RNGBundle.perturbation` | temporal shift, end-use lognormal factors |
+| 3 | `RNGBundle.perturbation` | temporal shift |
+| 3b | `RNGBundle.end_use` | end-use factors: seeded from the perturbation seed, but a stream of its own (layer id 4), so turning factors on moves no shift and no building draw |
 
 - `make_rng_bundle(cs, as_, ps)` → `RNGBundle(default_rng(cs), default_rng(as_), default_rng(ps))`.
 - `derive_run_rng(root, run_index)` → new bundle where each stream is
@@ -316,7 +320,9 @@ Edge cases handled: all-fixed (`variable_total == 0` → variable cats set to
 Input parquet contract: a `timestamp` column (15-min cadence, 35040 rows/yr)
 plus the source-specific total-electricity column; end-use columns
 (`out.electricity.<end_use>.energy_consumption..kwh`) are needed only when
-end-use perturbations are enabled.
+end-use factors are on. Then `load_end_use_change` reads just the columns of the
+configured groups (at most 12 of a real file's 192) and keeps one summed array per
+group in the same bounded cache.
 
 ---
 
@@ -327,13 +333,15 @@ returns the profile unchanged, empty log).
 
 When enabled, two structured perturbations:
 
-1. **End-use scaling** (applied at 15-min resolution, needs `df_15min`):
-   for each group with `sigma > 0`, draw
-   `factor = rng.lognormal(mean=0.0, sigma=sigma)`; multiply matching
-   end-use columns; recompute the total column from the scaled end-use
-   columns; resample to hourly. Column→group map (`_END_USE_GROUP_MAP`):
-   `lighting→lighting`, `plug_loads→plug_loads`, `cooling→hvac`,
-   `heating→hvac`, `hot_water→hot_water`, `water_heater→hot_water`.
+1. **End-use scaling.** Each sampled building gets one random multiplier per
+   configured group: `factor = exp(sigma × z)`, `z` a standard normal draw (a
+   lognormal factor with median 1). The factor is constant over the year. Every
+   electric end-use column of the group is multiplied by it, and the building's total
+   moves by exactly the difference:
+   `new total = total + units × Σ (scaled − original)`, where `units` is the unit
+   count for a multifamily building in `copy` mode and 1 otherwise. The same change is
+   added to the 15-minute and the hourly series, after the interval-stamp alignment;
+   a file that is not on 15 minutes has the hourly series only.
 2. **Temporal shift** (applied to the hourly series): `shift_hours =
    rng.integers(-max, max+1)`; `np.roll` (circular ⇒ **exact** annual-energy
    conservation).
@@ -341,15 +349,76 @@ When enabled, two structured perturbations:
 `energy_tolerance` only produces a `perturbation_log["energy_drift_warning"]`
 — it never rejects.
 
-> **Wiring gap:** `ensemble._run_single` calls
-> `perturbation.perturb_building(loaded, cfg.perturbation, rng)` **without**
-> `df_15min`, so **end-use factors are effectively never applied in the
-> ensemble path today** — only the temporal shift runs. The former
-> `dc_multifamily_baseline_2.yaml` (now removed) set `perturbation.enabled: true`
-> with four end-use sigmas that had no effect through `run_ensemble`;
-> `dc_mixed_adaptive.yaml` inherits the same sigmas from the baseline. FR-E3/FR-E7
-> should decide: thread `df_15min` through `loader`→`ensemble`, or document
-> end-use perturbation as CLI/notebook-only.
+**Which columns are scaled.** Only `out.electricity.<end_use>.energy_consumption..kwh`.
+Never fuels, `total`, `net`, `pv`, `purchased`, intensities or savings. The table is
+`end_uses.END_USE_COLUMN_GROUPS`; the names are those of the real ResStock 2025
+Release 1 files (five DC files read, all with the same 192 columns):
+
+| Group | End uses scaled |
+|---|---|
+| `lighting` | `lighting_exterior`, `lighting_garage`, `lighting_interior` |
+| `plug_loads` | `plug_loads` |
+| `hvac` | `cooling`, `cooling_fans_pumps`, `heating`, `heating_fans_pumps`, `heating_hp_bkup`, `heating_hp_bkup_fa` |
+| `hot_water` | `hot_water`, `hot_water_solar_th` |
+| left unscaled on purpose | `ceiling_fan`, `clothes_dryer`, `clothes_washer`, `dishwasher`, `ev_charging`, `freezer`, `mech_vent`, `permanent_spa_heat`, `permanent_spa_pump`, `pool_heater`, `pool_pump`, `range_oven`, `refrigerator`, `television`, `well_pump` |
+
+The table also accepts `lighting` (synthetic fixtures) and `water_heater` (an older
+name) for their obvious groups. Any other end-use name is left unscaled and listed in
+the results; the engine never guesses a group from part of a name.
+
+**What is not scaled, and how you can tell** (counted in `results.end_use_factors`):
+
+- Sampled multifamily buildings (`multifamily.mode: sampled`): they are sums of
+  distinct real apartments, which already differ from each other.
+- Commercial (ComStock) buildings: never, whatever their columns are called. Their
+  files are not even examined for end uses.
+- A home whose file lacks one of the configured groups: the other groups are still
+  applied and the missing one is counted.
+
+**What is refused with an error:**
+
+- *Before the first variation:* factors on, but no category that can have a building
+  contains a home that can be scaled. That is a commercial-only scenario, a sampled-only
+  one (`mode: sampled` and every home in the pool a multifamily building of two or more
+  units), or a mix of the two. A category can have a building when its fixed count is
+  above 0, or its `max_fraction` is above 0 and the fixed counts leave buildings to share.
+- *After the first variation:* a configured group that no home in it has a column for,
+  when the config guarantees at least one home in every variation.
+- *After the last variation:* the same over the whole run. When the config allows
+  variations without homes, the first variation only logs a warning.
+- A home file with totals but no electric end-use column, and a negative, missing or
+  non-finite value in a column that would be scaled (the building is named).
+
+The two group checks are skipped when no home was drawn, or when a sampled multifamily
+building is present (its files are not examined); the counts in the results then show
+what was scaled. So a scenario with sound files never fails because of its seed when
+homes happen to be absent.
+
+**Random draws.** Stream `RNGBundle.end_use` = (perturbation seed, layer 4, variation).
+One draw per group in the fixed order lighting, plug_loads, hvac, hot_water, for every
+sampled building in selection order, whether or not the group is configured or the
+building is scaled. So adding a group, changing a sigma or skipping a building never
+changes another factor, and the temporal shifts and building selection stay as they
+are without factors.
+
+**How to read the result.** The sigmas are assumptions without a source. A run with
+factors on answers "what if homes differed this much?"; it is a sensitivity assumption,
+not calibrated uncertainty.
+
+- **Averages rise.** The median multiplier is 1 but the mean is `exp(sigma² / 2)`
+  (1.005 at sigma 0.1, 1.020 at 0.2, 1.133 at 0.5); the results give the number per
+  group. Measured effect on the community averages (independent review; 50 buildings,
+  200 variations; "real files" are only five DC homes):
+
+  | Sigma | Real files: annual energy | Real files: hourly peak | Fixture: annual energy | Fixture: hourly peak |
+  |---|---|---|---|---|
+  | 0.1 | +0.28% | +0.09% | +0.26% | +0.32% |
+  | 0.2 | +1.24% | +0.37% | +1.20% | +1.44% |
+  | 0.5 | +8.5% | +2.7% | +8.5% | +10.1% |
+
+- **One factor covers a whole copied multifamily building** (`multifamily.mode: copy`):
+  all its units move together, which overstates the spread of a large building.
+- **Commercial buildings are not scaled**, so in a mixed neighbourhood only the homes vary.
 
 ---
 
@@ -480,7 +549,8 @@ CSV shapes byte-compatible.
 | `test_config.py` | `validate_config` simplex bounds, `fixed_count` exclusion, YAML round-trip |
 | `test_composition.py` | `_project_simplex_box`, `_proportions_to_counts` exact sum, dirichlet/uniform sum-to-total, fixed-count, degenerate bounds |
 | `test_aggregation.py` | sum correctness, source filter, metrics normal/zero, coincidence factor (coincident & staggered) |
-| `test_perturbation.py` | temporal shift identity/energy-preservation/full-year, end-use factor non-negativity, disabled = identity, enabled shift preserves energy |
+| `test_end_use_scaling.py` | end-use factors: hand-worked loads, both series, random streams, column table, refusals, results block, cache |
+| `test_perturbation.py` | temporal shift identity/energy-preservation/full-year, disabled = identity, enabled shift preserves energy |
 | `test_feasibility.py` | hard pass/reject per metric, multi-violation, soft score zero-inside / positive-outside / monotone |
 | `test_validation.py` | per-sample warnings, benchmark pass/fail, diversity collapse, empty ensemble |
 
@@ -504,7 +574,7 @@ determinism golden, packaging. (This list is from the early v1 plan; the archive
 | G-6 | med | No unknown-key / unknown-section detection | FR-E6 |
 | G-7 | med | Coincidence/diversity computed but not on `NeighborhoodResult` | FR-E7 |
 | G-8 | high | `derive_run_rng` seed = base + `run_index` → collision-prone | FR-E5 |
-| G-9 | high | End-use perturbations never applied via `run_ensemble` (no `df_15min`) | FR-E3/E7 |
+| G-9 | fixed | End-use factors were never applied via `run_ensemble`; they are now (§9, results schema 1.5) | done |
 | G-10 | low | `feasibility.py` dead import of `NeighborhoodResult` | FE-3 |
 | G-11 | low | `timestamp_str = str(time.time())` — not a sortable/safe dir name | FE-3 |
 | G-12 | med | Unbounded `lru_cache` on parquet loads → memory growth | NFR-4 |

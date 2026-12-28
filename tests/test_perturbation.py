@@ -6,7 +6,6 @@ import pandas as pd
 from microgrid.community_load.synthetic._types import PerturbedProfile
 from microgrid.community_load.synthetic.config import PerturbationConfig
 from microgrid.community_load.synthetic.perturbation import (
-    apply_end_use_factors,
     apply_temporal_shift,
     perturb_building,
 )
@@ -53,26 +52,7 @@ def test_temporal_shift_moves_values(synthetic_8760):
     np.testing.assert_array_almost_equal(result.values[:3], synthetic_8760.values[-3:])
 
 
-# ---------------------------------------------------------------------------
-# End-use factors
-# ---------------------------------------------------------------------------
-
-
-def test_end_use_factors_all_ones_is_identity(synthetic_15min_df):
-    factors = {"lighting": 1.0, "plug_loads": 1.0, "hvac": 1.0}
-    result = apply_end_use_factors(synthetic_15min_df, factors, "out.electricity.total.energy_consumption..kwh")
-    # Total should be close (recomputed from end-uses)
-    new_total = result["out.electricity.total.energy_consumption..kwh"].sum()
-    # Allow small difference since total is recomputed from end-use sum, not original total
-    assert new_total > 0
-
-
-def test_end_use_factors_no_negative_values(synthetic_15min_df):
-    factors = {"lighting": 0.5, "plug_loads": 2.0}
-    result = apply_end_use_factors(synthetic_15min_df, factors, "out.electricity.total.energy_consumption..kwh")
-    assert (result["out.electricity.lighting.energy_consumption..kwh"] >= 0).all()
-    assert (result["out.electricity.plug_loads.energy_consumption..kwh"] >= 0).all()
-
+# (End-use factors: tests/test_end_use_scaling.py)
 
 # ---------------------------------------------------------------------------
 # perturb_building (disabled mode)

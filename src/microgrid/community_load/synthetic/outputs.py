@@ -199,6 +199,7 @@ def write_overview_txt(
 ) -> None:
     """Write a human-readable overview file."""
     converged = "not checked (fixed number of runs)" if ensemble.converged is None else str(ensemble.converged)
+    factors = cfg.perturbation.end_use_factors
     lines = [
         f"Scenario: {cfg.name}",
         f"Time taken: {elapsed_minutes:.2f} minutes",
@@ -211,6 +212,11 @@ def write_overview_txt(
         f"TOTAL_BUILDINGS: {cfg.composition.total_buildings}",
         f"Composition method: {cfg.composition.method}",
         f"Perturbations enabled: {cfg.perturbation.enabled}",
+        *(
+            ["End-use factors (lognormal sigma): " + ", ".join(f"{g}={s.sigma:g}" for g, s in factors.items())]
+            if cfg.perturbation.enabled and factors
+            else []
+        ),
         *([f"Multifamily mode: {cfg.multifamily.mode}"] if cfg.multifamily.mode != "copy" else []),
         f"RANDOM_SEED (composition): {cfg.rng.composition_seed}",
         f"RANDOM_SEED (archetype): {cfg.rng.archetype_seed}",

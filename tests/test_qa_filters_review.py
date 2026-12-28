@@ -710,7 +710,7 @@ def _rich_raw(ds) -> dict:
         "enabled": True,
         "max_temporal_shift_hours": 1,
         "energy_tolerance": 0.1,
-        "end_use_factors": {"heating": {"sigma": 0.2}},
+        "end_use_factors": {"hvac": {"sigma": 0.2}},
     }
     raw["feasibility"] = {
         "hard": {"peak_kw": {"min": 1, "max": 5000}, "load_factor": {"max": 0.9}},

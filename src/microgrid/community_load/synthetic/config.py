@@ -18,6 +18,7 @@ from microgrid.community_load.synthetic.attribute_filters import (
     check_attribute_filter_raw,
     parse_attribute_filters,
 )
+from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS
 from microgrid.community_load.synthetic.strict_yaml import load_yaml_strict
 
 # ---------------------------------------------------------------------------
@@ -101,8 +102,16 @@ class FeasibilityConfig:
     soft: SoftConstraints = field(default_factory=SoftConstraints)
 
 
+#: Largest accepted ``end_use_factors.<group>.sigma``. At 1.0 about 95% of the multipliers lie between 1/7 and 7.
+MAX_END_USE_SIGMA = 1.0
+
+
 @dataclass
 class EndUseFactorConfig:
+    """Spread of one end-use group's random multiplier: exp(sigma x standard normal), so its median is 1.
+
+    ``sigma`` must be above 0 and at most ``MAX_END_USE_SIGMA``; leave a group out to keep it unscaled."""
+
     sigma: float = 0.0
 
 
@@ -257,6 +266,30 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
+def _merge_layer(base: dict, override: dict) -> dict:
+    """``_deep_merge``, plus removal of inherited ``perturbation.end_use_factors``: a group set to null is dropped, and
+    null or an empty mapping for the whole key drops every inherited group."""
+    merged = _deep_merge(base, override)
+    pert = override.get("perturbation")
+    if not isinstance(pert, dict) or "end_use_factors" not in pert:
+        return merged
+    new = pert["end_use_factors"]
+    if not new:
+        merged["perturbation"] = {**merged["perturbation"], "end_use_factors": {}}
+        return merged
+    inherited = (base.get("perturbation") or {}).get("end_use_factors") or {}
+    for group, body in new.items():
+        if body is None and group not in inherited:
+            raise ValueError(
+                f"perturbation.end_use_factors.{group}: null removes an inherited group, but {group} is not inherited"
+            )
+    kept = {g: v for g, v in merged["perturbation"]["end_use_factors"].items() if v is not None}
+    merged["perturbation"] = {**merged["perturbation"], "end_use_factors": kept}
+    if not kept:  # nothing left: as if never set, so this file does not clear groups of a sibling it is merged onto
+        del merged["perturbation"]["end_use_factors"]
+    return merged
+
+
 def _parse_rng(d: dict) -> RNGConfig:
     return RNGConfig(**d)
 
@@ -347,7 +380,7 @@ def _parse_feasibility(d: dict) -> FeasibilityConfig:
 
 
 def _parse_perturbation(d: dict) -> PerturbationConfig:
-    factors = {k: EndUseFactorConfig(sigma=float(v.get("sigma", 0.0))) for k, v in d.get("end_use_factors", {}).items()}
+    factors = {k: EndUseFactorConfig(sigma=float(v["sigma"])) for k, v in d.get("end_use_factors", {}).items()}
     return PerturbationConfig(
         enabled=bool(d.get("enabled", False)),
         max_temporal_shift_hours=int(d.get("max_temporal_shift_hours", 2)),
@@ -486,8 +519,10 @@ def _check_keys(path: str, value: object, allowed: set[str], errors: list[str]) 
     return value
 
 
-def _check_raw_config(raw: dict) -> list[str]:
-    """Walk the raw YAML mapping and return every unknown/unsupported key as a readable error."""
+def _check_raw_config(raw: dict, *, overlay: bool = False) -> list[str]:
+    """Walk the raw YAML mapping and return every unknown/unsupported key as a readable error.
+
+    ``overlay``: this is one file that extends another, where null may remove inherited end-use groups."""
     errors: list[str] = []
     _check_keys("", raw, _TOP_KEYS, errors)
     for section, allowed in _SECTION_KEYS.items():
@@ -538,10 +573,60 @@ def _check_raw_config(raw: dict) -> list[str]:
     _check_multifamily_raw(raw, errors)
 
     pert = raw.get("perturbation")
-    if isinstance(pert, dict) and isinstance(pert.get("end_use_factors"), dict):
-        for group, body in pert["end_use_factors"].items():
-            _check_keys(f"perturbation.end_use_factors.{group}", body, {"sigma"}, errors)
+    if isinstance(pert, dict) and "end_use_factors" in pert:
+        factors = pert["end_use_factors"]
+        if factors is None and overlay:
+            return errors  # removes every inherited group (see _merge_layer)
+        if not isinstance(factors, dict):
+            errors.append(
+                f"perturbation.end_use_factors: expected a mapping of group to sigma, got {type(factors).__name__}"
+            )
+            return errors
+        for group, body in factors.items():
+            where = f"perturbation.end_use_factors.{group}"
+            group_error = _end_use_group_error(group)
+            if group_error is not None:
+                errors.append(group_error)
+            elif body is None:
+                if not overlay:
+                    errors.append(
+                        f"{where}: null removes an inherited group, so it only works in a file that uses `extends`; "
+                        "here, remove the group"
+                    )
+            elif _check_keys(where, body, {"sigma"}, errors) is not None:
+                if "sigma" not in body:
+                    errors.append(f"{where}.sigma: required; set it, or {_remove_group(group)}")
+                elif (sigma_error := _end_use_sigma_error(group, body["sigma"])) is not None:
+                    errors.append(sigma_error)
     return errors
+
+
+def _remove_group(group: object) -> str:
+    return f"remove the group to leave it unscaled (in a file that uses `extends`, write `{group}: null`)"
+
+
+def _end_use_group_error(group: object) -> str | None:
+    if group in END_USE_GROUPS:
+        return None
+    if group in END_USE_COLUMN_GROUPS:  # an end-use name where a group name belongs
+        owner = END_USE_COLUMN_GROUPS[str(group)]
+        suffix = f" (it is part of `{owner}`; use that)" if owner else " (an end use that is never scaled; remove it)"
+    else:
+        hint = difflib.get_close_matches(str(group), END_USE_GROUPS, n=1)
+        suffix = f" (did you mean `{hint[0]}`?)" if hint else ""
+    return (
+        f"perturbation.end_use_factors.{group}: unknown group{suffix}; rename it to one of "
+        f"{', '.join(END_USE_GROUPS)}, or remove it"
+    )
+
+
+def _end_use_sigma_error(group: object, sigma: object) -> str | None:
+    if _is_number(sigma, integer=False) and 0 < sigma <= MAX_END_USE_SIGMA:  # type: ignore[operator]
+        return None
+    return (
+        f"perturbation.end_use_factors.{group}.sigma: must be a number above 0 and at most {MAX_END_USE_SIGMA:g}, "
+        f"got {sigma!r}; change it, or {_remove_group(group)}"
+    )
 
 
 _LEGACY_ONLY = ("lookback_window", "min_stable_window", "metrics")
@@ -652,9 +737,10 @@ def _read_layered(path: Path, stack: tuple[Path, ...] = (), referrer: Path | Non
 
     Parents merge first, in the order listed; this file's keys then deep-merge on top (``_deep_merge``: mappings
     merge key by key; scalars and lists replace the parent's value wholesale). A key cannot be removed by an
-    overlay. A file that extends itself, directly or through others, is refused; a file reached twice by different
-    routes (a diamond) is fine. Every file is read with duplicate-key checking; the MERGED mapping is then checked
-    strictly by ``config_from_dict`` (unknown keys, counts, ...), so a mistake in any layer still fails loudly.
+    overlay, except end-use groups (``_merge_layer``). A file that extends itself, directly or through others, is
+    refused; a file reached twice by different routes (a diamond) is fine. Every file is read with duplicate-key
+    checking; the MERGED mapping is then checked strictly by ``config_from_dict`` (unknown keys, counts, ...), so a
+    mistake in any layer still fails loudly.
     """
     path = path.resolve()
     if path in stack:
@@ -688,19 +774,22 @@ def _read_layered(path: Path, stack: tuple[Path, ...] = (), referrer: Path | Non
         parents = [parents]
     if not isinstance(parents, list) or not parents or any(not isinstance(p, str) or not p.strip() for p in parents):
         raise ValueError(f"{path}: 'extends' must be a file name or a non-empty list of file names, got {parents!r}")
-    _check_layer(path, raw)
+    _check_layer(path, raw, overlay=True)
     merged: dict = {}
     for parent in parents:
-        merged = _deep_merge(merged, _read_layered(path.parent / parent, (*stack, path), referrer=path))
-    return _deep_merge(merged, raw)
+        merged = _merge_layer(merged, _read_layered(path.parent / parent, (*stack, path), referrer=path))
+    try:
+        return _merge_layer(merged, raw)
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
 
 
-def _check_layer(path: Path, raw: dict) -> None:
+def _check_layer(path: Path, raw: dict, *, overlay: bool = False) -> None:
     """Key and type errors of one layer, named by that layer's file (cross-section rules are checked on the merge).
 
     Rules that depend on other keys (convergence rule-specific keys, multifamily copy-only defaults) are skipped
     here because an overlay may legitimately complete them; they are checked on the merged mapping."""
-    problems = [p for p in _check_raw_config(raw) if "only used by" not in p]
+    problems = [p for p in _check_raw_config(raw, overlay=overlay) if "only used by" not in p]
     if problems:
         raise ValueError(f"{path}: invalid configuration:\n" + "\n".join(f"  - {p}" for p in problems))
 
@@ -1038,6 +1127,10 @@ def validate_config(cfg: ScenarioConfig) -> None:
             errors.append(f"data.{fld} must be 'gross' or 'net', got {getattr(cfg.data, fld)!r}")
     errors.extend(_temperature_errors(cfg.data))
     errors.extend(_multifamily_errors(cfg.multifamily))
+    for group, factor in cfg.perturbation.end_use_factors.items():
+        error = _end_use_group_error(group) or _end_use_sigma_error(group, factor.sigma)
+        if error is not None:
+            errors.append(error)
     for name, c in cfg.composition.categories.items():
         where = f"composition.categories.{name}"
         if c.source not in ("resstock", "comstock"):

@@ -224,22 +224,33 @@ def test_science_scalar_statistics_follow_from_the_per_run_rows(runs, name):
         assert r["peak_15min_kw"] >= r["peak_kw"] * (1 - 1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="launch plan D3 (open, awaiting the owner): perturbation.end_use_factors with sigma > 0 is accepted, "
-    "recorded in config_snapshot as if applied, and changes no number; the run must either apply it or refuse it",
-)
-def test_science_configured_end_use_scaling_is_applied_or_refused(real_like, runs):
-    """Lognormal end-use factors (sigma 0.5 on HVAC and lighting) must change the energy of some run, or the
-    configuration must be refused with an error. Today neither happens (D3)."""
+def test_science_configured_end_use_scaling_is_applied(real_like, runs):
+    """D3: lognormal end-use factors (sigma 0.5 on HVAC and lighting) change each run's energy by exactly the weighted
+    end-use change: per building, unit count x sum over groups of (factor - 1) x the group's own kWh, which the test
+    reads from the files with pandas. Offices are not scaled. The same buildings are drawn as without factors."""
     raw = _cfg(real_like, "mixed_dirichlet_shifted")
     raw["perturbation"]["end_use_factors"] = {"hvac": {"sigma": 0.5}, "lighting": {"sigma": 0.5}}
-    try:
-        _, scaled_doc = _run(raw)
-    except ValueError:
-        return  # refusing the setting loudly is an acceptable outcome
-    _, plain = runs["mixed_dirichlet_shifted"]
-    assert [m["annual_energy_kwh"] for m in scaled_doc["metrics"]] != [m["annual_energy_kwh"] for m in plain["metrics"]]
+    res, doc = _run(raw)
+    plain_res, plain = runs["mixed_dirichlet_shifted"]
+    columns = {"hvac": ("cooling", "heating"), "lighting": ("lighting",)}
+    for r, r0, row, row0 in zip(
+        res.ensemble.runs, plain_res.ensemble.runs, doc["metrics"], plain["metrics"], strict=True
+    ):
+        assert r.selections == r0.selections
+        change = 0.0
+        for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
+            if sel.source == "comstock":
+                assert "end_use_factors" not in log
+                continue
+            path = Path(real_like.data_dirs["resstock"]) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
+            df = pd.read_parquet(path).drop(columns="timestamp").astype("float64")
+            for group, uses in columns.items():
+                kwh = sum(df[f"out.electricity.{u}.energy_consumption..kwh"].sum() for u in uses)
+                change += sel.unit_multiplier * (log["end_use_factors"][group] - 1.0) * kwh
+        assert abs(change) > 0.001 * row0["annual_energy_kwh"]
+        # both annual figures carry float32 rounding (RTOL), so compare the change on the scale of the total
+        assert row["annual_energy_kwh"] == pytest.approx(row0["annual_energy_kwh"] + change, rel=RTOL)
+    assert doc["results"]["energy_check"]["checked"] is True
 
 
 # =================================================================================================================
