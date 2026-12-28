@@ -16,10 +16,15 @@ and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) 
     ran 3,340 root tests, 1,052 API tests, lint, format, types on the merge. Nothing is left only in a worktree.
   - (Discarded) The lead also started its own S1-5 stock table and S1-4 review here. The stage 1 session had
     already done both with owner decisions, so those were stopped and are not to be merged.
-- **Next (needs the owner: it changes numbers when perturbation is on):** port OTHER's end-use perturbation wiring
-  (commit 65c93e8) WITHOUT its run-seed change (decision log). Known gap: `LoadResult.annual_kwh`
-  (`src/microgrid/core/types.py`) assumes hourly data. `scripts/demo_chain_dc.py` has never been run. Stage 1 work (S1-7 reports onward) belongs to the stage 1 session; merge its branch
-  in again before finishing (last merged at its commit of 2026-12-24 13:02). OTHER was still receiving commits on 2026-12-24 (tip fb8bcfd when last read): re-check before finishing.
+- **(Merged 2026-12-28) End-use scaling** (owner-approved; independently reviewed; lead ran 3,447 root tests, 1,052
+  API tests, lint, format, types, and the newest type checker on the merge). The run-seed change was not ported.
+- **Open with the owner:** scale commercial buildings too (needs a grouping of commercial end uses)? re-centre the
+  multiplier so its average is exactly 1? confirm the edit to `dc_mixed_adaptive.yaml`; bump `engine_version`?
+- **Held:** the stage 1 branch is about 50 commits ahead (reference data, reports, hourly profiles). It merges
+  cleanly apart from the record files, but five of its own review tests fail on purpose until fixed; merge it when
+  they pass. The methodology branch fixed three defects on its own side on 2026-12-24 (already fixed here).
+- Known gaps: `LoadResult.annual_kwh` (`src/microgrid/core/types.py`) assumes hourly data; `scripts/demo_chain_dc.py`
+  has never been run; a group no home file has can still pass when no home is drawn (results show zero scaled).
 - **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with
   the runbook), plus five real DC 15-minute building files in `qa-timeseries/`. They are end-stamped.
 - **Lesson:** five Opus agents at once exhausted the five-hour usage allowance on 2026-12-24 and stopped all of them.

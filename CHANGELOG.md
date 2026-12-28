@@ -5,6 +5,13 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Changed (engine: end-use scaling, owner-approved 2026-12-28)
+- **[numbers change]** `perturbation.end_use_factors` is now applied (launch plan D3; before, it was accepted and did nothing). For each home in each variation, the electric end-use columns of the configured groups (lighting, plug loads, heating and cooling, hot water) are multiplied by a random factor and the home's total moves by the same amount, in the hourly and 15-minute series. Results change only when the factors are switched on; `configs/scenarios/dc_mixed_adaptive.yaml` has them on.
+- Commercial buildings and distinct-apartment multifamily buildings are not scaled; the results count them (`results.end_use_factors`, results schema 1.5).
+- The factor's average is slightly above 1 (exp(sigma squared / 2)): stated per group in the results. The spread values are unsourced assumptions: a sensitivity setting, not calibrated uncertainty (`docs/engine-reference.md`).
+- A scenario file that builds on another can remove an inherited group with `<group>: null`.
+- Known limit: `engine_version` is still 0.1.0 although these results differ from earlier ones for the same settings and seed.
+
 ### Added (economics and battery dispatch, ported from the methodology branch, 2026-12-24)
 - Electricity bills from an hourly or 15-minute load under a tariff with time-of-use rates, demand charges, fixed charges and export credit; cash flows, net present value and payback; bill-minimising battery dispatch (`docs/economics.md`). No real tariff or cost ships; every example is illustrative. The battery result assumes perfect foresight, so it overstates achievable savings, and says so on the result.
 - A battery beside another energy asset in one study is refused for now (it would be dispatched against the load before that asset).

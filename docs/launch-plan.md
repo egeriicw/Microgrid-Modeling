@@ -36,7 +36,7 @@ hand-off of 2026-11-19. No code has changed in three weeks.
 |---|---|---|---|
 | D1 | The real ResStock files stamp each 15 minutes at its **end** (first stamp 00:15, last stamp 1 Jan 2019 00:00, seen in the owner's own notebook output). The engine sums by clock hour, so every hour borrows 15 minutes from its neighbour and the year has 8,761 hours. The test data stamps at the start, so no test sees this. | Silently wrong hourly numbers on real data | `synthetic/loader.py` `resample_to_hourly` |
 | D2 | The building cache has no size limit and keeps every column (about 190) of every building read | Likely to exhaust the worker's 8 GB on real data (estimate, not measured) | `synthetic/loader.py` `_load_parquet_cached` |
-| D3 | End-use scaling settings are accepted and do nothing; the owner's baseline scenario sets them | Config promises a variation the run does not apply | `ensemble.py` call to `perturb_building` |
+| D3 | End-use scaling settings are accepted and do nothing; the owner's baseline scenario sets them | Config promises a variation the run does not apply | `ensemble.py` call to `perturb_building` **Fixed 2026-12-28: factors are applied to homes (decision log).** |
 | D4 | A fixed-count run reports "converged" without checking | Already decided 2026-11-19: report "not checked" (ENG-CONV) | `ensemble.py` |
 | D5 | Fixed counts above the total are accepted by the engine | Already decided 2026-11-19 (ENG-COUNTS); patch nearly done | `synthetic/config.py` |
 | D6 | Peak is the highest hourly average, not the highest 15 minutes; coincidence factor is written but never called; representative cases are computed and thrown away | Understated peak; missing PRD outputs | `aggregation.py`, `ensemble.py` |
