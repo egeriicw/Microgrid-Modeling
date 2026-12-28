@@ -59,7 +59,10 @@ tip.setAttribute("role", "tooltip");
 tip.hidden = true;
 document.body.append(tip);
 
+let leaving = 0; // the explanation stays for a moment, so that the pointer can move onto it
+
 function explain(mark) {
+  clearTimeout(leaving);
   const parts = mark.dataset.tip.split(" ").map((id) => document.getElementById(id)?.textContent);
   if (mark.dataset.why) parts.push("Here: " + mark.dataset.why + ".");
   const words = parts.filter(Boolean).join("\n\n");
@@ -76,14 +79,23 @@ function explain(mark) {
 }
 
 function hideTip() {
+  clearTimeout(leaving);
   tip.hidden = true;
 }
+
+function hideTipSoon() {
+  clearTimeout(leaving);
+  leaving = setTimeout(hideTip, 300);
+}
+
+tip.addEventListener("mouseenter", () => clearTimeout(leaving));
+tip.addEventListener("mouseleave", hideTipSoon);
 
 for (const mark of document.querySelectorAll("[data-tip]")) {
   mark.addEventListener("mouseenter", () => explain(mark));
   mark.addEventListener("focus", () => explain(mark));
   mark.addEventListener("click", () => explain(mark));
-  mark.addEventListener("mouseleave", hideTip);
+  mark.addEventListener("mouseleave", hideTipSoon);
   mark.addEventListener("blur", hideTip);
 }
 addEventListener("keydown", (event) => event.key === "Escape" && hideTip());

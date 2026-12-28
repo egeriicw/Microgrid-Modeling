@@ -18,9 +18,9 @@ import pandas as pd
 from microgrid.datasets.oedi import select
 from microgrid.datasets.timeseries import recorded_parts
 from microgrid.profiles import HourlyTotal, load_weighted_total
-from microgrid.reference import load_places, state_name
+from microgrid.reference import state_name
 from microgrid.reports.errors import ReportError
-from microgrid.reports.stock_report import RELEASES, WEATHER, _select
+from microgrid.reports.stock_report import RELEASES, WEATHER
 from microgrid.stock import StockTable
 
 ELECTRICITY, ANNUAL = "hourly_energy.electricity.total", "annual_energy.electricity.total"
@@ -29,6 +29,8 @@ KWH_PER_MWH = 1e3  # kWh used in one hour, divided by this, is the average load 
 KWH_PER_GWH = 1e6
 # The hours add up to the annual tables to about one part in ten million (docs/reference/hourly-profiles.md).
 MAX_DIFFERENCE = 1e-4
+# The rows picked here and those of the report are the same if their annual electricity is. This is only rounding.
+MAX_ROUNDING = 1e-9
 # The download refuses a few models whose files have faults. A place is shown without them, and the page says how much
 # is left out, up to this share of the part's electricity. Beyond it nothing is shown.
 MAX_LEFT_OUT = 0.01
@@ -109,18 +111,20 @@ def hourly_load(
     stored = {part: _stored(part, state, root) for part in PARTS}
     if not all(stored.values()):
         return NoHourly(f"No hourly data has been downloaded for {state_name(state)}, so there is no chart to show.")
-    where = load_places(root)[place["key"]] if place["key"] else None
-    chosen = _select(where, {part: stock_table(part, state) for part in PARTS}, root)[0]
     totals: dict[str, HourlyTotal] = {}
     left_out: dict[str, LeftOut] = {}
     for part in PARTS:
-        table = chosen[part].stock.table
+        whole = stock_table(part, state)
+        table = (whole.in_counties(place["counties"]) if place["counties"] else whole).table
         energy = table["weight"].astype(float) * table[ANNUAL].astype(float)
+        reported = _reported(part, data)
+        if abs(float(energy.sum()) - reported) > MAX_ROUNDING * abs(reported):
+            raise ReportError(f"the rows of {part} in {place['name']} are not the rows of the report")
         by_model = table["weight"].astype(float).groupby(table["model_id"].astype(str)).sum()
         here = by_model.index.isin(list(stored[part]))
         kept = float(energy[table["model_id"].astype(str).isin(list(stored[part]))].sum())
         if not here.all():
-            share = 1 - kept / _reported(part, data)
+            share = 1 - kept / reported
             left_out[part] = LeftOut(int((~here).sum()), len(by_model), share)
             if not here.any() or share > MAX_LEFT_OUT:
                 kind = "home" if part == "homes" else "commercial"

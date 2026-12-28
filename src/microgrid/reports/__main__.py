@@ -79,6 +79,11 @@ def main(argv: list[str] | None = None) -> int:
     site.add_argument("--out", required=True, type=Path, help="the folder to write")
     site.add_argument("--seed", type=int, default=DEFAULT_SEED, help="for the ranges (default %(default)s)")
     site.add_argument("--force", action="store_true", help="replace an earlier site")
+    site.add_argument(
+        "--allow-in-repository",
+        action="store_true",
+        help="let --out be a folder in a git repository (never one in which git tracks files)",
+    )
     serve = commands.add_parser("serve", help="show a site in a browser, on this computer only")
     serve.add_argument("--dir", required=True, type=Path, help="the folder of the site")
     serve.add_argument("--port", type=int, default=8000, help="(default %(default)s)")
@@ -99,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
                 census_vintage=args.census_vintage,
                 seed=args.seed,
                 overwrite=args.force,
+                allow_in_repository=args.allow_in_repository,
                 say=lambda message: print(message, flush=True),
             )
             print(f"wrote {len(files)} files; to see them: python -m microgrid.reports serve --dir {args.out}")
