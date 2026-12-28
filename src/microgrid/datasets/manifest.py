@@ -36,6 +36,10 @@ MANIFEST_NAME = "manifest.json"
 LOCK_NAME = "." + MANIFEST_NAME + ".lock"  # held by tools that read, change and rewrite the manifest
 MANIFEST_VERSION = 1
 _ENTRY_KEYS = ("path", "size", "sha256", "mtime_ns")
+REMEDY = (
+    "restore it from a backup, or move it away and run the downloads again (docs/runbooks/download-nrel-data.md says "
+    "what is kept)"
+)
 DEFAULT_BUDGET_GB = 30.0  # owner's disk limit
 
 Progress = Callable[[int, int, str], None]
@@ -196,10 +200,12 @@ def content_hash(manifest: Manifest, prefix: str) -> str:
 def read_manifest(path: Path) -> Manifest:
     try:
         doc = json.loads(Path(path).read_text())
-    except (OSError, ValueError) as exc:  # ValueError: not JSON, or not even text
+    except OSError as exc:
         raise CatalogError(f"cannot read manifest {path}: {exc}") from exc
+    except ValueError as exc:  # not JSON, or not even text
+        raise CatalogError(f"cannot read manifest {path}: {exc}; {REMEDY}") from exc
     if not isinstance(doc, dict) or doc.get("version") != MANIFEST_VERSION or not isinstance(doc.get("files"), list):
-        raise CatalogError(f"manifest {path} has an unsupported format")
+        raise CatalogError(f"manifest {path} has an unsupported format; {REMEDY}")
     files: dict[str, FileEntry] = {}
     for i, item in enumerate(doc["files"]):
         try:
@@ -208,7 +214,8 @@ def read_manifest(path: Path) -> Manifest:
             files[rel] = FileEntry(int(item["size"]), str(item["sha256"]), int(item.get("mtime_ns", 0)), extra)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise CatalogError(
-                f"manifest {path}: entry {i} is malformed (needs path, size, sha256): {type(exc).__name__} {exc}"
+                f"manifest {path}: entry {i} is malformed (needs path, size, sha256): {type(exc).__name__} {exc}; "
+                f"{REMEDY}"
             ) from exc
     return Manifest(files, extra={k: v for k, v in doc.items() if k not in ("version", "files")})
 

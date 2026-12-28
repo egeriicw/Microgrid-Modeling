@@ -74,12 +74,24 @@ uv run --extra dev python -m microgrid.datasets.oedi \
 ```
 
 - The tool checks free disk space before downloading.
-- If a run is interrupted, run the same command again. Files that already match are skipped; finished files are kept.
+- If a run is interrupted, run the same command again ([details](#if-a-download-is-interrupted)).
 - Each file is recorded in `manifest.json` in the data root (its size and checksum, a fingerprint of the contents).
   Other entries in that file are left alone.
 
 Other options: `--detail` is `full` (default) or, for ComStock only, `basic` (fewer columns). The check script in step
 4 reads only `full`.
+
+### If a download is interrupted
+
+Run the same command again, whatever stopped it: Ctrl-C, a lost connection, a killed process, a restart.
+
+- Finished files are kept, and files that already match are skipped. A file that was half done is fetched from its start.
+- A killed run can leave a hidden file whose name ends in `.part`. The next run removes it at once. You need not delete
+  anything or wait.
+- When the command ends with `done`, the state can be used. Until then the check in step 4 and the stock summary refuse
+  it, because the manifest records that the download is not complete.
+- Two downloads may run at the same time. Each locks the file it is writing, so neither removes the other's. While one is
+  going, the state it is fetching may be refused; wait for it to end.
 
 ### Where the files land
 
@@ -105,7 +117,8 @@ uv run --extra dev python -m microgrid.datasets.oedi \
 ```
 
 Repeat for `comstock`. It prints `OK` or `MISMATCH`, with lines beginning `missing:`, `modified:`,
-`not in manifest:` or `differs from the store:`. To fix a damaged or changed file, run the download command again.
+`not in manifest:` or `differs from the store:`, and what to do about them. To fix a missing, damaged or changed file, run
+the download command again. Move a file that is not in the manifest out of the folder.
 
 Add `--offline` to check against the manifest only, without contacting the store. It then cannot notice a table that
 was never downloaded.
@@ -116,8 +129,10 @@ was never downloaded.
 uv run --extra dev python scripts/check_nrel_profiles.py --data-root ~/microgrid-data --state DC
 ```
 
-This needs **both** products downloaded for the state. It only reads. For each product it imports the files and checks
-that:
+This needs **both** products downloaded for the state. It only reads. For each product it first compares the files with
+the checksums in the manifest, as `--verify --offline` does. If a file is missing, changed or not part of the download, or
+the download is not finished, it says so in one line, does not look at that product any further, and ends with exit code 1.
+Then it imports the files and checks that:
 
 - no rows are gained or lost;
 - every concept the ontology links to the product is mapped, with no missing or unusable values;
@@ -128,6 +143,34 @@ that:
 It also prints differences from NREL's value dictionary and weighted shares by category, for a person to judge. It ends
 with `ALL CHECKS PASSED` or `SOME CHECKS FAILED`. It does not compare with any outside figures, such as census counts
 (that is planned work).
+
+### What each check covers
+
+| | `--verify` | `--verify --offline` | check script |
+|---|---|---|---|
+| A file changed, cut off or missing since the download | yes | yes | yes |
+| A download that was not finished | yes | yes, by its missing files | yes |
+| Files left by a download under way or cut off (`.part`) | no | no | yes |
+| NREL has changed its files since | yes | no | no |
+| The profiles read the tables correctly | no | no | yes |
+| NREL's own weights and energy figures are right | no | no | no |
+
+- The checksums are only as good as the manifest. `python -m microgrid.datasets.manifest build` records files as they are
+  now, so a change made before it is no longer seen by the offline checks. `--verify` without `--offline` still sees it for
+  files whose checksum the store publishes.
+- Data downloaded by an early version has no record of which files belong to the state. The check script then says that it
+  cannot notice a county that never arrived. Running the download again adds the record and fetches only what is missing.
+
+### If the manifest is unreadable
+
+The message says `cannot read manifest`, `unsupported format` or `malformed`. Restore `manifest.json` from a backup if
+you have one. Otherwise move it out of the data root and run the download again for every product and state you use:
+
+- Annual tables whose checksum the store publishes are kept if they match; the others are fetched again.
+- The [hourly data](./download-hourly-profiles.md) cannot be used without its record. Move the `hourly` folder out of the
+  data root too, and download it again.
+
+Do not use `manifest build` for this: it would record damaged files as good.
 
 ## 5. Keep the stock table in one file
 
@@ -170,8 +213,8 @@ An exit code is the number a command returns when it ends (`echo $?` shows it).
 | downloader | 2 | Error (bad request, store or download problem, disk or folder problem, wrong options). |
 | downloader | 130 | Interrupted with Ctrl-C. Finished files are kept. |
 | check script | 0 | All checks passed. |
-| check script | 1 | A check failed, or a product's files are missing. A value the profile does not know stops the script with an error message instead of a summary. |
-| check script | 2 | Wrong or missing options, or no data root given. |
+| check script | 1 | A check failed, or a product's files are missing, changed or not completely downloaded. |
+| check script | 2 | Wrong or missing options (a state that is not two letters included), or no data root given. |
 | stock summary | 0 | Success. |
 | stock summary | 2 | Anything refused, with the reason. |
 
