@@ -1,6 +1,6 @@
 """Parquet I/O, multifamily unit scaling, and 15-min -> hourly resampling.
 
-All disk access is concentrated here. Two read paths:
+All disk access is concentrated here. Three read paths:
 
 * **Engine path** (``load_and_scale_profile``): reads ONLY the ``timestamp`` column and the source's total
   electricity column, and keeps them in a bounded in-process cache so a building sampled in many runs is read
@@ -8,9 +8,10 @@ All disk access is concentrated here. Two read paths:
 * **Wide path** (``load_building_profile``): returns the whole table (or the ``columns`` asked for), read from
   disk every time and NOT cached. It exists for callers that need other columns: today the temperature path
   (``temperature._from_buildings`` reads ``timestamp`` and the declared temperature column only, and lists column
-  names from the schema via ``building_column_names`` when that column is missing) and tests. Nothing in the
-  engine passes a wide table to ``perturbation.apply_end_use_factors`` today; if end-use scaling is ever built it
-  must read its end-use columns through this path, explicitly.
+  names from the schema via ``building_column_names`` when that column is missing) and tests.
+* **End-use path** (``load_end_use_change``): only when ``perturbation.end_use_factors`` is on. Reads only the
+  electric end-use columns of the configured groups (at most 12 of a real file's 192 columns) and keeps ONE array per
+  group (the sum of its columns, float64, about 0.27 MB) in the same cache, under the same bound.
 
 Cache bound
 -----------
@@ -20,7 +21,8 @@ by the environment variable ``MICROGRID_LOADER_CACHE_MB`` (``CACHE_ENV``): a who
 decimal, text) fails loudly with ValueError. The variable is read on every load, so a change takes effect on the
 next insert (older entries are evicted to fit). The bound is per process: each worker process has its own cache.
 One building costs about 0.4 MB (35,040 x 8-byte time stamps + 35,040 x 4-byte float32 values), so the default
-holds about 1,250 buildings. Pandas' own small per-index lookup tables are not counted.
+holds about 1,250 buildings. Pandas' own small per-index lookup tables are not counted. With end-use factors on, a
+building costs up to 1.1 MB more (four groups), so the default holds about 350 buildings.
 
 Interval stamps
 ---------------
@@ -49,10 +51,11 @@ import os
 import re
 import threading
 from collections import OrderedDict
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import tzinfo
 from pathlib import Path
+from typing import TypeVar, cast
 
 import numpy as np
 import pandas as pd
@@ -60,6 +63,7 @@ import pandas as pd
 from microgrid.community_load.synthetic._types import BuildingId, BuildingSelection, PerturbedProfile
 from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
 from microgrid.community_load.synthetic.config import ScenarioConfig
+from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS, end_use_of
 
 # ResStock total electricity column name
 RESSTOCK_KWH_COL = "out.electricity.total.energy_consumption..kwh"
@@ -128,6 +132,17 @@ class _Needed:
 
 
 @dataclass(frozen=True)
+class _EndUseSums:
+    """Per factor group, the sum of one file's electric end-use columns (kWh per interval, file row order, float64,
+    read-only). A group the file has no column for is absent. ``unrecognised``: end-use names not in the table."""
+
+    sums: dict[str, np.ndarray]
+    has_end_uses: bool  # the file has at least one electric end-use column, of any group or none
+    unrecognised: tuple[str, ...]
+    nbytes: int
+
+
+@dataclass(frozen=True)
 class CacheStats:
     entries: int
     bytes: int
@@ -137,12 +152,13 @@ class CacheStats:
     evictions: int
 
 
-_cache: OrderedDict[tuple[str, str], _Needed] = OrderedDict()
+_cache: OrderedDict[tuple[str, str], _Needed | _EndUseSums] = OrderedDict()
 _cache_bytes = 0
 _hits = 0
 _misses = 0
 _evictions = 0
 _lock = threading.Lock()
+_Entry = TypeVar("_Entry", _Needed, _EndUseSums)
 
 
 def cache_max_bytes() -> int:
@@ -246,20 +262,60 @@ def _read_needed(path: str, column: str) -> _Needed:
 
 def _load_needed_columns(path: str, column: str) -> _Needed:
     """``timestamp`` and ``column`` of one file, through the bounded LRU cache (see the module docstring)."""
+    return _cached((path, column), lambda: _read_needed(path, column))
+
+
+#: Counted per end-use entry on top of its arrays, so entries of files without any end use cannot pile up uncounted.
+_ENTRY_OVERHEAD = 1024
+
+
+def _load_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+    """Per-group end-use sums of one file, through the same bounded cache (one entry per file and set of groups)."""
+    return _cached((path, f"end-use groups: {','.join(groups)}"), lambda: _read_end_use_sums(path, groups, building))
+
+
+def _read_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+    import pyarrow.parquet as pq
+
+    uses = [(c, use) for c in pq.read_schema(path).names if (use := end_use_of(c)) is not None]
+    wanted = [(c, g) for c, use in uses if (g := END_USE_COLUMN_GROUPS.get(use)) in groups]
+    sums: dict[str, np.ndarray] = {}
+    if wanted:
+        df = _read_parquet(path, [c for c, _ in wanted])
+        for column, group in wanted:
+            values = df[column].to_numpy(dtype="float64")
+            if not (np.isfinite(values) & (values >= 0)).all():
+                raise ValueError(
+                    f"building {building} ({path}): end-use column {column!r} has negative, missing or non-finite "
+                    "values; end-use factors cannot be applied to it"
+                )
+            assert group is not None
+            sums[group] = sums[group] + values if group in sums else values.copy()
+    for arr in sums.values():
+        arr.flags.writeable = False
+    return _EndUseSums(
+        sums=sums,
+        has_end_uses=bool(uses),
+        unrecognised=tuple(use for _, use in uses if use not in END_USE_COLUMN_GROUPS),
+        nbytes=_ENTRY_OVERHEAD + sum(int(a.nbytes) for a in sums.values()),
+    )
+
+
+def _cached(key: tuple[str, str], read: Callable[[], _Entry]) -> _Entry:
+    """``read()`` through the bounded LRU cache. A key always maps to one entry type (see its two callers)."""
     global _cache_bytes, _hits, _misses, _evictions
     max_bytes = cache_max_bytes()  # read first, so a bad setting fails before any I/O
-    key = (path, column)
     with _lock:
         hit = _cache.get(key)
         if hit is not None:
             _cache.move_to_end(key)
             _hits += 1
-            return hit
+            return cast(_Entry, hit)
         _misses += 1
-    entry = _read_needed(path, column)
+    entry = read()
     with _lock:
         if key in _cache:  # another thread read it meanwhile
-            return _cache[key]
+            return cast(_Entry, _cache[key])
         # A bound of 0 keeps nothing at all (even a zero-byte entry); an entry larger than the bound is never kept.
         keep = max_bytes > 0 and entry.nbytes <= max_bytes
         room_needed = max_bytes - entry.nbytes if keep else max_bytes  # also enforces a lowered bound
@@ -335,13 +391,17 @@ def building_column_names(
 # --- scaling and resampling (shared by the DataFrame helpers and the engine path) ---------------------------
 
 
+def _is_unit_scaled(unit_count: float, building_type: str) -> bool:
+    """True when the building's electricity is one dwelling's multiplied by its unit count (D7)."""
+    return building_type in MF_BUILDING_TYPES and not unit_count <= 1.0  # so a NaN count still spoils the load loudly
+
+
 def _scale_series(s: pd.Series, unit_count: float, building_type: str) -> pd.Series:
-    if building_type not in MF_BUILDING_TYPES or unit_count <= 1.0:
-        return s
-    return s * unit_count
+    return s * unit_count if _is_unit_scaled(unit_count, building_type) else s
 
 
-def _hourly_sum(s: pd.Series) -> pd.Series:
+def hourly_sum(s: pd.Series) -> pd.Series:
+    """Sum an interval-start-labelled series by clock hour (the engine's one hourly rule)."""
     return s.resample("h").sum()
 
 
@@ -357,7 +417,7 @@ def apply_mf_unit_multiplier(
     and commercial buildings pass through unchanged (unit_count=1.0).
     Returns a new frame sharing the unchanged columns (no copy of the whole table).
     """
-    if building_type not in MF_BUILDING_TYPES or unit_count <= 1.0:
+    if not _is_unit_scaled(unit_count, building_type):
         return df
     return df.assign(**{elec_col: _scale_series(df[elec_col], unit_count, building_type)})
 
@@ -367,7 +427,7 @@ def resample_to_hourly(df: pd.DataFrame, elec_col: str) -> pd.Series:
     engine path: an end-stamped frame is relabelled by interval start; one that fits neither convention raises)."""
     index, _ = align_interval_stamps(pd.DatetimeIndex(pd.to_datetime(df[TIMESTAMP_COL])), "frame")
     s = df[elec_col].set_axis(index)
-    return _hourly_sum(s)
+    return hourly_sum(s)
 
 
 def _get_unit_multiplier(
@@ -415,7 +475,7 @@ def load_and_scale_profile(
         raw = pd.Series(needed.values, index=index, name=elec_col, copy=False)  # read-only values, never returned
         scaled = _scale_series(raw, selection.unit_multiplier, building_type)
 
-        hourly = _hourly_sum(scaled)  # new values and a new index built by resample
+        hourly = hourly_sum(scaled)  # new values and a new index built by resample
         quarter_hourly = (
             pd.Series(scaled.to_numpy(dtype="float64", copy=True), index=index, name=elec_col)
             if _is_15_minute(needed)
@@ -435,6 +495,48 @@ def load_and_scale_profile(
         kwh_15min=quarter_hourly,
         interval_stamps=stamps_found,
     )
+
+
+@dataclass(frozen=True)
+class EndUseChange:
+    """What the end-use factors do to one building (``load_end_use_change``)."""
+
+    change: pd.Series | None  # kWh to add per source interval (interval start), unit count included; None = no column
+    groups: tuple[str, ...]  # configured groups the file has columns for
+    has_end_uses: bool  # the file has at least one electric end-use column of any kind
+    unrecognised: tuple[str, ...]  # end-use names the column table does not know (left unscaled)
+    path: str
+
+
+def load_end_use_change(
+    selection: BuildingSelection,
+    data_dirs: dict[str, Path],
+    cfg: ScenarioConfig,
+    factors: Mapping[str, float],
+    building_type: str = "",
+) -> EndUseChange:
+    """The change in one building's electricity when each group in ``factors`` is multiplied by its factor.
+
+    Per interval: sum over groups of (factor - 1) x (sum of the group's electric end-use columns), which is the sum
+    of (scaled - original) over those columns, times the unit count exactly when ``load_and_scale_profile`` multiplied
+    the total by it. Not defined for a sampled multifamily building (``donor_ids``) or a commercial one, which the
+    engine never scales.
+    """
+    building = f"{selection.source}/{selection.bldg_id}"
+    if selection.donor_ids:
+        raise ValueError(f"building {building}: sampled multifamily is never scaled")
+    if selection.source == "comstock":
+        raise ValueError(f"building {building}: commercial buildings are never scaled")
+    path = str(_resolve_parquet_path(selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state))
+    entry = _load_end_use_sums(path, tuple(g for g in END_USE_GROUPS if g in factors), building)
+    change: pd.Series | None = None
+    if entry.sums:
+        index = _load_needed_columns(path, _get_electricity_col(selection.source)).index()
+        values = np.zeros(len(index))
+        for group, total in entry.sums.items():
+            values += (factors[group] - 1.0) * total
+        change = _scale_series(pd.Series(values, index=index), selection.unit_multiplier, building_type)
+    return EndUseChange(change, tuple(entry.sums), entry.has_end_uses, entry.unrecognised, path)
 
 
 def _sum_donors(
@@ -464,7 +566,7 @@ def _sum_donors(
         total += unit.values
     assert first is not None and total is not None
     summed = pd.Series(total, index=first.index(), name=elec_col)
-    hourly = _hourly_sum(summed)
+    hourly = hourly_sum(summed)
     return hourly, (summed if _is_15_minute(first) else None), found
 
 

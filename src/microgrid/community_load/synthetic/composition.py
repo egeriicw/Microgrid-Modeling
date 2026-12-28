@@ -24,7 +24,7 @@ from microgrid.community_load.synthetic._types import (
 from microgrid.community_load.synthetic.config import ScenarioConfig
 from microgrid.community_load.synthetic.multifamily import UNITS_COL, draw_donors, parse_unit_count
 
-__all__ = ["building_draw_probabilities", "parse_unit_count", "sample_buildings", "sample_composition"]
+__all__ = ["building_draw_probabilities", "home_presence", "parse_unit_count", "sample_buildings", "sample_composition"]
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -224,6 +224,50 @@ def building_draw_probabilities(pool_ids: list[BuildingId], chars: pd.DataFrame)
         )
     p = w / n
     return p / p.sum()
+
+
+def home_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[bool, bool]:
+    """``(possible, certain)``: can a variation contain, and does every variation contain, a home whose end uses can
+    be scaled (a ResStock building that is not a sampled multifamily one)? From the config and the filtered pool only:
+    no random number is drawn, so the answer is the same for every seed.
+
+    A category can have buildings when its fixed count is above 0, or when it is ranged with ``max_fraction`` above 0
+    and the fixed counts leave buildings to share. Certain: a category made only of such homes has a fixed count, or
+    ``min_fraction`` x the buildings to share is at least 1, or every ranged category that can have buildings is one.
+    A reachable category with an empty pool counts as possible: drawing from it reports the empty pool itself.
+    """
+    cats = cfg.composition.categories
+    to_share = cfg.composition.total_buildings - sum(c.fixed_count or 0 for c in cats.values())
+    reachable = {
+        n: c
+        for n, c in cats.items()
+        if (c.fixed_count or 0) > 0 or (c.fixed_count is None and c.max_fraction > 0 < to_share)
+    }
+    some: set[str] = set()  # categories with at least one scalable home, and with nothing else
+    only: set[str] = set()
+    for name, cat in reachable.items():
+        if cat.source != "resstock":
+            continue
+        ids = set(pool.residential.get(name, []))
+        n_sampled = _count_sampled(ids, cfg, pool.resstock_chars)
+        if not ids or n_sampled < len(ids):
+            some.add(name)
+        if ids and n_sampled == 0:
+            only.add(name)
+    ranged = {n for n, c in reachable.items() if c.fixed_count is None}
+    certain = any(n not in ranged or int(reachable[n].min_fraction * to_share) >= 1 for n in only)
+    return bool(some), certain or (bool(ranged) and ranged <= only)
+
+
+def _count_sampled(ids: set[BuildingId], cfg: ScenarioConfig, chars: pd.DataFrame) -> int:
+    """How many of ``ids`` ``sample_buildings`` would build from donor units (multifamily.mode 'sampled')."""
+    from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
+
+    if cfg.multifamily.mode != "sampled":
+        return 0
+    rows = chars[chars["bldg_id"].isin(ids) & chars["in.geometry_building_type_height"].isin(MF_BUILDING_TYPES)]
+    rows = rows.drop_duplicates("bldg_id")
+    return sum((parse_unit_count(v, b) or 0) >= 2 for b, v in zip(rows["bldg_id"], rows[UNITS_COL], strict=True))
 
 
 def sample_buildings(

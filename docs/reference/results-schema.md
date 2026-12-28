@@ -1,11 +1,11 @@
-# Results JSON schema (`schema_version` "1.4")
+# Results JSON schema (`schema_version` "1.5")
 
 Produced by `RunResult.to_dict()` (`src/microgrid/community_load/synthetic/run.py`); the `results` block is built by
 `synthetic/results.py::build_results`. All numbers are computed in the engine; the browser only draws them.
 Strict JSON: no NaN or Infinity (a value that cannot exist, such as a season with no data, is `null`).
 Any change to the shape of this document bumps `schema_version` (and this file).
 
-**Version history.** `1.4` adds `results.time.interval_stamp_detected` (how each source file was stamped: start or end), `results.time.interval_stamp_alignment`, sets `interval_stamp_verified` to true, and adds `results.multifamily` (mode, anchor weighting, and in sampled mode `n_buildings_by_match_level` and `n_buildings_with_repeated_donors`); on end-stamped input the hourly figures change (see CHANGELOG). `1.3` adds, with no existing value changed: per-run `peak_15min_kw`,
+**Version history.** `1.5` adds `results.end_use_factors` (see below), present only when random end-use factors were on; without it a document differs from 1.4 only in the version number. `1.4` adds `results.time.interval_stamp_detected` (how each source file was stamped: start or end), `results.time.interval_stamp_alignment`, sets `interval_stamp_verified` to true, and adds `results.multifamily` (mode, anchor weighting, and in sampled mode `n_buildings_by_match_level` and `n_buildings_with_repeated_donors`); on end-stamped input the hourly figures change (see CHANGELOG). `1.3` adds, with no existing value changed: per-run `peak_15min_kw`,
 `coincidence_factor_hourly`, `diversity_factor_hourly`, `coincidence_factor_15min` and `diversity_factor_15min` (in
 each `metrics` row and as statistics in `results.scalars`; null when undefined); `results.representative_cases`
 (`median`, `high_peak`, `low_load_factor`: each `{rule, run_index, metrics, composition, hourly_total_kw}`);
@@ -37,7 +37,7 @@ interpolation, `numpy.percentile`). Only feasible runs (the ensemble members) ar
 
 | key | type | meaning |
 |---|---|---|
-| `schema_version` | string | `"1.4"` |
+| `schema_version` | string | `"1.5"` |
 | `engine_version` | string | package version |
 | `seeds` | `{composition_seed, archetype_seed, perturbation_seed}` ints | seeds used; supply as `rng` to replay |
 | `config_snapshot` | object | `config_from_dict` shape; replayable |
@@ -81,6 +81,25 @@ Progress events (`ProgressEvent.convergence`) carry the latest check in this sam
 | `scalars` | object | `peak_kw`, `annual_energy_kwh`, `load_factor`, `annual_energy_residential_kwh`, `annual_energy_commercial_kwh`: each `{mean, std (sample, ddof=1; 0 for one run), p10, p50, p90, min, max, n}`. `peak_kw` is the maximum hourly kW; `load_factor` = annual kWh / (peak kW x hours) |
 | `energy_check` | `{checked, max_relative_difference, tolerance}` | engine self-check: per run, 15-minute annual kWh vs hourly annual kWh. A relative difference above `tolerance` (1e-5) raises an error instead of returning results |
 | `temperature` | object | outdoor temperature that goes with the load (schema 1.1), see below. Always present |
+| `end_use_factors` | object | which random end-use factors were applied and to how many buildings (schema 1.5), see below. Present only when `perturbation.enabled` is true and `perturbation.end_use_factors` names a group |
+
+## `end_use_factors` (FR-ENG-9)
+
+The key is absent when the factors are off. All counts are over the sampled buildings of the accepted variations, so
+a building drawn in two variations counts twice.
+
+| key | meaning |
+|---|---|
+| `applied` | true when at least one building was scaled |
+| `groups` | per configured group: `{sigma, n_buildings_scaled, n_buildings_without_columns}`. The last is the number of examined buildings whose file has no column for that group |
+| `n_buildings`, `n_buildings_scaled` | all sampled buildings, and those scaled by at least one group |
+| `n_buildings_not_scaled` | count per reason, only reasons that occurred: `sampled_multifamily` (built from distinct real apartments, skipped by design), `commercial_columns_not_supported` (every commercial building; they are never scaled), `no_column_for_any_configured_group` |
+| `unrecognised_end_uses` | electric end-use names found in the files that the engine's column table does not know; left unscaled |
+| `energy_tolerance`, `n_buildings_beyond_energy_tolerance` | the configured `perturbation.energy_tolerance` (a fraction), and how many buildings' annual energy moved by more than that |
+| `note` | what was done, in plain language, with the mean multiplier of each configured group, `exp(sigma^2 / 2)`, as a number |
+
+A home whose column is present but zero (for example `hot_water` in a home with gas water heating) counts as scaled;
+its load does not change.
 
 ## `temperature` (FR-ENG-10)
 

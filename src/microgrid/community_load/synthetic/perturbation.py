@@ -1,37 +1,110 @@
 """Instance-level perturbations — Section 4 of the methodology.
 
 Two structured perturbation types (both off by default):
-  1. Temporal shift  — circular roll of ±N hours (exact energy conservation)
-  2. End-use scaling — lognormal multiplicative factors per end-use group
+  1. End-use scaling — a lognormal multiplier (median 1) per building and end-use group, applied to the electric
+     end-use columns of that group; the building's total moves by exactly the change (hourly and 15-minute alike)
+  2. Temporal shift  — circular roll of ±N hours (exact energy conservation), applied after the scaling
 
-When config.perturbation.enabled is False, this module is a no-op and
-returns the profile unchanged with an empty perturbation_log.
+``ensemble`` does the scaling (it needs the building's file) with the helpers here; ``perturb_building`` does the
+shift. When config.perturbation.enabled is False, neither happens and the perturbation log is empty.
+
+Keys of a building's perturbation log (``NeighborhoodResult.perturbation_logs``), each present only when it applies:
+  end_use_factors                 {group: factor} actually applied
+  end_use_groups_without_columns  configured groups this building's file has no column for (left unscaled)
+  end_use_factors_skipped         why the building was not scaled at all: one of the SKIP_* reasons
+  end_uses_unrecognised           end-use columns the table does not know (left unscaled)
+  shift_hours, energy_drift_warning
 """
 
 from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from microgrid.community_load.synthetic._types import PerturbedProfile
 from microgrid.community_load.synthetic.config import PerturbationConfig
+from microgrid.community_load.synthetic.end_uses import END_USE_GROUPS
+from microgrid.community_load.synthetic.loader import hourly_sum
 
-# Mapping from parquet column substrings to perturbation groups
-_END_USE_GROUP_MAP: list[tuple[str, str]] = [
-    ("lighting", "lighting"),
-    ("plug_loads", "plug_loads"),
-    ("cooling", "hvac"),
-    ("heating", "hvac"),
-    ("hot_water", "hot_water"),
-    ("water_heater", "hot_water"),
-]
+SKIP_SAMPLED = "sampled_multifamily"
+SKIP_COMMERCIAL = "commercial_columns_not_supported"  # every commercial building, whatever its columns are called
+SKIP_NO_GROUP = "no_column_for_any_configured_group"
 
 
-def _classify_end_use_column(col: str) -> str | None:
-    for substring, group in _END_USE_GROUP_MAP:
-        if substring in col:
-            return group
-    return None
+def active_end_use_groups(cfg: PerturbationConfig) -> list[str]:
+    """The configured groups, in the fixed draw order; empty when perturbation or the factors are off."""
+    return [g for g in END_USE_GROUPS if g in cfg.end_use_factors] if cfg.enabled else []
+
+
+def draw_end_use_factors(cfg: PerturbationConfig, rng: np.random.Generator) -> dict[str, float]:
+    """One building's multipliers, {group: exp(sigma x z)}, for the active groups.
+
+    Always draws one standard normal ``z`` per group in ``END_USE_GROUPS``, configured or not, so adding a group or
+    changing one sigma never changes another group's draw. Called once per sampled building, in selection order,
+    including buildings that are then not scaled, so skipping one never moves the next one's draw.
+    """
+    z = dict(zip(END_USE_GROUPS, rng.standard_normal(len(END_USE_GROUPS)).tolist(), strict=True))
+    return {g: math.exp(cfg.end_use_factors[g].sigma * z[g]) for g in active_end_use_groups(cfg)}
+
+
+def add_end_use_change(profile: PerturbedProfile, change: pd.Series) -> PerturbedProfile:
+    """``profile`` plus ``change`` (kWh per source interval), in the hourly and, when there is one, 15-minute series.
+
+    An all-zero change returns the profile as it is, so a building without that use keeps its exact numbers.
+    """
+    if not change.to_numpy().any():
+        return profile
+    per_hour = hourly_sum(change)
+    if not per_hour.index.equals(profile.hourly_kwh.index):
+        raise ValueError(f"building {profile.source}/{profile.bldg_id}: end-use and total time axes differ")
+
+    def plus(series: pd.Series, extra: pd.Series) -> pd.Series:
+        return pd.Series(series.to_numpy(dtype="float64") + extra.to_numpy(), index=series.index, name=series.name)
+
+    hourly = plus(profile.hourly_kwh, per_hour)
+    return replace(
+        profile,
+        hourly_kwh=hourly,
+        kwh_15min=None if profile.kwh_15min is None else plus(profile.kwh_15min, change),
+        perturbed_annual_kwh=float(hourly.sum()),
+    )
+
+
+def check_can_be_scaled(cfg: PerturbationConfig, home_possible: bool) -> None:
+    """Before the first variation: refuse factors that no building of this scenario could ever receive."""
+    if active_end_use_groups(cfg) and not home_possible:
+        raise ValueError(
+            "perturbation.end_use_factors: no building category of this scenario can be scaled: commercial (ComStock) "
+            "buildings and sampled multifamily buildings never are, and no other category can have a building. "
+            "Remove end_use_factors, or add homes"
+        )
+
+
+def groups_not_found(cfg: PerturbationConfig, logs: Sequence[dict[str, Any]]) -> list[str]:
+    """Configured groups that no home in ``logs`` has a column for; empty when that cannot be told.
+
+    It cannot be told when no home was examined, or when a sampled multifamily building is present: those are skipped
+    by design and their files are not examined.
+    """
+    skips = [log.get("end_use_factors_skipped") for log in logs]
+    if SKIP_SAMPLED in skips or all(s == SKIP_COMMERCIAL for s in skips):
+        return []
+    found = {g for log in logs for g in log.get("end_use_factors", {})}
+    return [g for g in active_end_use_groups(cfg) if g not in found]
+
+
+def refuse_groups(groups: list[str], where: str) -> None:
+    """Raise for configured groups no home has a column for (they would do nothing, silently)."""
+    raise ValueError(
+        f"perturbation.end_use_factors: {where} has an electric end-use column for "
+        f"{', '.join(groups)}, so the setting would do nothing. Remove the group(s), or use files with "
+        "out.electricity.<end_use>.energy_consumption..kwh columns"
+    )
 
 
 def apply_temporal_shift(profile: pd.Series, shift_hours: int) -> pd.Series:
@@ -46,74 +119,22 @@ def apply_temporal_shift(profile: pd.Series, shift_hours: int) -> pd.Series:
     return pd.Series(shifted, index=profile.index, name=profile.name)
 
 
-def apply_end_use_factors(
-    df_15min: pd.DataFrame,
-    factors: dict[str, float],
-    total_col: str,
-) -> pd.DataFrame:
-    """Apply per-end-use multiplicative factors at 15-min resolution.
-
-    Factors are keyed by group name (lighting, plug_loads, hvac, hot_water).
-    The total electricity column is recomputed from the end-use columns after
-    scaling so the aggregate is consistent.
-    """
-    if not factors:
-        return df_15min
-
-    df = df_15min.copy()
-    end_use_cols = [c for c in df.columns if c != total_col and c != "timestamp" and c != "bldg_id"]
-
-    affected_cols: list[str] = []
-    for col in end_use_cols:
-        group = _classify_end_use_column(col)
-        if group and group in factors:
-            df[col] = df[col] * factors[group]
-            affected_cols.append(col)
-
-    # Recompute total from end-use columns when any were scaled
-    if affected_cols and total_col in df.columns:
-        # Sum all end-use columns that are numeric and represent consumption
-        kwh_cols = [c for c in end_use_cols if df[c].dtype in (float, "float32", "float64")]
-        if kwh_cols:
-            df[total_col] = df[kwh_cols].sum(axis=1)
-
-    return df
-
-
 def perturb_building(
     profile: PerturbedProfile,
     cfg: PerturbationConfig,
     rng: np.random.Generator,
-    df_15min: pd.DataFrame | None = None,
-    total_col: str = "out.electricity.total.energy_consumption..kwh",
 ) -> PerturbedProfile:
-    """Apply all configured perturbations to one building profile.
+    """Apply the temporal shift to one building profile and complete its perturbation log.
 
-    When cfg.enabled is False, returns the profile unchanged.
-    End-use perturbations require the raw 15-min DataFrame (df_15min).
-    Temporal shifts are applied to the already-hourly profile.
+    When cfg.enabled is False, returns the profile unchanged. ``profile`` may already carry end-use scaling (and its
+    log entries); the log keeps them, and the energy drift is measured from ``original_annual_kwh``.
     """
     if not cfg.enabled:
         return profile
 
-    log: dict = {}
+    log: dict = dict(profile.perturbation_log)
     hourly = profile.hourly_kwh.copy()
     quarter = None if profile.kwh_15min is None else profile.kwh_15min.copy()
-
-    # --- End-use factors (applied at 15-min resolution, before resampling) ---
-    factors: dict[str, float] = {}
-    if df_15min is not None and cfg.end_use_factors:
-        for group, factor_cfg in cfg.end_use_factors.items():
-            if factor_cfg.sigma > 0:
-                factors[group] = float(rng.lognormal(mean=0.0, sigma=factor_cfg.sigma))
-
-        if factors:
-            df_scaled = apply_end_use_factors(df_15min, factors, total_col)
-            df_scaled.index = pd.to_datetime(df_scaled["timestamp"])
-            hourly = df_scaled.resample("h")[total_col].sum()
-            if quarter is not None:
-                quarter = df_scaled[total_col].astype("float64")
-            log["end_use_factors"] = factors
 
     # --- Temporal shift (applied to hourly profile) ---
     max_shift = cfg.max_temporal_shift_hours
