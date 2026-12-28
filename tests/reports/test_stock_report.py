@@ -393,6 +393,7 @@ def test_provenance_is_stated(reports):
     text = reports["city"].markdown.split("## 7.")[1]
     for words in ("2025_release_1", "2025_release_3", "amy2018", "20261224", "whole models", "models within strata"):
         assert words in text, words
+    assert text.index("models within strata") < text.index("A stratum (plural strata) is the pool")
     assert "acsdt5y2019-b25001.dat" in text
     provenance = reports["city"].data["provenance"]
     assert all(len(f["sha256"]) == 64 for p in ("homes", "commercial") for f in provenance[p]["files"])
