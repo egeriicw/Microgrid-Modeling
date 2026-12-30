@@ -1,0 +1,1770 @@
+From 21fb6378f115973ca1e7db014701ac50e96eded5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 02:59:07 +0000
+Subject: [PATCH 1/2] test(engine): end-use scaling of commercial buildings;
+ unit and spelling checks; independent review tests
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QVjCHDSztj14TdCbvqEgSf
+---
+ tests/fixtures/synthetic_data.py          |  27 +-
+ tests/test_end_use_scaling.py             |  87 +++--
+ tests/test_end_use_scaling_commercial.py  | 396 ++++++++++++++++++++++
+ tests/test_loader_memory.py               |   2 +-
+ tests/test_qa_enduse_behaviour.py         |  22 +-
+ tests/test_qa_enduse_commercial_review.py | 184 ++++++++++
+ tests/test_qa_enduse_recompute.py         |  40 ++-
+ tests/test_science_conservation.py        |  17 +-
+ 8 files changed, 696 insertions(+), 79 deletions(-)
+ create mode 100644 tests/test_end_use_scaling_commercial.py
+ create mode 100644 tests/test_qa_enduse_commercial_review.py
+
+diff --git a/tests/fixtures/synthetic_data.py b/tests/fixtures/synthetic_data.py
+index d7b723f..5c11c6e 100644
+--- a/tests/fixtures/synthetic_data.py
++++ b/tests/fixtures/synthetic_data.py
+@@ -69,7 +69,20 @@ _STORIES = {
+ WEATHER_TIME_COL = "date_time"  # [verify] real NREL weather file column names
+ WEATHER_TEMP_COL_F = "Dry Bulb Temperature [F]"
+ WEATHER_TEMP_COL_C = "Dry Bulb Temperature [C]"
+-_END_USES = ("cooling", "heating", "lighting", "plug_loads")
++#: Load part -> end-use name in the building files. The ComStock names (and their lack of a ``..kwh`` suffix) are those
++#: of the real 2025 Release 3 files; real ResStock splits lighting in three, here it is one column.
++_END_USES = {
++    "resstock": {"cooling": "cooling", "heating": "heating", "lighting": "lighting", "plug_loads": "plug_loads"},
++    "comstock": {
++        "cooling": "cooling",
++        "heating": "heating",
++        "lighting": "interior_lighting",
++        "plug_loads": "interior_equipment",
++    },
++}
++#: The rest of the total goes to a real end use that no factor group scales, so that a file's end uses add up to its
++#: total, as in the real files. The total itself is not changed by it.
++_REMAINDER_USE = {"resstock": "refrigerator", "comstock": "refrigeration"}
+ _RESSTOCK_ID0 = 1000
+ _COMSTOCK_ID0 = 500000
+ 
+@@ -156,9 +169,15 @@ def _write_building(
+     df = pd.DataFrame(
+         {"timestamp": index if stamps is None else stamps, total_col: np.round(p["total"], 4).astype("float32")}
+     )
+-    for eu in _END_USES:
+-        name = f"out.electricity.{eu}.energy_consumption" + ("..kwh" if product == "resstock" else "")
+-        df[name] = np.round(p[eu] + 1e-4, 4).astype("float32")
++    unit = "..kwh" if product == "resstock" else ""
++    remainder = df[total_col].to_numpy(dtype="float64")
++    for part, end_use in _END_USES[product].items():
++        values = np.round(p[part] + 1e-4, 4).astype("float32")
++        df[f"out.electricity.{end_use}.energy_consumption{unit}"] = values
++        remainder = remainder - values
++    if (remainder < 0).any():
++        raise AssertionError(f"{path}: synthetic end uses exceed the total")
++    df[f"out.electricity.{_REMAINDER_USE[product]}.energy_consumption{unit}"] = np.round(remainder, 4).astype("float32")
+     if temperature is not None:
+         df[temperature[0]] = temperature[1].astype("float32")
+     if extra_columns:
+diff --git a/tests/test_end_use_scaling.py b/tests/test_end_use_scaling.py
+index d7a8584..f2c52d4 100644
+--- a/tests/test_end_use_scaling.py
++++ b/tests/test_end_use_scaling.py
+@@ -66,6 +66,7 @@ def _frame(step: str = "15min", end_stamped: bool = False, uses: dict[str, float
+     stamps = idx + pd.Timedelta(step) if end_stamped else idx
+     ramp = np.where(idx.hour == 12, 2.0, 1.0)  # the noon hour uses double, so a misplaced hour is visible
+     cols = {TOT: ramp * total, **{_col(u): ramp * v for u, v in uses.items()}}
++    cols[_col("freezer")] = cols[TOT] - ramp * sum(uses.values())  # unscaled: the end uses add up to the total
+     df = pd.DataFrame({k: v.astype("float32") for k, v in cols.items()})
+     df.insert(0, "timestamp", stamps)
+     return df.assign(**DECOYS)
+@@ -160,6 +161,23 @@ def test_a_group_with_zero_use_leaves_the_profile_bit_for_bit_unchanged(tmp_path
+     pd.testing.assert_series_equal(out.kwh_15min, base.kwh_15min, check_exact=True)
+ 
+ 
++@pytest.mark.parametrize(("ratio", "word"), [(1.01, "more"), (0.99, "less")])
++def test_a_home_whose_end_uses_do_not_add_up_to_its_total_is_refused(tmp_path, ratio, word):
++    """11,199 published DC and MD models agree within 0.08%, five 15-minute files within 0.004%."""
++    df = _frame()
++    ends = [c for c in df.columns if end_use_of(c)]
++    df[ends] = (df[ends] * ratio).astype("float32")
++    _write(tmp_path, 1, df)
++    with pytest.raises(ValueError, match=rf"building resstock/1\b.*{word} than the electricity total"):
++        _base_and_scaled(tmp_path)
++
++
++def test_a_home_file_with_some_end_uses_without_a_unit_is_refused_naming_them(tmp_path):
++    _write(tmp_path, 1, _frame().rename(columns={_col("cooling"): "out.electricity.cooling.energy_consumption"}))
++    with pytest.raises(ValueError, match=r"resstock/1\b.*mix.*out\.electricity\.cooling\.energy_consumption\b"):
++        _base_and_scaled(tmp_path)
++
++
+ @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -0.001])
+ def test_a_missing_or_negative_end_use_value_fails_loudly_and_names_the_building(tmp_path, bad):
+     df = _frame()
+@@ -364,9 +382,12 @@ def own_dataset(tmp_path):
+ 
+ 
+ def _drop_columns(ds, keep, only: set[int] | None = None) -> None:
++    """Drop columns; the energy of dropped end uses goes to the refrigerator, so the rest still add up."""
+     for path in (ds.resstock_dir / "upgrade=0" / "state=DC").glob("*.parquet"):
+         if only is None or int(path.stem.split("-")[0]) in only:
+             df = pd.read_parquet(path)
++            if keep(_col("refrigerator")):
++                df[_col("refrigerator")] += df[[c for c in df.columns if end_use_of(c) and not keep(c)]].sum(axis=1)
+             df[[c for c in df.columns if keep(c)]].to_parquet(path, index=False)
+ 
+ 
+@@ -390,14 +411,14 @@ def test_a_group_only_some_buildings_have_is_recorded_not_fatal(own_dataset):
+     _drop_columns(own_dataset, lambda c: "lighting" not in c, only=sfd)
+     res = run.run_scenario(_mixed(own_dataset, ON))
+     block = res.to_dict()["results"]["end_use_factors"]
+-    n = {c: sum(s.category == c for r in res.ensemble.runs for s in r.selections) for c in ("sfd", "mf_mid")}
++    n = {c: sum(s.category == c for r in res.ensemble.runs for s in r.selections) for c in ("sfd", "mf_mid", "office")}
+     assert min(n.values()) > 0
+     assert block["groups"]["lighting"] == {
+         "sigma": 0.2,
+-        "n_buildings_scaled": n["mf_mid"],
++        "n_buildings_scaled": n["mf_mid"] + n["office"],
+         "n_buildings_without_columns": n["sfd"],
+     }
+-    assert block["groups"]["hvac"]["n_buildings_scaled"] == n["sfd"] + n["mf_mid"]
++    assert block["groups"]["hvac"]["n_buildings_scaled"] == sum(n.values())
+     logs = [log for r in res.ensemble.runs for log in r.perturbation_logs]
+     assert [log["end_use_groups_without_columns"] for log in logs if "end_use_groups_without_columns" in log] == [
+         ["lighting"]
+@@ -407,34 +428,18 @@ def test_a_group_only_some_buildings_have_is_recorded_not_fatal(own_dataset):
+ # --- 7. what the results say --------------------------------------------------------------------------------------
+ 
+ 
+-def test_results_record_settings_and_counts_and_that_commercial_files_were_not_scaled(synthetic_dataset):
++def test_results_record_settings_and_counts_homes_and_commercial_alike(synthetic_dataset):
+     doc = _doc(_mixed(synthetic_dataset, ON))
+     assert doc["schema_version"] == doc["results"]["schema_version"] == "1.5"
+     block = doc["results"]["end_use_factors"]
+     assert block["applied"] is True and block["n_buildings"] == 24
+-    assert block["n_buildings_scaled"] == 20
+-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 4}
++    assert block["n_buildings_scaled"] == 24
++    assert block["n_buildings_not_scaled"] == {}
+     assert {g: v["sigma"] for g, v in block["groups"].items()} == {"hvac": 0.3, "lighting": 0.2}
+     assert block["unrecognised_end_uses"] == []
+     assert "median 1" in block["note"]
+ 
+ 
+-def test_commercial_buildings_are_bit_for_bit_unchanged(synthetic_dataset):
+-    off, on = (run.run_scenario(_mixed(synthetic_dataset, {**ON, "end_use_factors": f})) for f in ({}, SIGMAS))
+-    for a, b in zip(off.ensemble.runs, on.ensemble.runs, strict=True):
+-        pd.testing.assert_series_equal(a.commercial_profile, b.commercial_profile, check_exact=True)
+-        pd.testing.assert_series_equal(a.commercial_profile_15min, b.commercial_profile_15min, check_exact=True)
+-
+-
+-def test_an_all_commercial_run_with_factors_is_refused_before_the_first_variation(synthetic_dataset):
+-    raw = _mixed(synthetic_dataset, ON)
+-    raw["composition"] = {
+-        "total_buildings": 2,
+-        "categories": {"office": {"fixed_count": 2, "source": "comstock"}},
+-    }
+-    _refused_up_front(raw)
+-
+-
+ def test_sampled_multifamily_buildings_skip_factors_and_the_results_say_so(synthetic_dataset):
+     sampled = {"mode": "sampled", "match_on": ["geometry_building_type_height"], "min_pool": 1}
+     off, on = (
+@@ -444,7 +449,7 @@ def test_sampled_multifamily_buildings_skip_factors_and_the_results_say_so(synth
+     n_mf = sum(bool(s.donor_ids) for r in on.ensemble.runs for s in r.selections)
+     assert n_mf > 0
+     block = on.to_dict()["results"]["end_use_factors"]
+-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 4, "sampled_multifamily": n_mf}
++    assert block["n_buildings_not_scaled"] == {"sampled_multifamily": n_mf}
+     for a, b in zip(off.ensemble.runs, on.ensemble.runs, strict=True):
+         pd.testing.assert_series_equal(a.category_profiles["mf_mid"], b.category_profiles["mf_mid"], check_exact=True)
+ 
+@@ -467,17 +472,20 @@ def test_a_run_of_only_sampled_multifamily_is_refused_before_the_first_variation
+     run.run_scenario({**raw, "multifamily": SAMPLED, "perturbation": {**ON, "enabled": False}})
+ 
+ 
+-@pytest.mark.parametrize("home", [{"fixed_count": 0}, {"min_fraction": 0.0, "max_fraction": 0.0}])
+-def test_a_home_category_that_can_only_be_empty_does_not_count(synthetic_dataset, home):
+-    raw = _mixed(synthetic_dataset, ON)
+-    office = {"min_fraction": 0.0, "max_fraction": 1.0, "source": "comstock"}
+-    raw["composition"] = {"total_buildings": 3, "categories": {"sfd": home, "office": office}}
++@pytest.mark.parametrize("empty", [{"fixed_count": 0}, {"min_fraction": 0.0, "max_fraction": 0.0}])
++@pytest.mark.parametrize("source", ["resstock", "comstock"])
++def test_a_scalable_category_that_can_only_be_empty_does_not_count(synthetic_dataset, empty, source):
++    """The other category, sampled multifamily buildings, is never scaled."""
++    raw = {**_mixed(synthetic_dataset, ON), "multifamily": SAMPLED}
++    name = "sfd" if source == "resstock" else "office"
++    sampled = {"min_fraction": 0.0, "max_fraction": 1.0}
++    raw["composition"] = {"total_buildings": 3, "categories": {name: {**empty, "source": source}, "mf_mid": sampled}}
+     _refused_up_front(raw)
+     raw["composition"]["categories"] = {
+-        "sfd": {"min_fraction": 0, "max_fraction": 1},
+-        "office": {**office, "fixed_count": 3},
++        name: {"min_fraction": 0, "max_fraction": 1, "source": source},
++        "mf_mid": {**sampled, "fixed_count": 3},
+     }
+-    _refused_up_front(raw)  # the fixed offices leave nothing for the ranged homes
++    _refused_up_front(raw)  # the fixed multifamily buildings leave nothing for the ranged category
+ 
+ 
+ def _homes_optional(ds, hot_water: bool) -> dict:
+@@ -496,12 +504,14 @@ def _homes_optional(ds, hot_water: bool) -> dict:
+ 
+ def test_a_run_whose_homes_may_be_absent_never_fails_for_want_of_a_home(synthetic_dataset):
+     """Valid files and settings: the outcome is the same for every seed, also when no home is drawn at all."""
+-    applied = set()
++    has_home = set()
+     for seed in range(12):
+         raw = _homes_optional(synthetic_dataset, hot_water=False)
+         raw["rng"]["composition_seed"], raw["ensemble"]["max_runs"] = seed, 1
+-        applied.add(run.run_scenario(raw).to_dict()["results"]["end_use_factors"]["applied"])
+-    assert applied == {True, False}
++        res = run.run_scenario(raw)
++        assert res.to_dict()["results"]["end_use_factors"]["applied"] is True  # the offices are scaled
++        has_home.add(any(s.source == "resstock" for s in res.ensemble.runs[0].selections))
++    assert has_home == {True, False}
+ 
+ 
+ def test_a_group_no_home_has_fails_after_the_first_variation_when_every_variation_has_a_home(synthetic_dataset):
+@@ -528,7 +538,7 @@ def test_a_group_no_home_has_warns_first_and_fails_at_the_end_when_homes_may_be_
+     raw["ensemble"]["max_runs"] = 12
+     raw["rng"]["composition_seed"] = _seed_whose_first_variation_has_a_home(synthetic_dataset)
+     tried: list[int] = []
+-    with caplog.at_level("WARNING"), pytest.raises(ValueError, match=r"no home in the run.*hot_water"):
++    with caplog.at_level("WARNING"), pytest.raises(ValueError, match=r"no building in the run.*hot_water"):
+         run.run_scenario(raw, should_cancel=lambda: bool(tried.append(1)))
+     assert len(tried) == 12
+     assert sum("hot_water" in r.getMessage() for r in caplog.records) == 1
+@@ -565,8 +575,10 @@ def test_the_results_count_buildings_beyond_the_energy_tolerance(synthetic_datas
+         for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
+             if "end_use_factors" not in log:
+                 continue
+-            path = synthetic_dataset.resstock_dir / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
++            path = synthetic_dataset.data_dirs[sel.source] / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
+             kwh = pd.read_parquet(path).drop(columns="timestamp").astype("float64").sum()
++            if sel.source == "comstock":  # its own names, without a unit
++                kwh = kwh.rename(lambda c: f"{c}..kwh".replace("interior_lighting", "lighting"))
+             f = log["end_use_factors"]
+             moved = (f["hvac"] - 1) * (kwh[_col("cooling")] + kwh[_col("heating")])
+             want += abs(moved + (f["lighting"] - 1) * kwh[_col("lighting")]) > 0.04 * kwh[TOT]
+@@ -646,7 +658,8 @@ def test_only_the_configured_groups_columns_are_read_once_and_cached_read_only(t
+     _write(tmp_path, 1, _frame())
+     for _ in range(3):
+         _base_and_scaled(tmp_path, factors={"hvac": 2.0})
+-    assert seen == [["timestamp", TOT], [_col("cooling"), _col("heating_fans_pumps")]]
++    # every end use is read once, to check it against the total; only the configured group's sum is kept
++    assert [sorted(c) for c in seen] == [sorted(["timestamp", TOT]), sorted(_col(u) for u in [*USES, "freezer"])]
+     stats = loader.cache_stats()
+     assert stats.entries == 2 and stats.bytes >= 35040 * (8 + 4 + 8)
+     for entry in loader._cache.values():
+diff --git a/tests/test_end_use_scaling_commercial.py b/tests/test_end_use_scaling_commercial.py
+new file mode 100644
+index 0000000..8e59bb4
+--- /dev/null
++++ b/tests/test_end_use_scaling_commercial.py
+@@ -0,0 +1,396 @@
++"""End-use scaling of commercial (ComStock) buildings (owner decision of 2026-12-30: "Scale commercial too").
++
++The column names and the shape of the hand-made files are those of five real DC ComStock 2025 Release 3 files (read
++2026-12-30): no unit in the name, kWh per 15 minutes, stamped at interval end, float32. Expected values are worked
++out by hand, independently of the engine's loader.
++"""
++
++from __future__ import annotations
++
++import copy
++import json
++from dataclasses import replace
++from pathlib import Path
++
++import numpy as np
++import pandas as pd
++import pytest
++
++from microgrid.community_load.synthetic import ensemble, loader, run
++from microgrid.community_load.synthetic._types import BuildingSelection
++from microgrid.community_load.synthetic.config import DataConfig, ScenarioConfig, config_from_dict
++from microgrid.community_load.synthetic.end_uses import (
++    COLUMN_GROUPS_BY_SOURCE,
++    COMMERCIAL_END_USE_COLUMN_GROUPS,
++    END_USE_COLUMN_GROUPS,
++    END_USE_GROUPS,
++    end_use_of,
++)
++from tests.fixtures.synthetic_data import build_synthetic_dataset
++from tests.test_end_use_scaling import ON, SAMPLED, _doc, _mixed, ensemble_pool
++
++TOT = "out.electricity.total.energy_consumption"
++
++
++def _col(use: str) -> str:
++    return f"out.electricity.{use}.energy_consumption"
++
++
++#: Every electric end use of the real files, by the group the commercial table gives it.
++REAL_COMSTOCK = {
++    "lighting": ["exterior_lighting", "interior_lighting"],
++    "plug_loads": ["interior_equipment"],
++    "hvac": ["cooling", "fans", "heat_recovery", "heat_rejection", "heating", "pumps"],
++    "hot_water": ["water_systems"],
++    None: ["refrigeration"],
++}
++
++#: kWh per 15 minutes of the hand-made building: binary fractions, exact in float32. They add up to 1.0.
++USES = {
++    "interior_lighting": 0.125,
++    "exterior_lighting": 0.0625,
++    "interior_equipment": 0.25,
++    "cooling": 0.125,
++    "heating": 0.0625,
++    "fans": 0.0625,
++    "pumps": 0.03125,
++    "heat_rejection": 0.015625,
++    "heat_recovery": 0.015625,
++    "water_systems": 0.125,
++    "refrigeration": 0.125,
++}
++DECOYS = {
++    "out.electricity.cooling.energy_consumption_intensity": 7.0,
++    "out.natural_gas.heating.energy_consumption": 11.0,
++    "out.natural_gas.interior_equipment.energy_consumption": 13.0,
++    "out.district_heating.water_systems.energy_consumption": 17.0,
++    "out.district_cooling.cooling.energy_consumption": 19.0,
++    "out.site_energy.total.energy_consumption": 23.0,
++    _col("net"): 29.0,
++    _col("purchased"): 31.0,
++    _col("pv"): -37.0,
++}
++FACTORS = {"lighting": 0.5, "plug_loads": 1.5, "hvac": 2.0, "hot_water": 3.0}
++#: By hand: lighting 0.1875 x -0.5, plug 0.25 x 0.5, hvac 0.3125 x 1, hot water 0.125 x 2.
++DELTA = -0.09375 + 0.125 + 0.3125 + 0.25
++
++
++def _frame(step: str = "15min", end_stamped: bool = True, uses: dict[str, float] = USES, total: float = 1.0):
++    idx = pd.date_range("2018-01-01", "2019-01-01", freq=step, inclusive="left")
++    ramp = np.where(idx.hour == 12, 2.0, 1.0)  # the noon hour uses double, so a misplaced hour is visible
++    cols = {TOT: ramp * total, **{_col(u): ramp * v for u, v in uses.items()}}
++    df = pd.DataFrame({k: v.astype("float32") for k, v in cols.items()})
++    df.insert(0, "timestamp", idx + pd.Timedelta(step) if end_stamped else idx)
++    return df.assign(**DECOYS)
++
++
++def _write(root: Path, df: pd.DataFrame, bldg_id: int = 1) -> None:
++    base = root / "upgrade=0" / "state=DC"
++    base.mkdir(parents=True, exist_ok=True)
++    df.to_parquet(base / f"{bldg_id}-0.parquet", index=False)
++
++
++CFG = ScenarioConfig(data=DataConfig(upgrade="0", state="DC"))
++SEL = BuildingSelection(bldg_id=1, category="office", source="comstock", unit_multiplier=1.0)
++
++
++def _base_and_scaled(root: Path, factors: dict[str, float] = FACTORS):
++    dirs = {"comstock": root}
++    base = loader.load_and_scale_profile(SEL, dirs, CFG)
++    return base, ensemble.perturbation.add_end_use_change(
++        base, loader.load_end_use_change(SEL, dirs, CFG, factors).change
++    )
++
++
++@pytest.fixture(autouse=True)
++def _fresh_cache():
++    loader.clear_cache()
++
++
++@pytest.fixture
++def own_dataset(tmp_path):
++    return build_synthetic_dataset(tmp_path / "ds")
++
++
++def _rewrite(directory: Path, change) -> None:
++    for path in directory.rglob("*.parquet"):
++        change(pd.read_parquet(path)).to_parquet(path, index=False)
++
++
++# --- the column table ---------------------------------------------------------------------------------------------
++
++
++def test_every_real_comstock_end_use_column_has_a_stated_group_or_is_stated_unscaled():
++    for group, uses in REAL_COMSTOCK.items():
++        for use in uses:
++            assert end_use_of(_col(use), "comstock") == use
++            assert COMMERCIAL_END_USE_COLUMN_GROUPS[use] == group, use
++    # 14 real electricity columns: 11 end uses, and three that are not end uses (with the total, 15)
++    assert sum(len(v) for v in REAL_COMSTOCK.values()) == 11
++    extra = set(COMMERCIAL_END_USE_COLUMN_GROUPS) - {u for v in REAL_COMSTOCK.values() for u in v}
++    assert extra == {"humidification"}  # named in NREL's own definition of the HVAC group, absent from the files
++    assert set(COMMERCIAL_END_USE_COLUMN_GROUPS.values()) == {*END_USE_GROUPS, None}
++    assert COLUMN_GROUPS_BY_SOURCE == {"resstock": END_USE_COLUMN_GROUPS, "comstock": COMMERCIAL_END_USE_COLUMN_GROUPS}
++
++
++@pytest.mark.parametrize("column", [TOT, *DECOYS, _col("cooling") + "..kwh", _col("cooling") + "..kbtu", "timestamp"])
++def test_columns_that_are_never_commercial_end_uses(column):
++    assert end_use_of(column, "comstock") is None
++
++
++# --- what is scaled, in both series -------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("end_stamped", [False, True], ids=["start_stamped", "end_stamped"])
++def test_the_total_moves_by_the_scaled_commercial_end_uses(tmp_path, end_stamped):
++    _write(tmp_path, _frame(end_stamped=end_stamped))
++    base, out = _base_and_scaled(tmp_path)
++    noon = np.where(out.hourly_kwh.index.hour == 12, 2.0, 1.0)
++    np.testing.assert_array_equal(out.hourly_kwh.to_numpy(), noon * 4 * (1.0 + DELTA))
++    np.testing.assert_array_equal(out.kwh_15min.to_numpy(), np.repeat(noon, 4) * (1.0 + DELTA))
++    assert out.hourly_kwh.index.equals(base.hourly_kwh.index) and out.kwh_15min.index.equals(base.kwh_15min.index)
++    assert out.kwh_15min.index[0] == pd.Timestamp("2018-01-01")
++    assert out.perturbed_annual_kwh - out.original_annual_kwh == DELTA * (35040 + 365 * 4)
++
++
++@pytest.mark.parametrize("group", END_USE_GROUPS)
++def test_each_group_moves_only_its_own_columns(tmp_path, group):
++    _write(tmp_path, _frame())
++    base, out = _base_and_scaled(tmp_path, {group: 2.0})
++    want = sum(USES[u] for u in REAL_COMSTOCK[group])
++    assert out.kwh_15min.iloc[0] - base.kwh_15min.iloc[0] == want
++
++
++@pytest.mark.parametrize(("step", "per_hour"), [("60min", 1), ("5min", 12)])
++def test_a_commercial_file_on_another_step_is_scaled_in_the_hourly_series_only(tmp_path, step, per_hour):
++    _write(tmp_path, _frame(step=step))
++    _, out = _base_and_scaled(tmp_path)
++    assert out.kwh_15min is None
++    assert (out.hourly_kwh.iloc[0], out.hourly_kwh.iloc[12]) == (per_hour * (1 + DELTA), 2 * per_hour * (1 + DELTA))
++
++
++def test_an_unknown_commercial_end_use_is_left_unscaled_and_named(tmp_path):
++    _write(tmp_path, _frame(uses={**USES, "exterior_equipment": 0.5, "plug_loads": 0.5}, total=2.0))
++    found = loader.load_end_use_change(SEL, {"comstock": tmp_path}, CFG, FACTORS)
++    assert found.unrecognised == ("exterior_equipment", "plug_loads")  # a residential name is not a commercial one
++    assert found.change.iloc[0] == DELTA
++
++
++# --- bad files ----------------------------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -0.001])
++def test_a_missing_or_negative_commercial_value_fails_loudly_and_names_the_building(tmp_path, bad):
++    df = _frame()
++    df.loc[5, _col("fans")] = bad
++    _write(tmp_path, df)
++    with pytest.raises(ValueError, match=r"building comstock/1\b.*fans.*negative, missing or non-finite"):
++        _base_and_scaled(tmp_path)
++
++
++@pytest.mark.parametrize(("ratio", "word"), [(3.412, "more"), (1 / 3.412, "less"), (1.002, "more"), (0.998, "less")])
++@pytest.mark.parametrize("groups", [("lighting",), END_USE_GROUPS], ids=["one_group", "all_groups"])
++def test_end_uses_that_do_not_add_up_to_the_total_are_refused(tmp_path, ratio, word, groups):
++    """The real column names state no unit, so nothing in a name would show a change of unit (kBtu for kWh, say)."""
++    df = _frame()
++    ends = [_col(u) for u in USES]
++    df[ends] = (df[ends] * ratio).astype("float32")
++    _write(tmp_path, df)
++    with pytest.raises(ValueError, match=rf"building comstock/1\b.*{word} than the electricity total.*same unit"):
++        _base_and_scaled(tmp_path, dict.fromkeys(groups, 1.5))
++
++
++def test_end_uses_within_a_thousandth_of_the_total_are_accepted(tmp_path):
++    """3,501 published DC and MD models agree within 0.04%."""
++    df = _frame()
++    ends = [_col(u) for u in USES]
++    for ratio in (0.9995, 1.0005):
++        loader.clear_cache()
++        _write(tmp_path, df.assign(**{c: (df[c] * ratio).astype("float32") for c in ends}))
++        _, out = _base_and_scaled(tmp_path)
++        assert out.kwh_15min.iloc[0] == pytest.approx(1 + DELTA * ratio, rel=1e-6)
++
++
++def test_a_missing_value_in_an_unscaled_end_use_is_refused_too(tmp_path):
++    """It would make the sum of the end uses, and so the check against the total, meaningless."""
++    df = _frame()
++    df.loc[5, _col("refrigeration")] = float("nan")
++    _write(tmp_path, df)
++    with pytest.raises(ValueError, match=r"building comstock/1\b.*refrigeration.*missing or non-finite"):
++        _base_and_scaled(tmp_path)
++
++
++def test_a_file_with_some_end_uses_in_another_spelling_is_refused_naming_them(tmp_path):
++    _write(tmp_path, _frame().rename(columns={_col("fans"): _col("fans") + "..kwh"}))
++    with pytest.raises(ValueError, match=r"comstock/1\b.*mix.*out\.electricity\.fans\.energy_consumption\.\.kwh"):
++        _base_and_scaled(tmp_path)
++
++
++def test_one_file_is_never_served_from_the_other_products_cache_entry(tmp_path):
++    """Same path, both products: the home's cached sums must not answer for a commercial building."""
++    _write(tmp_path, _frame().rename(columns=lambda c: c + "..kwh" if c.startswith("out.") else c))
++    dirs = {"resstock": tmp_path, "comstock": tmp_path}
++    home, office = (
++        loader.load_end_use_change(replace(SEL, source=s), dirs, CFG, FACTORS) for s in ("resstock", "comstock")
++    )
++    assert home.has_end_uses and home.groups == ("hvac",)
++    assert not office.has_end_uses and office.groups == () and office.change is None
++
++
++def test_a_totals_only_commercial_file_fails_loudly_only_when_factors_are_on(own_dataset):
++    _rewrite(own_dataset.comstock_dir, lambda df: df[["timestamp", TOT]])
++    run.run_scenario(_mixed(own_dataset, {**ON, "enabled": False}))
++    with pytest.raises(ValueError, match=r"-0\.parquet.*no electric end-use column.*end_use_factors"):
++        run.run_scenario(_mixed(own_dataset, ON))
++
++
++# --- whole runs ---------------------------------------------------------------------------------------------------
++
++
++def _commercial_only(ds, perturbation=ON) -> dict:
++    raw = _mixed(ds, perturbation)
++    raw["composition"] = {"total_buildings": 2, "categories": {"office": {"fixed_count": 2, "source": "comstock"}}}
++    del raw["archetype_filters"]["resstock"]
++    return raw
++
++
++def test_an_all_commercial_run_is_scaled_and_equals_a_recomputation_from_the_files(synthetic_dataset):
++    raw = _commercial_only(synthetic_dataset, {**ON, "max_temporal_shift_hours": 0})
++    res = run.run_scenario(raw)
++    base = synthetic_dataset.comstock_dir / "upgrade=0" / "state=DC"
++    for r in res.ensemble.runs:
++        want = np.zeros(35040)
++        for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
++            df = pd.read_parquet(base / f"{sel.bldg_id}-0.parquet")
++            f = log["end_use_factors"]
++            kwh = {c: df[c].to_numpy(dtype="float64") for c in df.columns if c != "timestamp"}
++            want += kwh[TOT] + (f["lighting"] - 1) * kwh[_col("interior_lighting")]
++            want += (f["hvac"] - 1) * (kwh[_col("cooling")] + kwh[_col("heating")])
++        np.testing.assert_allclose(r.commercial_profile_15min.to_numpy(), want, rtol=1e-12)
++        np.testing.assert_allclose(r.total_profile.to_numpy(), want.reshape(-1, 4).sum(axis=1), rtol=1e-6)
++    block = res.to_dict()["results"]["end_use_factors"]
++    assert (block["applied"], block["n_buildings"], block["n_buildings_scaled"]) == (True, 8, 8)
++    assert block["n_buildings_not_scaled"] == {} and block["unrecognised_end_uses"] == []
++
++
++def test_scaling_commercial_buildings_moves_no_residential_number(synthetic_dataset, monkeypatch):
++    """The commercial building comes first in every variation, so a changed draw order would show in the homes."""
++    raw = _mixed(synthetic_dataset, ON)
++    cats = raw["composition"]["categories"]
++    raw["composition"]["categories"] = {k: cats[k] for k in ("office", "sfd", "mf_mid")}
++    on = run.run_scenario(copy.deepcopy(raw))
++    real = ensemble._scale_end_uses
++    monkeypatch.setattr(ensemble, "_scale_end_uses", lambda p, s, *a: p if s.source == "comstock" else real(p, s, *a))
++    homes_only = run.run_scenario(raw)
++    for a, b in zip(on.ensemble.runs, homes_only.ensemble.runs, strict=True):
++        assert a.selections[0].source == "comstock" and len(a.selections) > 1
++        pd.testing.assert_series_equal(a.residential_profile, b.residential_profile, check_exact=True)
++        pd.testing.assert_series_equal(a.residential_profile_15min, b.residential_profile_15min, check_exact=True)
++        assert not np.array_equal(a.commercial_profile.to_numpy(), b.commercial_profile.to_numpy())
++
++
++def test_commercial_profiles_replay_the_recorded_factors(synthetic_dataset):
++    cfg = config_from_dict(_commercial_only(synthetic_dataset))
++    pool = ensemble_pool(cfg, cfg.data)
++    for r in run.run_scenario(cfg, pool=pool).ensemble.runs:
++        profiles = ensemble.building_profiles(r, pool, cfg, synthetic_dataset.data_dirs)  # checks the sums itself
++        assert [p.perturbation_log for p in profiles] == r.perturbation_logs
++        assert all("end_use_factors" in log for log in r.perturbation_logs)
++
++
++def test_sampled_homes_with_a_commercial_building_are_not_refused_and_counted_apart(synthetic_dataset):
++    raw = {**_mixed(synthetic_dataset, ON), "multifamily": SAMPLED}
++    del raw["composition"]["categories"]["sfd"], raw["archetype_filters"]["resstock"]["sfd"]
++    raw["composition"]["categories"]["mf_mid"] = {"min_fraction": 0.0, "max_fraction": 1.0}
++    block = _doc(raw)["results"]["end_use_factors"]
++    assert block["n_buildings_scaled"] == 4 and block["n_buildings_not_scaled"] == {"sampled_multifamily": 20}
++
++
++def test_the_note_no_longer_says_commercial_buildings_are_not_scaled(synthetic_dataset):
++    note = _doc(_mixed(synthetic_dataset, ON))["results"]["end_use_factors"]["note"]
++    assert "not scaled" not in note
++    assert "same sigmas apply to homes and commercial buildings" in note
++
++
++# --- a group no building has a column for -------------------------------------------------------------------------
++
++
++HOT_WATER = {**ON, "end_use_factors": {"hot_water": {"sigma": 0.1}}}
++
++
++def _add_water(df: pd.DataFrame) -> pd.DataFrame:
++    """Move a little of the unscaled use to water heating, so the end uses still add up to the total."""
++    rest = df[_col("refrigeration")]
++    return df.assign(**{_col("water_systems"): rest / 4, _col("refrigeration"): rest * 3 / 4})
++
++
++def test_a_group_no_commercial_building_has_fails_after_the_first_variation(synthetic_dataset):
++    tried: list[int] = []
++    with pytest.raises(ValueError, match=r"after the first variation.*hot_water"):
++        run.run_scenario(_commercial_only(synthetic_dataset, HOT_WATER), should_cancel=lambda: bool(tried.append(1)))
++    assert len(tried) == 1
++
++
++def test_a_group_only_commercial_buildings_have_is_recorded_not_fatal(own_dataset):
++    _rewrite(own_dataset.comstock_dir, _add_water)
++    block = _doc(_mixed(own_dataset, HOT_WATER))["results"]["end_use_factors"]
++    assert block["groups"]["hot_water"] == {"sigma": 0.1, "n_buildings_scaled": 4, "n_buildings_without_columns": 20}
++    assert block["n_buildings_not_scaled"] == {"no_column_for_any_configured_group": 20}
++
++
++def test_a_group_only_optional_commercial_buildings_have_never_fails_because_of_the_seed(own_dataset):
++    """Homes (always present) lack hot water, offices (sometimes present) have it: valid for every seed."""
++    _rewrite(own_dataset.comstock_dir, _add_water)
++    drawn = set()
++    for seed in range(12):
++        raw = _mixed(own_dataset, HOT_WATER)
++        raw["composition"] = {
++            "total_buildings": 3,
++            "categories": {
++                "sfd": {"fixed_count": 1},
++                "mf_mid": {"min_fraction": 0.5, "max_fraction": 1.0},
++                "office": {"min_fraction": 0.0, "max_fraction": 0.5, "source": "comstock"},
++            },
++        }
++        raw["ensemble"]["max_runs"], raw["rng"]["composition_seed"] = 1, seed
++        drawn.add(run.run_scenario(raw).to_dict()["results"]["end_use_factors"]["applied"])
++    assert drawn == {True, False}
++
++
++# --- configuration and memory -------------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("name", "hint"), [("interior_equipment", "`plug_loads`"), ("water_systems", "`hot_water`"), ("fans", "`hvac`")]
++)
++def test_a_commercial_end_use_name_in_place_of_a_group_is_explained(name, hint):
++    raw = {
++        "composition": {"total_buildings": 1, "categories": {"a": {"fixed_count": 1}}},
++        "perturbation": {"enabled": True, "end_use_factors": {name: {"sigma": 0.1}}},
++    }
++    with pytest.raises(ValueError, match=rf"{name}: unknown group.*{hint}"):
++        config_from_dict(raw)
++
++
++def test_every_end_use_is_read_once_for_the_check_but_only_the_configured_groups_are_kept(tmp_path, monkeypatch):
++    seen: list[list[str]] = []
++    real = loader._read_parquet
++    monkeypatch.setattr(loader, "_read_parquet", lambda p, c: (seen.append(list(c)), real(p, c))[1])
++    _write(tmp_path, _frame())
++    for _ in range(2):
++        _base_and_scaled(tmp_path, {"lighting": 2.0})
++    assert [sorted(c) for c in seen] == [
++        ["out.electricity.total.energy_consumption", "timestamp"],
++        sorted(_col(u) for u in USES),
++    ]
++    # time stamps (8 bytes) + total (4) + one float64 sum (8) per quarter hour, and 1 KiB of overhead
++    assert loader.cache_stats().bytes == 35040 * (8 + 4 + 8) + 1024
++
++
++def test_off_commercial_results_do_not_depend_on_the_end_use_columns(own_dataset):
++    off = {"enabled": True, "max_temporal_shift_hours": 2}
++    want = _doc(_commercial_only(own_dataset, off))
++    _rewrite(own_dataset.comstock_dir, lambda df: df[["timestamp", TOT]])
++    loader.clear_cache()
++    assert _doc(_commercial_only(own_dataset, off)) == want
++    assert "end_use_factors" not in json.dumps(want["results"])
+diff --git a/tests/test_loader_memory.py b/tests/test_loader_memory.py
+index ac96350..4bfb40e 100644
+--- a/tests/test_loader_memory.py
++++ b/tests/test_loader_memory.py
+@@ -173,7 +173,7 @@ def test_cached_arrays_are_read_only(wide_dataset):
+ def test_wide_path_returns_every_column_and_is_not_cached(wide_dataset):
+     bid = wide_dataset.resstock_ids[0]
+     df = loader.load_building_profile(bid, "resstock", wide_dataset.data_dirs, "0", "DC")
+-    assert df.shape == (N_ROWS, 2 + 4 + WIDE_EXTRA_COLUMNS)
++    assert df.shape == (N_ROWS, 2 + 5 + WIDE_EXTRA_COLUMNS)  # time, total, five end uses
+     assert loader.cache_stats().entries == 0
+     narrow = loader.load_building_profile(
+         bid, "resstock", wide_dataset.data_dirs, "0", "DC", columns=["timestamp", loader.RESSTOCK_KWH_COL]
+diff --git a/tests/test_qa_enduse_behaviour.py b/tests/test_qa_enduse_behaviour.py
+index e83568f..c8540d1 100644
+--- a/tests/test_qa_enduse_behaviour.py
++++ b/tests/test_qa_enduse_behaviour.py
+@@ -27,12 +27,11 @@ def _fresh_cache():
+ def _counts(result) -> dict:
+     """What the block should say, counted from the selections alone (never from the engine's logs)."""
+     picks = [s for r in result.ensemble.runs for s in r.selections]
+-    commercial = sum(s.source == "comstock" for s in picks)
+     sampled = sum(bool(s.donor_ids) for s in picks)
+-    skipped = {"commercial_columns_not_supported": commercial, "sampled_multifamily": sampled}
++    skipped = {"sampled_multifamily": sampled}
+     return {
+         "n_buildings": len(picks),
+-        "n_buildings_scaled": len(picks) - commercial - sampled,
++        "n_buildings_scaled": len(picks) - sampled,
+         "n_buildings_not_scaled": {k: v for k, v in skipped.items() if v},
+     }
+ 
+@@ -61,21 +60,18 @@ def test_counts_add_up_to_buildings_times_variations(synthetic_dataset, offices,
+         assert group["n_buildings_scaled"] + group["n_buildings_without_columns"] == want["n_buildings_scaled"]
+ 
+ 
+-def test_a_commercial_building_is_never_scaled_whatever_its_columns_are_called(tmp_path):
+-    """The docs, the reason code and the refusal text all say commercial (ComStock) buildings are not scaled. The real
+-    15-minute ComStock column names are unchecked [verify], so a file whose end uses do end in ``..kwh`` is realistic."""
++def test_a_commercial_file_with_the_home_spelling_of_end_uses_is_refused_not_silently_unscaled(tmp_path):
++    """Real ComStock 15-minute columns have no unit in the name. A file whose end uses do end in ``..kwh`` is not of a
++    known release: the engine neither guesses nor quietly leaves the building as it was."""
+     ds = build_synthetic_dataset(tmp_path)
+     for path in ds.comstock_dir.rglob("*.parquet"):
+         df = pd.read_parquet(path)
+         ends = {c: f"{c}..kwh" for c in df.columns if c.startswith("out.electricity.") and ".total." not in c}
+         df.rename(columns=ends).to_parquet(path, index=False)
+     raw = mixed_config(ds)
+-    on = run.run_scenario(raw)
+-    off = run.run_scenario({**raw, "perturbation": {**raw["perturbation"], "end_use_factors": {}}})
+-    for a, b in zip(on.ensemble.runs, off.ensemble.runs, strict=True):
+-        np.testing.assert_array_equal(a.commercial_profile.to_numpy(), b.commercial_profile.to_numpy())
+-    block = on.to_dict()["results"]["end_use_factors"]
+-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 6}
++    run.run_scenario({**raw, "perturbation": {**raw["perturbation"], "end_use_factors": {}}})
++    with pytest.raises(ValueError, match=r"comstock.*-0\.parquet: no electric end-use column"):
++        run.run_scenario(raw)
+ 
+ 
+ def test_factors_differ_between_buildings_and_variations_and_repeat_with_the_seed(synthetic_dataset):
+@@ -86,7 +82,7 @@ def test_factors_differ_between_buildings_and_variations_and_repeat_with_the_see
+         return [log["end_use_factors"][g] for log in logs if "end_use_factors" in log for g in FACTORS]
+ 
+     first = drawn(3)
+-    assert len(first) == 6 * 7 * 3 and len(set(first)) == len(first)
++    assert len(first) == 6 * 8 * 3 and len(set(first)) == len(first)
+     assert drawn(3) == first and not set(drawn(4)) & set(first)
+ 
+ 
+diff --git a/tests/test_qa_enduse_commercial_review.py b/tests/test_qa_enduse_commercial_review.py
+new file mode 100644
+index 0000000..e2cb4e1
+--- /dev/null
++++ b/tests/test_qa_enduse_commercial_review.py
+@@ -0,0 +1,184 @@
++"""Independent review of end-use scaling for commercial (ComStock) buildings.
++
++Nothing here uses the engine's column tables or its factor-drawing function: groups, spelling, random stream and
++expected loads are written out again, so an error in the engine shows as a difference.
++"""
++
++from __future__ import annotations
++
++import copy
++from pathlib import Path
++
++import numpy as np
++import pandas as pd
++import pytest
++
++from microgrid.community_load.synthetic import loader, run
++from microgrid.community_load.synthetic._types import BuildingSelection
++from microgrid.community_load.synthetic.config import DataConfig, ScenarioConfig
++from tests.fixtures.synthetic_data import build_synthetic_dataset
++from tests.test_qa_enduse_recompute import mixed_config
++
++GROUPS = ("lighting", "plug_loads", "hvac", "hot_water")  # the order the four draws are made in
++#: The 11 electric end uses of the real files and their factor group (None: left unscaled).
++USES = {
++    "exterior_lighting": "lighting",
++    "interior_lighting": "lighting",
++    "interior_equipment": "plug_loads",
++    "cooling": "hvac",
++    "fans": "hvac",
++    "heat_recovery": "hvac",
++    "heat_rejection": "hvac",
++    "heating": "hvac",
++    "pumps": "hvac",
++    "water_systems": "hot_water",
++    "refrigeration": None,
++}
++SIGMAS = {"lighting": 0.2, "plug_loads": 0.3, "hvac": 0.4, "hot_water": 0.5}
++TOTAL = "out.electricity.total.energy_consumption"
++CFG = ScenarioConfig(data=DataConfig(upgrade="0", state="DC"))
++SAMPLED = {"mode": "sampled", "match_on": ["geometry_building_type_height"], "min_pool": 1}
++
++
++def _col(use: str) -> str:
++    return f"out.electricity.{use}.energy_consumption"
++
++
++@pytest.fixture(autouse=True)
++def _fresh_cache():
++    loader.clear_cache()
++
++
++@pytest.fixture(scope="module")
++def real_shaped(tmp_path_factory):
++    """The synthetic dataset, end-stamped, with commercial files that have the 11 real end uses adding up to the
++    total, each with its own time pattern, plus columns that must never count."""
++    ds = build_synthetic_dataset(tmp_path_factory.mktemp("real_shaped"), end_stamped=True)
++    for path in ds.comstock_dir.rglob("*.parquet"):
++        old = pd.read_parquet(path)
++        rng = np.random.default_rng(int(path.stem.split("-")[0]))
++        shares = rng.dirichlet(np.ones(len(USES)), size=len(old))
++        parts = {_col(u): (shares[:, i] * old[TOTAL]).astype("float32") for i, u in enumerate(USES)}
++        new = pd.DataFrame({"timestamp": old["timestamp"], TOTAL: old[TOTAL], **parts})
++        for never in ("out.district_cooling.cooling", "out.natural_gas.heating", "out.electricity.net"):
++            new[f"{never}.energy_consumption"] = old[TOTAL]
++        new[_col("cooling") + "_intensity"] = old[TOTAL]
++        new.to_parquet(path, index=False)
++    return ds
++
++
++def _raw(ds, categories: dict, total: int, sigmas: dict = SIGMAS, **sections) -> dict:
++    raw = mixed_config(ds, total, **sections)
++    raw["composition"]["categories"] = copy.deepcopy(categories)
++    for source in ("resstock", "comstock"):
++        keep = {n: f for n, f in raw["archetype_filters"][source].items() if n in categories}
++        raw["archetype_filters"][source] = keep
++    raw["archetype_filters"] = {k: v for k, v in raw["archetype_filters"].items() if v}
++    raw["perturbation"]["end_use_factors"] = {g: {"sigma": s} for g, s in sigmas.items()}
++    return raw
++
++
++OFFICES = {"office": {"fixed_count": 2, "source": "comstock"}}
++HOMES = {"sfd": {"min_fraction": 0.1, "max_fraction": 0.7}, "mf_mid": {"min_fraction": 0.1, "max_fraction": 0.7}}
++
++
++@pytest.mark.parametrize("cats", [OFFICES, {**OFFICES, **HOMES}], ids=["commercial_only", "office_first_then_homes"])
++def test_commercial_load_and_draws_recomputed_without_the_engine(real_shaped, cats):
++    """Four standard normals per building, in selection order, from the end-use stream; then the load from the files."""
++    raw = _raw(real_shaped, cats, 2 if cats is OFFICES else 8)
++    result = run.run_scenario(raw)
++    shifted = 0
++    for i, r in enumerate(result.ensemble.runs):
++        seq = np.random.SeedSequence(raw["rng"]["perturbation_seed"], spawn_key=(4, r.run_index))
++        z = np.random.default_rng(seq).standard_normal((len(r.selections), 4))
++        load = np.zeros(35040)
++        for sel, log, draws in zip(r.selections, r.perturbation_logs, z, strict=True):
++            f = {g: np.exp(SIGMAS[g] * d) for g, d in zip(GROUPS, draws, strict=True)}
++            assert log["end_use_factors"] == pytest.approx({g: f[g] for g in log["end_use_factors"]}, rel=1e-12)
++            if sel.source != "comstock":
++                continue
++            assert set(log["end_use_factors"]) == set(GROUPS) and sel.unit_multiplier == 1.0
++            path = Path(real_shaped.comstock_dir) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
++            df = pd.read_parquet(path).drop(columns="timestamp").astype("float64")
++            kwh = df[TOTAL] + sum((f[g] - 1.0) * df[_col(u)] for u, g in USES.items() if g)
++            shift = log.get("shift_hours", 0)
++            shifted += shift != 0
++            load += np.roll(kwh.to_numpy(), 4 * shift)
++        np.testing.assert_allclose(r.commercial_profile_15min.to_numpy(), load, rtol=1e-9)
++        np.testing.assert_allclose(r.commercial_profile.to_numpy(), load.reshape(-1, 4).sum(axis=1), rtol=1e-6)
++        if cats is OFFICES:
++            row = result.metrics[i]
++            assert row["annual_energy_kwh"] == pytest.approx(load.sum(), rel=1e-6)
++            assert row["peak_kw"] == pytest.approx(load.reshape(-1, 4).sum(axis=1).max(), rel=1e-6)
++            assert row["peak_15min_kw"] == pytest.approx(4 * load.max(), rel=1e-6)
++    assert shifted > 3
++
++
++@pytest.mark.parametrize(
++    ("cats", "n", "sections", "scaled_sources"),
++    [
++        (OFFICES, 2, {}, {"comstock"}),
++        (HOMES, 5, {}, {"resstock"}),
++        ({**HOMES, **OFFICES}, 7, {}, {"comstock", "resstock"}),
++        ({**HOMES, **OFFICES}, 7, {"multifamily": SAMPLED}, {"comstock", "resstock"}),
++        ({"mf_mid": HOMES["mf_mid"] | {"max_fraction": 1.0}, **OFFICES}, 5, {"multifamily": SAMPLED}, {"comstock"}),
++    ],
++    ids=["commercial_only", "homes_only", "mixed", "mixed_sampled", "sampled_plus_offices"],
++)
++def test_counts_add_up(real_shaped, cats, n, sections, scaled_sources):
++    # a group that no home file has a column for is refused in a homes-only run, so it is left out there
++    sigmas = {g: s for g, s in SIGMAS.items() if g != "hot_water" or cats is not HOMES}
++    result = run.run_scenario(_raw(real_shaped, cats, n, sigmas, **sections))
++    picks = [s for r in result.ensemble.runs for s in r.selections]
++    block = result.to_dict()["results"]["end_use_factors"]
++    sampled = sum(bool(s.donor_ids) for s in picks)
++    assert block["n_buildings"] == len(picks) == n * len(result.metrics)
++    assert block["n_buildings_scaled"] == len(picks) - sampled
++    assert block["n_buildings_not_scaled"] == ({"sampled_multifamily": sampled} if sampled else {})
++    assert {s.source for s in picks if not s.donor_ids} == scaled_sources
++    if cats is HOMES:
++        return
++    offices = sum(s.source == "comstock" for s in picks)
++    water = block["groups"]["hot_water"]  # the fixture's homes have no hot-water column, the offices have
++    homes = block["n_buildings_scaled"] - offices
++    assert (water["n_buildings_scaled"], water["n_buildings_without_columns"]) == (offices, homes)
++
++
++# --- the unit check ----------------------------------------------------------------------------------------------
++
++
++def _change(root: Path, uses: dict[str, float], total: float, factors: dict[str, float]):
++    idx = pd.date_range("2018-01-01 00:15", "2019-01-01", freq="15min")
++    df = pd.DataFrame({"timestamp": idx, TOTAL: np.full(len(idx), total, dtype="float32")})
++    for use, value in uses.items():
++        df[_col(use)] = np.full(len(idx), value, dtype="float32")
++    base = root / "upgrade=0" / "state=DC"
++    base.mkdir(parents=True)
++    df.to_parquet(base / "1-0.parquet", index=False)
++    sel = BuildingSelection(bldg_id=1, category="office", source="comstock", unit_multiplier=1.0)
++    return loader.load_end_use_change(sel, {"comstock": root}, CFG, factors).change
++
++
++@pytest.mark.parametrize(
++    ("cooling", "total"),
++    [(0.0, 1.0), (0.0, 0.0), (0.1, 0.1), (1e-9, 1e-9), (1.0004, 1.0)],
++    ids=["use_all_zero", "building_without_electricity", "all_cooling", "tiny", "rounding_of_the_published_sums"],
++)
++def test_sound_commercial_files_are_not_refused(tmp_path, cooling, total):
++    """1.0004: the largest excess of the end uses over the total in the published annual figures of 3,501 models."""
++    change = _change(tmp_path, {"cooling": cooling}, total, {"hvac": 1.5})
++    np.testing.assert_allclose(change.to_numpy(), 0.5 * cooling, rtol=1e-6)
++
++
++def test_end_uses_just_over_the_tolerance_are_refused(tmp_path):
++    with pytest.raises(ValueError, match="more than the electricity total"):
++        _change(tmp_path, {"cooling": 1.002}, 1.0, {"hvac": 1.5})
++
++
++@pytest.mark.parametrize("groups", [("lighting", "plug_loads", "hvac"), ("lighting",)], ids=["all", "lighting_only"])
++def test_a_file_whose_end_uses_exceed_its_total_is_refused_whatever_groups_are_configured(tmp_path, groups):
++    """End uses in kBtu next to a total in kWh: the file is just as wrong when only one group is configured, and that
++    group's change is then 3.4 times too large."""
++    uses = {"interior_lighting": 0.2 * 3.412, "interior_equipment": 0.4 * 3.412, "cooling": 0.4 * 3.412}
++    with pytest.raises(ValueError, match="more than the electricity total"):
++        _change(tmp_path, uses, 1.0, dict.fromkeys(groups, 1.5))
+diff --git a/tests/test_qa_enduse_recompute.py b/tests/test_qa_enduse_recompute.py
+index fdfb6b8..4dc5707 100644
+--- a/tests/test_qa_enduse_recompute.py
++++ b/tests/test_qa_enduse_recompute.py
+@@ -19,17 +19,25 @@ from tests.test_run_facade import build_tiny_config
+ 
+ # Written out here on purpose (not imported from the engine): what docs/engine-reference.md section 9 promises.
+ COLUMNS = {
+-    "lighting": ["lighting", "lighting_exterior", "lighting_garage", "lighting_interior"],
+-    "plug_loads": ["plug_loads"],
+-    "hvac": [
+-        "cooling",
+-        "cooling_fans_pumps",
+-        "heating",
+-        "heating_fans_pumps",
+-        "heating_hp_bkup",
+-        "heating_hp_bkup_fa",
+-    ],
+-    "hot_water": ["hot_water", "hot_water_solar_th", "water_heater"],
++    "resstock": {
++        "lighting": ["lighting", "lighting_exterior", "lighting_garage", "lighting_interior"],
++        "plug_loads": ["plug_loads"],
++        "hvac": [
++            "cooling",
++            "cooling_fans_pumps",
++            "heating",
++            "heating_fans_pumps",
++            "heating_hp_bkup",
++            "heating_hp_bkup_fa",
++        ],
++        "hot_water": ["hot_water", "hot_water_solar_th", "water_heater"],
++    },
++    "comstock": {
++        "lighting": ["exterior_lighting", "interior_lighting"],
++        "plug_loads": ["interior_equipment"],
++        "hvac": ["cooling", "fans", "heat_recovery", "heat_rejection", "heating", "humidification", "pumps"],
++        "hot_water": ["water_systems"],
++    },
+ }
+ RTOL = 1e-6  # the engine's hourly base is summed in float32
+ FACTORS = {"hvac": {"sigma": 0.4}, "lighting": {"sigma": 0.3}, "plug_loads": {"sigma": 0.5}}
+@@ -38,11 +46,11 @@ FACTORS = {"hvac": {"sigma": 0.4}, "lighting": {"sigma": 0.3}, "plug_loads": {"s
+ def recompute(path: Path, source: str, units: float, log: dict) -> tuple[np.ndarray, np.ndarray]:
+     """(15-minute kWh, hourly kWh) of one building from its file, labelled by interval start."""
+     df = pd.read_parquet(path)
+-    total = "out.electricity.total.energy_consumption" + ("..kwh" if source == "resstock" else "")
+-    kwh = df[total].to_numpy(dtype="float64")
++    unit = "..kwh" if source == "resstock" else ""
++    kwh = df[f"out.electricity.total.energy_consumption{unit}"].to_numpy(dtype="float64")
+     for group, factor in log.get("end_use_factors", {}).items():
+-        for use in COLUMNS[group]:
+-            col = f"out.electricity.{use}.energy_consumption..kwh"
++        for use in COLUMNS[source][group]:
++            col = f"out.electricity.{use}.energy_consumption{unit}"
+             if col in df:
+                 original = df[col].to_numpy(dtype="float64")
+                 kwh = kwh + (factor * original - original)
+@@ -124,4 +132,4 @@ def test_every_building_and_community_figure_recomputed_from_the_files(tmp_path,
+     used = capture(monkeypatch, 8)
+     result = run.run_scenario(mixed_config(ds))
+     seen = check_run(result, used, ds.data_dirs)
+-    assert seen["scaled"] == 6 * 7 and seen["units"] > 5 and seen["shifted"] > 10
++    assert seen["scaled"] == 6 * 8 and seen["units"] > 5 and seen["shifted"] > 10
+diff --git a/tests/test_science_conservation.py b/tests/test_science_conservation.py
+index f2cefdc..cf14210 100644
+--- a/tests/test_science_conservation.py
++++ b/tests/test_science_conservation.py
+@@ -227,25 +227,26 @@ def test_science_scalar_statistics_follow_from_the_per_run_rows(runs, name):
+ def test_science_configured_end_use_scaling_is_applied(real_like, runs):
+     """D3: lognormal end-use factors (sigma 0.5 on HVAC and lighting) change each run's energy by exactly the weighted
+     end-use change: per building, unit count x sum over groups of (factor - 1) x the group's own kWh, which the test
+-    reads from the files with pandas. Offices are not scaled. The same buildings are drawn as without factors."""
++    reads from the files with pandas, offices included. The same buildings are drawn as without factors."""
+     raw = _cfg(real_like, "mixed_dirichlet_shifted")
+     raw["perturbation"]["end_use_factors"] = {"hvac": {"sigma": 0.5}, "lighting": {"sigma": 0.5}}
+     res, doc = _run(raw)
+     plain_res, plain = runs["mixed_dirichlet_shifted"]
+-    columns = {"hvac": ("cooling", "heating"), "lighting": ("lighting",)}
++    columns = {
++        "resstock": {"hvac": ("cooling", "heating"), "lighting": ("lighting",)},
++        "comstock": {"hvac": ("cooling", "heating"), "lighting": ("interior_lighting",)},
++    }
+     for r, r0, row, row0 in zip(
+         res.ensemble.runs, plain_res.ensemble.runs, doc["metrics"], plain["metrics"], strict=True
+     ):
+         assert r.selections == r0.selections
+         change = 0.0
+         for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
+-            if sel.source == "comstock":
+-                assert "end_use_factors" not in log
+-                continue
+-            path = Path(real_like.data_dirs["resstock"]) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
++            unit = "..kwh" if sel.source == "resstock" else ""
++            path = Path(real_like.data_dirs[sel.source]) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
+             df = pd.read_parquet(path).drop(columns="timestamp").astype("float64")
+-            for group, uses in columns.items():
+-                kwh = sum(df[f"out.electricity.{u}.energy_consumption..kwh"].sum() for u in uses)
++            for group, uses in columns[sel.source].items():
++                kwh = sum(df[f"out.electricity.{u}.energy_consumption{unit}"].sum() for u in uses)
+                 change += sel.unit_multiplier * (log["end_use_factors"][group] - 1.0) * kwh
+         assert abs(change) > 0.001 * row0["annual_energy_kwh"]
+         # both annual figures carry float32 rounding (RTOL), so compare the change on the scale of the total
+-- 
+2.43.0
+
+
+From 75854acbd6e7f8d0978c23745b348595b8453344 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 02:59:07 +0000
+Subject: [PATCH 2/2] feat(engine)!: end-use factors also scale commercial
+ buildings
+
+[numbers change] with perturbation.end_use_factors on and commercial buildings present. Separate
+commercial grouping table; a file whose end uses do not add up to its total, or mix spellings, is
+refused. Unchanged with the factors off; homes-only numbers unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01QVjCHDSztj14TdCbvqEgSf
+---
+ docs/engine-reference.md                      | 112 ++++++++++++++----
+ docs/original-notebook-review.md              |   5 +-
+ docs/reference/results-schema.md              |   8 +-
+ .../community_load/synthetic/composition.py   |  51 ++++----
+ .../community_load/synthetic/config.py        |   7 +-
+ .../community_load/synthetic/end_uses.py      |  62 ++++++++--
+ .../community_load/synthetic/ensemble.py      |  35 +++---
+ .../community_load/synthetic/loader.py        |  85 +++++++++----
+ .../community_load/synthetic/perturbation.py  |  36 +++---
+ .../community_load/synthetic/results.py       |   8 +-
+ 10 files changed, 284 insertions(+), 125 deletions(-)
+
+diff --git a/docs/engine-reference.md b/docs/engine-reference.md
+index 53bc0bd..118752e 100644
+--- a/docs/engine-reference.md
++++ b/docs/engine-reference.md
+@@ -319,10 +319,18 @@ Edge cases handled: all-fixed (`variable_total == 0` → variable cats set to
+ 
+ Input parquet contract: a `timestamp` column (15-min cadence, 35040 rows/yr)
+ plus the source-specific total-electricity column; end-use columns
+-(`out.electricity.<end_use>.energy_consumption..kwh`) are needed only when
+-end-use factors are on. Then `load_end_use_change` reads just the columns of the
+-configured groups (at most 12 of a real file's 192) and keeps one summed array per
+-group in the same bounded cache.
++(`out.electricity.<end_use>.energy_consumption..kwh` for homes, the same without
++`..kwh` for commercial buildings) are needed only when end-use factors are on. Then
++`load_end_use_change` reads every electric end-use column once (27 of a real ResStock
++file's 192 columns, 11 of a real ComStock file's 64) to check them against the total, and
++keeps only one summed array per configured group in the same bounded cache. A building of either product then takes up to
++1,542,784 bytes instead of 420,480, so the default 512 MiB holds 347 instead of 1,276.
++
++Real ComStock 2025 Release 3 files (DC, read 2026-12-30: five in full, 60 by their
++column list and time range): 35,040 rows, 15-minute steps, stamped at interval end
++(2018-01-01 00:15 to 2019-01-01 00:00). Their column names state **no unit**. The unit is
++kWh per 15 minutes: the year adds up to the published annual kWh of the same building.
++The electric end uses add up to the electricity total (within 0.00005 kWh in any quarter hour).
+ 
+ ---
+ 
+@@ -349,9 +357,13 @@ When enabled, two structured perturbations:
+ `energy_tolerance` only produces a `perturbation_log["energy_drift_warning"]`
+ — it never rejects.
+ 
+-**Which columns are scaled.** Only `out.electricity.<end_use>.energy_consumption..kwh`.
+-Never fuels, `total`, `net`, `pv`, `purchased`, intensities or savings. The table is
+-`end_uses.END_USE_COLUMN_GROUPS`; the names are those of the real ResStock 2025
++**Which columns are scaled.** Only electric end uses:
++`out.electricity.<end_use>.energy_consumption..kwh` in a home's file (ResStock),
++`out.electricity.<end_use>.energy_consumption` in a commercial building's (ComStock).
++Never fuels, district heating or cooling, `total`, `net`, `pv`, `purchased`, intensities or savings. Each product
++has its own table, because the same name may mean different things in the two.
++
++*Homes:* `end_uses.END_USE_COLUMN_GROUPS`; the names are those of the real ResStock 2025
+ Release 1 files (five DC files read, all with the same 192 columns):
+ 
+ | Group | End uses scaled |
+@@ -363,36 +375,70 @@ Release 1 files (five DC files read, all with the same 192 columns):
+ | left unscaled on purpose | `ceiling_fan`, `clothes_dryer`, `clothes_washer`, `dishwasher`, `ev_charging`, `freezer`, `mech_vent`, `permanent_spa_heat`, `permanent_spa_pump`, `pool_heater`, `pool_pump`, `range_oven`, `refrigerator`, `television`, `well_pump` |
+ 
+ The table also accepts `lighting` (synthetic fixtures) and `water_heater` (an older
+-name) for their obvious groups. Any other end-use name is left unscaled and listed in
+-the results; the engine never guesses a group from part of a name.
++name) for their obvious groups.
++
++*Commercial buildings:* `end_uses.COMMERCIAL_END_USE_COLUMN_GROUPS`; the names are those of
++the real ComStock 2025 Release 3 files. **This grouping is a proposal until the owner
++confirms it.** To move an end use, change its one line in the table. The share is of the
++electricity of the 1,662 DC building models, each counted once (not weighted to the real stock).
++
++| Group | End use | Share | Debatable? |
++|---|---|---|---|
++| `lighting` | `interior_lighting` | 14.2% | no |
++| `lighting` | `exterior_lighting` | 2.7% | slightly: parking and facade lights follow other schedules than indoor lights |
++| `plug_loads` | `interior_equipment` | 28.3% | **yes**: more than plugs. It also holds cooking, laundry, medical, computer-room and other built-in equipment `[verify]` the exact contents |
++| `hvac` | `cooling` | 23.9% | no |
++| `hvac` | `heating` | 6.8% | no |
++| `hvac` | `fans` | 14.3% | **yes**: fans also bring in fresh air when nothing is heated or cooled. For homes, `mech_vent` is left unscaled |
++| `hvac` | `pumps` | 3.0% | **yes**: includes hot-water circulation pumps. In DC 504 models have pump energy but no heating or cooling pump; together that is 0.6% of all pump energy |
++| `hvac` | `heat_rejection`, `heat_recovery` | 0.5%, 0.4% | no |
++| `hvac` | `humidification` | none | no such column in the files read; listed because NREL's HVAC group names it |
++| `hot_water` | `water_systems` | 3.2% | slightly: water heating, but not all its pumps (see `pumps`) |
++| left unscaled on purpose | `refrigeration` | 2.7% | **yes**: fits no group, but is 36% of the one grocery store read. Homes' `refrigerator` is unscaled too |
++
++The `hvac` row is NREL's own definition of its HVAC group (release data dictionary,
++`calc.enduse_group.electricity.hvac`). The files have no electric vehicle or exterior
++equipment column.
++
++In both products any other end-use name is left unscaled and listed in the results; the
++engine never guesses a group from part of a name.
+ 
+ **What is not scaled, and how you can tell** (counted in `results.end_use_factors`):
+ 
+ - Sampled multifamily buildings (`multifamily.mode: sampled`): they are sums of
+   distinct real apartments, which already differ from each other.
+-- Commercial (ComStock) buildings: never, whatever their columns are called. Their
+-  files are not even examined for end uses.
+-- A home whose file lacks one of the configured groups: the other groups are still
++- A building whose file lacks one of the configured groups: the other groups are still
+   applied and the missing one is counted.
+ 
+ **What is refused with an error:**
+ 
+ - *Before the first variation:* factors on, but no category that can have a building
+-  contains a home that can be scaled. That is a commercial-only scenario, a sampled-only
+-  one (`mode: sampled` and every home in the pool a multifamily building of two or more
+-  units), or a mix of the two. A category can have a building when its fixed count is
++  contains a building that can be scaled. That is a scenario without commercial
++  buildings where `mode: sampled` applies and every home in the pool is a multifamily
++  building of two or more units. A category can have a building when its fixed count is
+   above 0, or its `max_fraction` is above 0 and the fixed counts leave buildings to share.
+-- *After the first variation:* a configured group that no home in it has a column for,
+-  when the config guarantees at least one home in every variation.
++- *After the first variation:* a configured group that no building in it has a column for,
++  when the config guarantees a building of each product it uses in every variation.
+ - *After the last variation:* the same over the whole run. When the config allows
+-  variations without homes, the first variation only logs a warning.
+-- A home file with totals but no electric end-use column, and a negative, missing or
++  variations without homes, or without commercial buildings, the first variation only
++  logs a warning.
++- A file with totals but no electric end-use column, and a negative, missing or
+   non-finite value in a column that would be scaled (the building is named).
+-
+-The two group checks are skipped when no home was drawn, or when a sampled multifamily
+-building is present (its files are not examined); the counts in the results then show
+-what was scaled. So a scenario with sound files never fails because of its seed when
+-homes happen to be absent.
++- A file, of a home or a commercial building, whose electric end uses (all of them, scaled
++  or not, whatever groups are configured) differ from its total by more than 0.1% over the
++  year. They are then in another unit than the total, or one is missing. In the published
++  annual figures for DC and MD the difference is at most 0.04% (3,501 commercial models)
++  and 0.08% (11,199 homes). Not caught: a file where end uses and total are both in the
++  same wrong unit, and one whose end uses are all zero (nothing is scaled then).
++- A missing or non-finite value in an end use that is not scaled, because the check needs it.
++- A file where some electric end-use columns carry a unit in the name and others do not
++  (the columns are named).
++
++The two group checks are skipped while a product the scenario can draw from (homes or
++commercial) has not been drawn at all, or when a sampled multifamily building is present
++(its files are not examined); the counts in the results then show what was scaled. So a
++scenario with sound files never fails because of its seed when homes or commercial
++buildings happen to be absent.
+ 
+ **Random draws.** Stream `RNGBundle.end_use` = (perturbation seed, layer 4, variation).
+ One draw per group in the fixed order lighting, plug_loads, hvac, hot_water, for every
+@@ -402,7 +448,7 @@ changes another factor, and the temporal shifts and building selection stay as t
+ are without factors.
+ 
+ **How to read the result.** The sigmas are assumptions without a source. A run with
+-factors on answers "what if homes differed this much?"; it is a sensitivity assumption,
++factors on answers "what if buildings differed this much?"; it is a sensitivity assumption,
+ not calibrated uncertainty.
+ 
+ - **Averages rise.** The median multiplier is 1 but the mean is `exp(sigma² / 2)`
+@@ -418,7 +464,20 @@ not calibrated uncertainty.
+ 
+ - **One factor covers a whole copied multifamily building** (`multifamily.mode: copy`):
+   all its units move together, which overstates the spread of a large building.
+-- **Commercial buildings are not scaled**, so in a mixed neighbourhood only the homes vary.
++- **The same unsourced sigmas now apply to commercial buildings.** There is no separate
++  commercial setting. One large commercial building can use more than all the homes
++  together, so in a mixed neighbourhood its few factors can dominate the spread. (The
++  table above was measured with homes only.)
++- **A single large commercial building does not average out.** Each building gets one
++  factor per group. Among 50 homes, high and low factors largely cancel; one restaurant
++  has nothing to cancel against. Measured on real files with 50 homes, one office and one
++  restaurant at sigma 0.2: the standard deviation of annual energy is about 3.4 MWh when
++  only homes are scaled and about 52 to 56 MWh when commercial buildings are too. The
++  restaurant is 57% of the energy and 96% of the variance (independent review).
++- **The P10 to P90 table is a sensitivity range, not calibrated uncertainty.** It shows
++  what the assumed sigmas do, not how likely a load is.
++- **`interior_equipment` can be most of what moves.** It is 49% of the electricity of the
++  one hospital read, all of it multiplied by the single `plug_loads` factor.
+ 
+ ---
+ 
+@@ -550,6 +609,7 @@ CSV shapes byte-compatible.
+ | `test_composition.py` | `_project_simplex_box`, `_proportions_to_counts` exact sum, dirichlet/uniform sum-to-total, fixed-count, degenerate bounds |
+ | `test_aggregation.py` | sum correctness, source filter, metrics normal/zero, coincidence factor (coincident & staggered) |
+ | `test_end_use_scaling.py` | end-use factors: hand-worked loads, both series, random streams, column table, refusals, results block, cache |
++| `test_end_use_scaling_commercial.py` | the same for commercial buildings: their column table, unit check, no effect on the homes |
+ | `test_perturbation.py` | temporal shift identity/energy-preservation/full-year, disabled = identity, enabled shift preserves energy |
+ | `test_feasibility.py` | hard pass/reject per metric, multi-violation, soft score zero-inside / positive-outside / monotone |
+ | `test_validation.py` | per-sample warnings, benchmark pass/fail, diversity collapse, empty ensemble |
+diff --git a/docs/original-notebook-review.md b/docs/original-notebook-review.md
+index 28d0e52..32ca72a 100644
+--- a/docs/original-notebook-review.md
++++ b/docs/original-notebook-review.md
+@@ -70,6 +70,7 @@ own clock; naive stamps are taken as they are (no zone is assumed). Weather file
+   seed, layer and run index).
+ - **The perturbation's end-use factors:** fixed on this trunk; they were accepted and never applied. Now each
+   building's electric end uses are scaled by group and its total moves by exactly the change, in the hourly and
+-  15-minute series (engine-reference §9). Checked on five real DC ResStock files. Not scaled: sampled multifamily
+-  buildings and commercial (ComStock) buildings; the results count both.
++  15-minute series (engine-reference §9). Homes and commercial (ComStock) buildings are both scaled, each
++  with its own table of end uses. Checked on five real DC ResStock and five real DC ComStock files. Not scaled:
++  sampled multifamily buildings; the results count them.
+ - **A multifamily row with no unit count** is still modelled as one unit; it is now logged once per building.
+diff --git a/docs/reference/results-schema.md b/docs/reference/results-schema.md
+index c2fc907..3676304 100644
+--- a/docs/reference/results-schema.md
++++ b/docs/reference/results-schema.md
+@@ -93,14 +93,18 @@ a building drawn in two variations counts twice.
+ | `applied` | true when at least one building was scaled |
+ | `groups` | per configured group: `{sigma, n_buildings_scaled, n_buildings_without_columns}`. The last is the number of examined buildings whose file has no column for that group |
+ | `n_buildings`, `n_buildings_scaled` | all sampled buildings, and those scaled by at least one group |
+-| `n_buildings_not_scaled` | count per reason, only reasons that occurred: `sampled_multifamily` (built from distinct real apartments, skipped by design), `commercial_columns_not_supported` (every commercial building; they are never scaled), `no_column_for_any_configured_group` |
++| `n_buildings_not_scaled` | count per reason, only reasons that occurred: `sampled_multifamily` (built from distinct real apartments, skipped by design), `no_column_for_any_configured_group` |
+ | `unrecognised_end_uses` | electric end-use names found in the files that the engine's column table does not know; left unscaled |
+ | `energy_tolerance`, `n_buildings_beyond_energy_tolerance` | the configured `perturbation.energy_tolerance` (a fraction), and how many buildings' annual energy moved by more than that |
+ | `note` | what was done, in plain language, with the mean multiplier of each configured group, `exp(sigma^2 / 2)`, as a number |
+ 
+-A home whose column is present but zero (for example `hot_water` in a home with gas water heating) counts as scaled;
++A building whose column is present but zero (for example `hot_water` in a home with gas water heating) counts as scaled;
+ its load does not change.
+ 
++Homes and commercial buildings are both counted and scaled. Engine versions before 2026-12-30 scaled homes only: a
++document that lists `commercial_columns_not_supported` under `n_buildings_not_scaled` comes from one of those, and its
++commercial load has no end-use factors in it. The keys are the same, so the schema version is still 1.5.
++
+ ## `temperature` (FR-ENG-10)
+ 
+ Always present, with the same keys whether or not a series is available (never silently omitted).
+diff --git a/src/microgrid/community_load/synthetic/composition.py b/src/microgrid/community_load/synthetic/composition.py
+index 028726c..8355e40 100644
+--- a/src/microgrid/community_load/synthetic/composition.py
++++ b/src/microgrid/community_load/synthetic/composition.py
+@@ -24,7 +24,13 @@ from microgrid.community_load.synthetic._types import (
+ from microgrid.community_load.synthetic.config import ScenarioConfig
+ from microgrid.community_load.synthetic.multifamily import UNITS_COL, draw_donors, parse_unit_count
+ 
+-__all__ = ["building_draw_probabilities", "home_presence", "parse_unit_count", "sample_buildings", "sample_composition"]
++__all__ = [
++    "building_draw_probabilities",
++    "parse_unit_count",
++    "sample_buildings",
++    "sample_composition",
++    "scalable_presence",
++]
+ 
+ if TYPE_CHECKING:
+     import pandas as pd
+@@ -226,15 +232,16 @@ def building_draw_probabilities(pool_ids: list[BuildingId], chars: pd.DataFrame)
+     return p / p.sum()
+ 
+ 
+-def home_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[bool, bool]:
+-    """``(possible, certain)``: can a variation contain, and does every variation contain, a home whose end uses can
+-    be scaled (a ResStock building that is not a sampled multifamily one)? From the config and the filtered pool only:
+-    no random number is drawn, so the answer is the same for every seed.
++def scalable_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[frozenset[str], frozenset[str]]:
++    """``(possible, certain)``: the products ("resstock", "comstock") of which a variation can contain, and of which
++    every variation contains, a building whose end uses can be scaled (any but a sampled multifamily one). From the
++    config and the filtered pool only: no random number is drawn, so the answer is the same for every seed.
+ 
+     A category can have buildings when its fixed count is above 0, or when it is ranged with ``max_fraction`` above 0
+-    and the fixed counts leave buildings to share. Certain: a category made only of such homes has a fixed count, or
+-    ``min_fraction`` x the buildings to share is at least 1, or every ranged category that can have buildings is one.
+-    A reachable category with an empty pool counts as possible: drawing from it reports the empty pool itself.
++    and the fixed counts leave buildings to share. Certain: a category made only of such buildings has a fixed count,
++    or ``min_fraction`` x the buildings to share is at least 1, or every ranged category that can have buildings is one
++    of that product. A reachable category with an empty pool counts as possible: drawing from it reports the empty pool
++    itself.
+     """
+     cats = cfg.composition.categories
+     to_share = cfg.composition.total_buildings - sum(c.fixed_count or 0 for c in cats.values())
+@@ -243,20 +250,22 @@ def home_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[bool, bool]
+         for n, c in cats.items()
+         if (c.fixed_count or 0) > 0 or (c.fixed_count is None and c.max_fraction > 0 < to_share)
+     }
+-    some: set[str] = set()  # categories with at least one scalable home, and with nothing else
+-    only: set[str] = set()
+-    for name, cat in reachable.items():
+-        if cat.source != "resstock":
+-            continue
+-        ids = set(pool.residential.get(name, []))
+-        n_sampled = _count_sampled(ids, cfg, pool.resstock_chars)
+-        if not ids or n_sampled < len(ids):
+-            some.add(name)
+-        if ids and n_sampled == 0:
+-            only.add(name)
+     ranged = {n for n, c in reachable.items() if c.fixed_count is None}
+-    certain = any(n not in ranged or int(reachable[n].min_fraction * to_share) >= 1 for n in only)
+-    return bool(some), certain or (bool(ranged) and ranged <= only)
++    possible: set[str] = set()
++    certain: set[str] = set()
++    for source, by_category in (("resstock", pool.residential), ("comstock", pool.commercial)):
++        only: set[str] = set()  # categories of this product with nothing but scalable buildings
++        for name in (n for n, c in reachable.items() if c.source == source):
++            ids = set(by_category.get(name, []))
++            n_sampled = _count_sampled(ids, cfg, pool.resstock_chars) if source == "resstock" else 0
++            if not ids or n_sampled < len(ids):
++                possible.add(source)
++            if ids and n_sampled == 0:
++                only.add(name)
++        always = any(n not in ranged or int(reachable[n].min_fraction * to_share) >= 1 for n in only)
++        if always or (ranged and ranged <= only):
++            certain.add(source)
++    return frozenset(possible), frozenset(certain)
+ 
+ 
+ def _count_sampled(ids: set[BuildingId], cfg: ScenarioConfig, chars: pd.DataFrame) -> int:
+diff --git a/src/microgrid/community_load/synthetic/config.py b/src/microgrid/community_load/synthetic/config.py
+index b6365fe..48d222e 100644
+--- a/src/microgrid/community_load/synthetic/config.py
++++ b/src/microgrid/community_load/synthetic/config.py
+@@ -18,7 +18,7 @@ from microgrid.community_load.synthetic.attribute_filters import (
+     check_attribute_filter_raw,
+     parse_attribute_filters,
+ )
+-from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS
++from microgrid.community_load.synthetic.end_uses import COLUMN_GROUPS_BY_SOURCE, END_USE_GROUPS
+ from microgrid.community_load.synthetic.strict_yaml import load_yaml_strict
+ 
+ # ---------------------------------------------------------------------------
+@@ -608,8 +608,9 @@ def _remove_group(group: object) -> str:
+ def _end_use_group_error(group: object) -> str | None:
+     if group in END_USE_GROUPS:
+         return None
+-    if group in END_USE_COLUMN_GROUPS:  # an end-use name where a group name belongs
+-        owner = END_USE_COLUMN_GROUPS[str(group)]
++    known = {use: g for table in COLUMN_GROUPS_BY_SOURCE.values() for use, g in table.items()}
++    if group in known:  # an end-use name where a group name belongs
++        owner = known[str(group)]
+         suffix = f" (it is part of `{owner}`; use that)" if owner else " (an end use that is never scaled; remove it)"
+     else:
+         hint = difflib.get_close_matches(str(group), END_USE_GROUPS, n=1)
+diff --git a/src/microgrid/community_load/synthetic/end_uses.py b/src/microgrid/community_load/synthetic/end_uses.py
+index 0cf3e4f..d28c6c8 100644
+--- a/src/microgrid/community_load/synthetic/end_uses.py
++++ b/src/microgrid/community_load/synthetic/end_uses.py
+@@ -1,10 +1,17 @@
+ """Which electric end-use columns the end-use factors scale, and in which group (methodology section 4).
+ 
+-Only ``out.electricity.<end_use>.energy_consumption..kwh`` columns count as end uses: never fuels, totals, net, pv,
+-purchased, intensities, savings or monthly columns. ``END_USE_COLUMN_GROUPS`` states, for every end-use name we know,
+-the factor group it belongs to, or None when it is deliberately left unscaled. A name that is not in the table is
+-left unscaled too, and named in the results (``results.end_use_factors.unrecognised_end_uses``): the engine does not
+-guess a group from part of a name. No imports from the rest of the package (``config`` uses this module).
++Homes (ResStock) and commercial buildings (ComStock) each have their own table and their own column spelling, because
++the two products name their columns differently and one name may mean different things in them:
++
++* ResStock: ``out.electricity.<end_use>.energy_consumption..kwh`` and ``END_USE_COLUMN_GROUPS``
++* ComStock: ``out.electricity.<end_use>.energy_consumption`` (no unit in the name) and
++  ``COMMERCIAL_END_USE_COLUMN_GROUPS``
++
++Only those columns count as end uses: never fuels, district energy, totals, net, pv, purchased, intensities, savings or
++monthly columns. A table states, for every end-use name we know, the factor group it belongs to, or None when it is
++deliberately left unscaled. A name that is not in the table of its product is left unscaled too, and named in the
++results (``results.end_use_factors.unrecognised_end_uses``): the engine does not guess a group from part of a name.
++No imports from the rest of the package (``config`` uses this module).
+ """
+ 
+ from __future__ import annotations
+@@ -50,11 +57,48 @@ END_USE_COLUMN_GROUPS: dict[str, str | None] = {
+     "water_heater": "hot_water",
+ }
+ 
+-_ELECTRIC_USE = re.compile(r"out\.electricity\.([a-z0-9_]+)\.energy_consumption\.\.kwh")
++#: The 11 electric end uses of the real ComStock 2025 Release 3 files (DC; read 2026-12-30). ``hvac`` is NREL's own HVAC
++#: group (release data dictionary, ``calc.enduse_group.electricity.hvac``). To move an end use, change its line here.
++COMMERCIAL_END_USE_COLUMN_GROUPS: dict[str, str | None] = {
++    "exterior_lighting": "lighting",
++    "interior_lighting": "lighting",
++    "interior_equipment": "plug_loads",  # debatable: also kitchen, laundry, medical, IT and other process equipment
++    "cooling": "hvac",
++    "fans": "hvac",  # debatable: ventilation fans run whether or not there is heating or cooling
++    "heat_recovery": "hvac",
++    "heat_rejection": "hvac",
++    "heating": "hvac",
++    "humidification": "hvac",  # in NREL's HVAC group, but the files read have no such column
++    "pumps": "hvac",  # debatable: NREL also counts service hot water pumps, which this column may include
++    "water_systems": "hot_water",
++    "refrigeration": None,  # debatable: large in grocery stores, but it fits none of the four groups
++}
++
++COLUMN_GROUPS_BY_SOURCE: dict[str, dict[str, str | None]] = {
++    "resstock": END_USE_COLUMN_GROUPS,
++    "comstock": COMMERCIAL_END_USE_COLUMN_GROUPS,
++}
++
++#: How each product spells an electric end-use column (kWh per interval in both), for messages.
++COLUMN_SPELLING = {
++    "resstock": "out.electricity.<end_use>.energy_consumption..kwh",
++    "comstock": "out.electricity.<end_use>.energy_consumption",
++}
++_ELECTRIC_USE = {
++    source: re.compile(re.escape(spelling).replace("<end_use>", "([a-z0-9_]+)"))
++    for source, spelling in COLUMN_SPELLING.items()
++}
++_ANY_SPELLING = re.compile(r"out\.electricity\.([a-z0-9_]+)\.energy_consumption(\.\..+)?")
+ _NOT_END_USES = frozenset({"total", "net", "pv", "purchased"})
+ 
+ 
+-def end_use_of(column: str) -> str | None:
+-    """The end-use name of an electric end-use column, or None for any other column."""
+-    m = _ELECTRIC_USE.fullmatch(column)
++def end_use_of(column: str, source: str = "resstock") -> str | None:
++    """The end-use name of an electric end-use column in a file of ``source``, or None for any other column."""
++    m = _ELECTRIC_USE[source].fullmatch(column)
+     return m.group(1) if m and m.group(1) not in _NOT_END_USES else None
++
++
++def is_misspelt_end_use(column: str, source: str) -> bool:
++    """True for an electric end-use column with a unit suffix ``source`` does not use (or without the one it does)."""
++    m = _ANY_SPELLING.fullmatch(column)
++    return m is not None and m.group(1) not in _NOT_END_USES and end_use_of(column, source) is None
+diff --git a/src/microgrid/community_load/synthetic/ensemble.py b/src/microgrid/community_load/synthetic/ensemble.py
+index a25ada9..d1eb969 100644
+--- a/src/microgrid/community_load/synthetic/ensemble.py
++++ b/src/microgrid/community_load/synthetic/ensemble.py
+@@ -32,9 +32,10 @@ from microgrid.community_load.synthetic._types import (
+     NeighborhoodResult,
+     PerturbedProfile,
+ )
+-from microgrid.community_load.synthetic.composition import home_presence, sample_buildings, sample_composition
++from microgrid.community_load.synthetic.composition import sample_buildings, sample_composition, scalable_presence
+ from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig, check_runnable
+ from microgrid.community_load.synthetic.convergence import ConvergenceCheck, ConvergenceTracker
++from microgrid.community_load.synthetic.end_uses import COLUMN_SPELLING
+ from microgrid.community_load.synthetic.loader import load_and_scale_profile, load_end_use_change
+ from microgrid.community_load.synthetic.multifamily import check_donor_columns
+ from microgrid.community_load.synthetic.results import ENERGY_RTOL
+@@ -89,17 +90,15 @@ def _scale_end_uses(
+     """Apply this building's end-use factors and note in its log what was, and was not, scaled.
+ 
+     A sampled multifamily building is skipped: it is a sum of distinct real apartments, which already differ from
+-    each other. A commercial building is never scaled, whatever its columns are called; its file is not examined. A
+-    home file without any electric end-use column is refused.
++    each other. Homes and commercial buildings are scaled alike, each with its own column table (``end_uses``). A file
++    without any electric end-use column is refused.
+     """
+-    if sel.source == "comstock":
+-        return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_COMMERCIAL})
+     if sel.donor_ids:
+         return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_SAMPLED})
+     found = load_end_use_change(sel, data_dirs, cfg, factors, building_type=_building_type(sel, pool))
+     if not found.has_end_uses:
+         raise ValueError(
+-            f"{found.path}: no electric end-use column (out.electricity.<end_use>.energy_consumption..kwh), only "
++            f"{found.path}: no electric end-use column ({COLUMN_SPELLING[sel.source]}), only "
+             "totals; perturbation.end_use_factors cannot be applied. Remove end_use_factors or use the full file"
+         )
+     log: dict = {}
+@@ -425,10 +424,11 @@ def run_ensemble(
+     check_runnable(cfg)
+     if cfg.multifamily.mode == "sampled":
+         check_donor_columns(pool.resstock_chars, cfg.multifamily)  # before any run, not at the first building
+-    home_possible = home_certain = False
++    scalable: frozenset[str] = frozenset()  # products of which a variation can, and must, contain a scalable building
++    always: frozenset[str] = frozenset()
+     if perturbation.active_end_use_groups(cfg.perturbation):
+-        home_possible, home_certain = home_presence(cfg, pool)
+-        perturbation.check_can_be_scaled(cfg.perturbation, home_possible)
++        scalable, always = scalable_presence(cfg, pool)
++        perturbation.check_can_be_scaled(cfg.perturbation, bool(scalable))
+     # Random seeds unless the config fixes them; always recorded in the result so the run can be replayed.
+     used = seed_triple(resolve_seeds(cfg.rng))
+     root_rng = make_rng_bundle(*used)
+@@ -449,12 +449,12 @@ def run_ensemble(
+         result = _run_single(i, pool, cfg, run_rng, data_dirs)
+         all_runs.append(result)
+         n_attempted += 1
+-        if i == 0 and (missing := perturbation.groups_not_found(cfg.perturbation, result.perturbation_logs)):
+-            if home_certain:  # decided from the config, not from this draw
+-                perturbation.refuse_groups(missing, "after the first variation, no home in it")
++        if i == 0 and (missing := perturbation.groups_not_found(cfg.perturbation, [result], scalable)):
++            if scalable <= always:  # decided from the config, not from this draw
++                perturbation.refuse_groups(missing, "after the first variation, no building in it")
+             logger.warning(
+-                "perturbation.end_use_factors: no home in the first variation has a column for %s; if none has by the "
+-                "last variation the run will be refused",
++                "perturbation.end_use_factors: no building in the first variation has a column for %s; if none has by "
++                "the last variation the run will be refused",
+                 ", ".join(missing),
+             )
+ 
+@@ -496,10 +496,9 @@ def run_ensemble(
+                     )
+                     break
+ 
+-    # Over every variation tried: a group is refused when homes were examined and none had a column for it.
+-    all_logs = [log for r in all_runs for log in r.perturbation_logs]
+-    if missing := perturbation.groups_not_found(cfg.perturbation, all_logs):
+-        perturbation.refuse_groups(missing, "no home in the run")
++    # Over every variation tried: a group is refused when buildings were examined and none had a column for it.
++    if missing := perturbation.groups_not_found(cfg.perturbation, all_runs, scalable):
++        perturbation.refuse_groups(missing, "no building in the run")
+ 
+     if ens_cfg.mode == "fixed":
+         converged = None  # fixed mode never checks convergence: "not checked", not "converged"
+diff --git a/src/microgrid/community_load/synthetic/loader.py b/src/microgrid/community_load/synthetic/loader.py
+index d5e5f44..7758114 100644
+--- a/src/microgrid/community_load/synthetic/loader.py
++++ b/src/microgrid/community_load/synthetic/loader.py
+@@ -9,9 +9,10 @@ All disk access is concentrated here. Three read paths:
+   disk every time and NOT cached. It exists for callers that need other columns: today the temperature path
+   (``temperature._from_buildings`` reads ``timestamp`` and the declared temperature column only, and lists column
+   names from the schema via ``building_column_names`` when that column is missing) and tests.
+-* **End-use path** (``load_end_use_change``): only when ``perturbation.end_use_factors`` is on. Reads only the
+-  electric end-use columns of the configured groups (at most 12 of a real file's 192 columns) and keeps ONE array per
+-  group (the sum of its columns, float64, about 0.27 MB) in the same cache, under the same bound.
++* **End-use path** (``load_end_use_change``): only when ``perturbation.end_use_factors`` is on. Reads every
++  electric end-use column once (27 of a real ResStock file's 192 columns, 11 of a real ComStock file's 64) to check
++  that they add up to the total, and keeps only ONE array per configured group (the sum of its columns, float64,
++  about 0.27 MB) in the same cache, under the same bound.
+ 
+ Cache bound
+ -----------
+@@ -63,7 +64,13 @@ import pandas as pd
+ from microgrid.community_load.synthetic._types import BuildingId, BuildingSelection, PerturbedProfile
+ from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
+ from microgrid.community_load.synthetic.config import ScenarioConfig
+-from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS, end_use_of
++from microgrid.community_load.synthetic.end_uses import (
++    COLUMN_GROUPS_BY_SOURCE,
++    COLUMN_SPELLING,
++    END_USE_GROUPS,
++    end_use_of,
++    is_misspelt_end_use,
++)
+ 
+ # ResStock total electricity column name
+ RESSTOCK_KWH_COL = "out.electricity.total.energy_consumption..kwh"
+@@ -269,38 +276,74 @@ def _load_needed_columns(path: str, column: str) -> _Needed:
+ _ENTRY_OVERHEAD = 1024
+ 
+ 
+-def _load_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
++def _load_end_use_sums(path: str, source: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+     """Per-group end-use sums of one file, through the same bounded cache (one entry per file and set of groups)."""
+-    return _cached((path, f"end-use groups: {','.join(groups)}"), lambda: _read_end_use_sums(path, groups, building))
++    key = (path, f"{source} end-use groups: {','.join(groups)}")
++    return _cached(key, lambda: _read_end_use_sums(path, source, groups, building))
+ 
+ 
+-def _read_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
++def _read_end_use_sums(path: str, source: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
++    """Read ALL electric end uses once, to check them against the total; keep only the sums of ``groups``."""
+     import pyarrow.parquet as pq
+ 
+-    uses = [(c, use) for c in pq.read_schema(path).names if (use := end_use_of(c)) is not None]
+-    wanted = [(c, g) for c, use in uses if (g := END_USE_COLUMN_GROUPS.get(use)) in groups]
++    where = f"building {building} ({path})"
++    table = COLUMN_GROUPS_BY_SOURCE[source]
++    names = pq.read_schema(path).names
++    uses = [(c, use) for c in names if (use := end_use_of(c, source)) is not None]
++    if uses and (odd := [c for c in names if is_misspelt_end_use(c, source)]):
++        raise ValueError(
++            f"{where}: electric end-use columns mix spellings, so their units are in doubt: {', '.join(odd)} next to "
++            f"{COLUMN_SPELLING[source]} columns; end-use factors cannot be applied to it"
++        )
+     sums: dict[str, np.ndarray] = {}
+-    if wanted:
+-        df = _read_parquet(path, [c for c, _ in wanted])
+-        for column, group in wanted:
++    if uses:
++        df = _read_parquet(path, [c for c, _ in uses])
++        used = 0.0
++        for column, use in uses:
+             values = df[column].to_numpy(dtype="float64")
+-            if not (np.isfinite(values) & (values >= 0)).all():
++            group = table.get(use)
++            scaled = group in groups
++            if not np.isfinite(values).all() or (scaled and (values < 0).any()):
+                 raise ValueError(
+-                    f"building {building} ({path}): end-use column {column!r} has negative, missing or non-finite "
++                    f"{where}: end-use column {column!r} has {'negative, ' if scaled else ''}missing or non-finite "
+                     "values; end-use factors cannot be applied to it"
+                 )
+-            assert group is not None
+-            sums[group] = sums[group] + values if group in sums else values.copy()
++            used += float(values.sum())
++            if scaled:
++                assert group is not None
++                sums[group] = sums[group] + values if group in sums else values.copy()
++        _check_adds_up(used, _load_needed_columns(path, _get_electricity_col(source)), where)
+     for arr in sums.values():
+         arr.flags.writeable = False
+     return _EndUseSums(
+         sums=sums,
+         has_end_uses=bool(uses),
+-        unrecognised=tuple(use for _, use in uses if use not in END_USE_COLUMN_GROUPS),
++        unrecognised=tuple(use for _, use in uses if use not in table),
+         nbytes=_ENTRY_OVERHEAD + sum(int(a.nbytes) for a in sums.values()),
+     )
+ 
+ 
++#: Largest accepted difference between a file's electric end uses and its total, over the year. In the published
++#: annual figures of the DC and MD models it is at most 0.04% (ComStock, 3,501) and 0.08% (ResStock, 11,199).
++_ADDS_UP_RTOL = 1e-3
++
++
++def _check_adds_up(used: float, needed: _Needed, where: str) -> None:
++    """Refuse a file whose electric end uses (all of them, scaled or not) do not add up to its total over the year.
++
++    They are then not parts of it in the same unit (ComStock column names state none), or a use is missing. End uses
++    that are all zero pass: there is nothing to scale and nothing to judge a unit by.
++    """
++    total = float(needed.values.sum(dtype="float64"))
++    if used == 0 or abs(used - total) <= _ADDS_UP_RTOL * abs(total):
++        return
++    raise ValueError(
++        f"{where}: the electric end uses add up to {'more' if used > total else 'less'} than the electricity total "
++        f"over the year ({used:g} vs {total:g}), so they are not all its parts in the same unit; end-use factors "
++        "cannot be applied to it"
++    )
++
++
+ def _cached(key: tuple[str, str], read: Callable[[], _Entry]) -> _Entry:
+     """``read()`` through the bounded LRU cache. A key always maps to one entry type (see its two callers)."""
+     global _cache_bytes, _hits, _misses, _evictions
+@@ -519,16 +562,14 @@ def load_end_use_change(
+ 
+     Per interval: sum over groups of (factor - 1) x (sum of the group's electric end-use columns), which is the sum
+     of (scaled - original) over those columns, times the unit count exactly when ``load_and_scale_profile`` multiplied
+-    the total by it. Not defined for a sampled multifamily building (``donor_ids``) or a commercial one, which the
+-    engine never scales.
++    the total by it (never for a commercial building). The product's own column table applies (``end_uses``). Not
++    defined for a sampled multifamily building (``donor_ids``), which the engine never scales.
+     """
+     building = f"{selection.source}/{selection.bldg_id}"
+     if selection.donor_ids:
+         raise ValueError(f"building {building}: sampled multifamily is never scaled")
+-    if selection.source == "comstock":
+-        raise ValueError(f"building {building}: commercial buildings are never scaled")
+     path = str(_resolve_parquet_path(selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state))
+-    entry = _load_end_use_sums(path, tuple(g for g in END_USE_GROUPS if g in factors), building)
++    entry = _load_end_use_sums(path, selection.source, tuple(g for g in END_USE_GROUPS if g in factors), building)
+     change: pd.Series | None = None
+     if entry.sums:
+         index = _load_needed_columns(path, _get_electricity_col(selection.source)).index()
+diff --git a/src/microgrid/community_load/synthetic/perturbation.py b/src/microgrid/community_load/synthetic/perturbation.py
+index 02529c6..d158517 100644
+--- a/src/microgrid/community_load/synthetic/perturbation.py
++++ b/src/microgrid/community_load/synthetic/perturbation.py
+@@ -19,20 +19,18 @@ Keys of a building's perturbation log (``NeighborhoodResult.perturbation_logs``)
+ from __future__ import annotations
+ 
+ import math
+-from collections.abc import Sequence
++from collections.abc import Sequence, Set
+ from dataclasses import replace
+-from typing import Any
+ 
+ import numpy as np
+ import pandas as pd
+ 
+-from microgrid.community_load.synthetic._types import PerturbedProfile
++from microgrid.community_load.synthetic._types import NeighborhoodResult, PerturbedProfile
+ from microgrid.community_load.synthetic.config import PerturbationConfig
+-from microgrid.community_load.synthetic.end_uses import END_USE_GROUPS
++from microgrid.community_load.synthetic.end_uses import COLUMN_SPELLING, END_USE_GROUPS
+ from microgrid.community_load.synthetic.loader import hourly_sum
+ 
+ SKIP_SAMPLED = "sampled_multifamily"
+-SKIP_COMMERCIAL = "commercial_columns_not_supported"  # every commercial building, whatever its columns are called
+ SKIP_NO_GROUP = "no_column_for_any_configured_group"
+ 
+ 
+@@ -75,35 +73,37 @@ def add_end_use_change(profile: PerturbedProfile, change: pd.Series) -> Perturbe
+     )
+ 
+ 
+-def check_can_be_scaled(cfg: PerturbationConfig, home_possible: bool) -> None:
++def check_can_be_scaled(cfg: PerturbationConfig, any_scalable: bool) -> None:
+     """Before the first variation: refuse factors that no building of this scenario could ever receive."""
+-    if active_end_use_groups(cfg) and not home_possible:
++    if active_end_use_groups(cfg) and not any_scalable:
+         raise ValueError(
+-            "perturbation.end_use_factors: no building category of this scenario can be scaled: commercial (ComStock) "
+-            "buildings and sampled multifamily buildings never are, and no other category can have a building. "
+-            "Remove end_use_factors, or add homes"
++            "perturbation.end_use_factors: no building category of this scenario can be scaled: sampled "
++            "multifamily buildings never are, and no other category can have a building. Remove end_use_factors, use "
++            "multifamily.mode 'copy', or add other homes or commercial buildings"
+         )
+ 
+ 
+-def groups_not_found(cfg: PerturbationConfig, logs: Sequence[dict[str, Any]]) -> list[str]:
+-    """Configured groups that no home in ``logs`` has a column for; empty when that cannot be told.
++def groups_not_found(cfg: PerturbationConfig, runs: Sequence[NeighborhoodResult], scalable: Set[str]) -> list[str]:
++    """Configured groups that no building in ``runs`` has a column for; empty when that cannot be told.
+ 
+-    It cannot be told when no home was examined, or when a sampled multifamily building is present: those are skipped
+-    by design and their files are not examined.
++    ``scalable``: the products ("resstock", "comstock") of which a scalable building can be drawn. Files of one product
++    have the same columns, the two products do not, so it cannot be told while one of these products has not been
++    drawn at all. Nor when a sampled multifamily building is present: its files are not examined.
+     """
+-    skips = [log.get("end_use_factors_skipped") for log in logs]
+-    if SKIP_SAMPLED in skips or all(s == SKIP_COMMERCIAL for s in skips):
++    logs = [log for r in runs for log in r.perturbation_logs]
++    drawn = {s.source for r in runs for s in r.selections}
++    if any(log.get("end_use_factors_skipped") == SKIP_SAMPLED for log in logs) or not logs or not scalable <= drawn:
+         return []
+     found = {g for log in logs for g in log.get("end_use_factors", {})}
+     return [g for g in active_end_use_groups(cfg) if g not in found]
+ 
+ 
+ def refuse_groups(groups: list[str], where: str) -> None:
+-    """Raise for configured groups no home has a column for (they would do nothing, silently)."""
++    """Raise for configured groups no building has a column for (they would do nothing, silently)."""
+     raise ValueError(
+         f"perturbation.end_use_factors: {where} has an electric end-use column for "
+         f"{', '.join(groups)}, so the setting would do nothing. Remove the group(s), or use files with "
+-        "out.electricity.<end_use>.energy_consumption..kwh columns"
++        f"{COLUMN_SPELLING['resstock']} (homes) or {COLUMN_SPELLING['comstock']} (commercial) columns"
+     )
+ 
+ 
+diff --git a/src/microgrid/community_load/synthetic/results.py b/src/microgrid/community_load/synthetic/results.py
+index f664ef7..4ff2aa1 100644
+--- a/src/microgrid/community_load/synthetic/results.py
++++ b/src/microgrid/community_load/synthetic/results.py
+@@ -244,10 +244,10 @@ def _end_use_note(cfg: PerturbationConfig, groups: list[str]) -> str:
+         "Each scaled building's electric end-use columns were multiplied by one random factor per group, constant over "
+         "the year, drawn per building and variation from a lognormal distribution with median 1. The mean multiplier "
+         f"is exp(sigma^2 / 2): {means}; so average energy rises. The building's total moved by exactly the change. The "
+-        "sigmas are assumptions, so the spread is a sensitivity assumption, not calibrated uncertainty. Commercial "
+-        "buildings are not scaled; one factor covers all units of a copied multifamily building. Counts are over all "
+-        "accepted variations, so a building drawn twice counts twice; a building whose columns are zero for a group "
+-        "counts as scaled."
++        "sigmas are assumptions, so the spread is a sensitivity assumption, not calibrated uncertainty. The "
++        "same sigmas apply to homes and commercial buildings; one factor covers all units of a copied multifamily "
++        "building. Counts are over all accepted variations, so a building drawn twice counts twice; a building whose "
++        "columns are zero for a group counts as scaled."
+     )
+ 
+ 
+-- 
+2.43.0
+
