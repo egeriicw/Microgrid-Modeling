@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 import scripts.check_nrel_profiles as script
-from microgrid.datasets.oedi import LOCAL_FOLDER, select
+from microgrid.datasets.manifest import MANIFEST_NAME, build_manifest, read_manifest, write_manifest
+from microgrid.datasets.oedi import DICTIONARY_FILES, LOCAL_FOLDER, StatePlan, _with_plan, select, state_folder
 from microgrid.mapping import load_profile, shipped
 from tests.mapping.test_shipped_profiles import COMSTOCK, EXPECTED, KWH, PRODUCTS, RESSTOCK, table
 
@@ -32,6 +34,11 @@ PTAC = {"in.hvac_system_type": "PTAC with gas boiler", "in.hvac_heat_type": "Boi
 }
 
 
+def record(root):
+    """Write the manifest anew, as if the files had just been downloaded."""
+    write_manifest(build_manifest(root), root / MANIFEST_NAME, root=root)
+
+
 def write(root, product, release, tables, extra=""):
     """``tables``: path below state=MD -> table. The dictionary lists what the profile covers, and ``extra`` lines."""
     layout = select(product, release, "amy2018", "MD").layout
@@ -45,7 +52,10 @@ def write(root, product, release, tables, extra=""):
     for rule in shipped.load_shipped_profile(name).rules:
         for values in EXPECTED.get((name, rule.concept), {}).values():
             lines += [f"{rule.inputs[-1]}\t{v}\tx" for v in values.split("|")]
+    for other in DICTIONARY_FILES:
+        (folder / other).write_text("x")
     (folder / "enumeration_dictionary.tsv").write_text("\n".join(lines) + extra)
+    record(root)
 
 
 def write_homes(root, *rows, extra=""):
@@ -64,9 +74,11 @@ def write_shops(root, *rows):
 
 @pytest.fixture
 def root(tmp_path):
-    write_homes(tmp_path, *HOMES)
-    write_shops(tmp_path, {}, PTAC, {"in.number_stories": "over_25"})
-    return tmp_path
+    folder = tmp_path / "root"
+    folder.mkdir()
+    write_homes(folder, *HOMES)
+    write_shops(folder, {}, PTAC, {"in.number_stories": "over_25"})
+    return folder
 
 
 @pytest.fixture
@@ -115,8 +127,142 @@ def test_a_clean_state_passes(run):
 
 
 def test_no_files_is_an_error(run):
-    with pytest.raises(SystemExit, match="VA"):
+    with pytest.raises(SystemExit, match="VA.*; run the download first"):
         run("VA")
+
+
+def test_the_data_root_can_come_from_the_environment(root, monkeypatch, capsys):
+    monkeypatch.setenv("MICROGRID_DATA_DIR", str(root))
+    assert script.main(["--state", "MD"]) == 0
+    monkeypatch.setenv("MICROGRID_DATA_DIR", str(root / "elsewhere"))
+    assert script.main(["--state", "MD", "--data-root", str(root)]) == 0  # the option goes before the variable
+
+
+def test_without_a_data_root_the_error_names_both_ways_to_give_it(monkeypatch, capsys):
+    monkeypatch.delenv("MICROGRID_DATA_DIR", raising=False)
+    with pytest.raises(SystemExit) as stop:
+        script.main(["--state", "MD"])
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "--data-root" in err and "MICROGRID_DATA_DIR" in err
+
+
+# --- the files are what was downloaded ------------------------------------------------------------------------------------
+
+
+def edited_table(root, change):
+    path = next(root.rglob("MD_upgrade0.parquet"))
+    change(pd.read_parquet(path)).to_parquet(path)
+
+
+def plan_shops(root, *, complete=True, more=()):
+    sel = select("comstock", "2025_release_3", "amy2018", "MD")
+    manifest = read_manifest(root / MANIFEST_NAME)
+    files = (*(f for f in manifest.files if f.startswith(state_folder(sel))), *more)
+    write_manifest(_with_plan(manifest, sel, StatePlan(files, complete)), root / MANIFEST_NAME, root=root)
+
+
+def test_weights_that_were_changed_are_a_failure(root, run):
+    """Nothing in the table itself shows it: every weight times 1.3 is a sound table."""
+    edited_table(root, lambda df: df.assign(weight=df["weight"] * 1.3))
+    failed = failures(run)
+    assert "resstock" in failed and "changed since download: oedi/" in failed and "download again" in failed
+    record(root)  # with a manifest that knows only the changed table, nothing can tell
+    assert run()[0] == 0
+
+
+def test_a_few_bytes_overwritten_are_a_failure(root, run):
+    path = next(root.rglob("MD_upgrade0.parquet"))
+    data = bytearray(path.read_bytes())
+    data[200:208] = b"\0" * 8
+    path.write_bytes(data)
+    assert "changed since download" in failures(run)
+
+
+def test_a_missing_county_file_is_a_failure(root, run):
+    next(root.rglob("*G2400320_upgrade0.parquet")).unlink()
+    assert "missing: oedi/" in failures(run)
+
+
+def test_a_county_file_that_never_arrived_is_a_failure(root, run):
+    plan_shops(root, complete=False, more=("oedi/2025/x/county=G2400990/MD_G2400990_upgrade0.parquet",))
+    failed = failures(run)
+    assert "missing: oedi/2025/x" in failed and "not complete" in failed
+
+
+def test_a_download_under_way_or_cut_off_is_a_failure(root, run):
+    table = next(root.rglob("*G2400320_upgrade0.parquet"))
+    table.with_name(f".{table.name}.{'0' * 32}.part").write_bytes(b"half")
+    assert "under way or cut off" in failures(run)
+
+
+def test_a_table_that_is_not_part_of_the_download_is_a_failure(root, run):
+    plan_shops(root)
+    assert run()[0] == 0
+    table = next(root.rglob("*G2400320_upgrade0.parquet"))
+    other = table.parents[1] / "county=G2400990" / "MD_G2400990_upgrade0.parquet"
+    other.parent.mkdir()
+    other.write_bytes(table.read_bytes())
+    assert "not in the manifest: oedi/" in failures(run)
+
+
+def test_a_table_of_an_older_download_is_a_failure(root, run):
+    plan_shops(root)
+    sel = select("comstock", "2025_release_3", "amy2018", "MD")
+    manifest = read_manifest(root / MANIFEST_NAME)
+    files = [f for f in manifest.files if f.startswith(state_folder(sel))]
+    changed = _with_plan(manifest, sel, StatePlan(tuple(files[1:]), True))
+    write_manifest(changed, root / MANIFEST_NAME, root=root)
+    assert f"not part of the recorded download: {files[0]}" in failures(run)
+
+
+@pytest.mark.parametrize(("place", "what"), [("elsewhere", "links"), ("../elsewhere", "outside the data root")])
+def test_a_folder_that_is_a_link_is_a_failure(root, run, place, what):
+    folder = next(root.rglob("county=G2400320"))
+    away = root / place
+    folder.rename(away)
+    folder.symlink_to(away)
+    assert what in failures(run)
+
+
+@pytest.mark.parametrize("damage", [lambda p: p.unlink(), lambda p: p.write_text("{")])
+def test_without_a_usable_manifest_nothing_is_accepted(root, run, damage):
+    damage(root / MANIFEST_NAME)
+    failed = failures(run)
+    assert "manifest" in failed and "download" in failed
+
+
+def test_a_table_that_cannot_be_read_gives_one_line_per_product(root, run):
+    next(root.rglob("MD_upgrade0.parquet")).write_bytes(b"cut off")
+    record(root)
+    code, failed, out = run()
+    assert (code, len(failed)) == (1, 1) and "resstock" in failed[0]
+    assert "3 rows in, 3 rows out" in out  # the other product is still checked
+
+
+def test_a_value_the_profile_does_not_know_gives_a_line(root, run):
+    write_homes(root, HOME | {"in.tenure": "Squatter"})
+    code, failed, out = run()
+    assert (code, len(failed)) == (1, 1) and "Squatter" in out
+
+
+@pytest.mark.parametrize("state", ["Maryland", "M1"])
+def test_a_wrong_state_code_is_a_usage_error(root, state, capsys):
+    with pytest.raises(SystemExit) as stop:
+        script.main(["--data-root", str(root), "--state", state])
+    assert stop.value.code == 2 and "two-letter" in capsys.readouterr().err
+
+
+def test_the_output_says_what_is_not_checked(root, run):
+    out = run()[2]
+    assert "Not checked:" in out and "NREL has changed" in out
+    assert "does not say which files the state consists of" in out  # no record of the download in this manifest
+    sel = select("resstock", "2025_release_1", "amy2018", "MD")
+    manifest = read_manifest(root / MANIFEST_NAME)
+    files = tuple(f for f in manifest.files if f.startswith(state_folder(sel)))
+    write_manifest(_with_plan(manifest, sel, StatePlan(files, True)), root / MANIFEST_NAME, root=root)
+    plan_shops(root)
+    assert "does not say which files" not in run()[2]
 
 
 # --- energy -------------------------------------------------------------------------------------------------------------
@@ -208,6 +354,7 @@ def test_shared_systems_are_known_to_be_left_out(root, run):
 def test_a_category_field_the_dictionary_does_not_have_is_a_failure(root, run):
     path = next(root.rglob("resstock*/enumeration_dictionary.tsv"))
     path.write_text("\n".join(line for line in path.read_text().splitlines() if "in.tenure" not in line))
+    record(root)
     assert "tenure" in failures(run)
 
 

@@ -21,7 +21,7 @@ _TOP_KEYS = ("version", "concepts", "families")
 _CONCEPT_REQUIRED = ("key", "label", "dtype", "unit")
 _LIMITS = ("minimum", "maximum")
 _CONCEPT_OPTIONAL = ("allowed_values", "definitions", "description", "links", "basis", *_LIMITS)
-_FAMILY_REQUIRED = ("key", "label", "dtype", "unit", "source_units", "fuels", "end_uses", "members")
+_FAMILY_REQUIRED = ("key", "label", "dtype", "unit", "fuels", "end_uses", "members")
 _FAMILY_OPTIONAL = ("description", "basis", *_LIMITS)
 _PRODUCTS = ("resstock", "comstock")
 _LINK_KEYS = (*_PRODUCTS, "bedes")
@@ -236,23 +236,66 @@ def _parse_terms(raw: Any, where: str) -> tuple[tuple[str, str], ...]:
     return tuple(terms)
 
 
-def _parse_family(raw: Any, i: int) -> ConceptFamily:
+def _counterpart(raw: Any, where: str, earlier: Iterable[ConceptFamily]) -> ConceptFamily:
+    families = {f.key: f for f in earlier}
+    if not isinstance(raw, str) or raw not in families:
+        raise OntologyError(
+            f"{where}: counterpart must be a family listed before this one ({list(families)}), got {raw!r}"
+        )
+    return families[raw]
+
+
+def _with_counterparts(
+    family: str, members: list[Concept], minus: dict[str, tuple[str, ...]], counterpart: ConceptFamily
+) -> list[Concept]:
+    """The members with their link to the counterpart, or what they are the rest of, and the products that have them."""
+    same = {c.key.removeprefix(f"{counterpart.key}."): c for c in counterpart.members}
+    own = {c.key for c in members}
+    out = []
+    for c in members:
+        name = c.key.removeprefix(f"{family}.")
+        fuel, _, use = name.partition(".")
+        if (name in same) == (c.key in minus):
+            what = f"means the same as {same[name].key}, so" if name in same else f"is not in {counterpart.key}, so"
+            raise OntologyError(f"{c.key}: {what} total_minus must {'not ' * (name in same)}be given")
+        if name in same:
+            out.append(replace(c, counterpart=same[name].key, basis=same[name].basis))
+            continue
+        parts = ["total", *minus[c.key]]
+        wrong = [u for u in parts if f"{family}.{fuel}.{u}" not in own or f"{fuel}.{u}" not in same]
+        if wrong or "total" in minus[c.key] or len(parts) == 1:
+            raise OntologyError(
+                f"{c.key}: total_minus must list end uses of {fuel} in this family that {counterpart.key} has too, "
+                f"other than total, got {list(minus[c.key])}{f'; not known: {wrong}' if wrong else ''}"
+            )
+        having = [dict(same[f"{fuel}.{u}"].basis) for u in parts]
+        basis = tuple((p, b) for p, b in having[0].items() if all(p in h for h in having))
+        out.append(replace(c, basis=basis, total_minus=tuple(f"{family}.{fuel}.{u}" for u in minus[c.key])))
+    return out
+
+
+def _parse_family(raw: Any, i: int, earlier: Iterable[ConceptFamily] = ()) -> ConceptFamily:
+    """A family is linked to source fields, or to a ``counterpart``: a family before it that means the same."""
     where = _where(raw, f"families[{i}]")
-    doc = _mapping(raw, where, _FAMILY_REQUIRED, _FAMILY_OPTIONAL)
+    linked_by = "counterpart" if isinstance(raw, dict) and "counterpart" in raw else "source_units"
+    doc = _mapping(raw, where, (*_FAMILY_REQUIRED, linked_by), _FAMILY_OPTIONAL)
     key = _key(doc["key"], where)
     label = _text(doc["label"], f"{where}: label")
     dtype = _dtype(doc["dtype"], where, ("number", "integer"))
     unit = _unit(doc["unit"], where)
-    source_units = _mapping(doc["source_units"], f"{where}: source_units", (), _PRODUCTS)
+    counterpart = _counterpart(doc["counterpart"], where, earlier) if "counterpart" in doc else None
+    source_units = _mapping(doc.get("source_units", {}), f"{where}: source_units", (), _PRODUCTS)
     fuels = _parse_terms(doc["fuels"], f"{where}: fuels")
     end_uses = _parse_terms(doc["end_uses"], f"{where}: end_uses")
 
     limits = _limits(doc, where, dtype)
     members = []
+    minus: dict[str, tuple[str, ...]] = {}
+    member_keys = ("links" if counterpart is None else "total_minus", "description", *_LIMITS)
     used: dict[str, set[str]] = {"fuel": set(), "end_use": set()}
     for n, item in enumerate(_list(doc["members"], f"{where}: members")):
         at = f"{where}: members[{n}]"
-        m = _mapping(item, at, ("fuel", "end_use"), ("links", "description", *_LIMITS))
+        m = _mapping(item, at, ("fuel", "end_use"), member_keys)
         labels = []
         for part, terms in (("fuel", dict(fuels)), ("end_use", dict(end_uses))):
             name = _text(m[part], f"{at}: {part}")
@@ -261,6 +304,8 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
             used[part].add(name)
             labels.append(terms[name])
         member_key = f"{key}.{m['fuel']}.{m['end_use']}"
+        if "total_minus" in m:
+            minus[member_key] = _texts(m["total_minus"], f"{at}: total_minus")
         members.append(
             Concept(
                 key=member_key,
@@ -289,7 +334,13 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
     no_unit = [p for p in linked if p not in source_units]
     if no_unit:
         raise OntologyError(f"{where}: source_units is missing for linked product(s) {no_unit}")
+    if counterpart is not None:
+        members = _with_counterparts(key, members, minus, counterpart)
+        linked = [p for p in _PRODUCTS if any(p in dict(c.basis) for c in members)]
     basis = _basis(doc.get("basis", {}), where, linked)
+    if counterpart is not None and dict(basis).items() - dict(counterpart.basis).items():
+        raise OntologyError(f"{where}: basis {dict(basis)} is not that of {counterpart.key}, {dict(counterpart.basis)}")
+    products = {c.key: _linked(c.links) if counterpart is None else list(dict(c.basis)) for c in members}
 
     return ConceptFamily(
         key=key,
@@ -299,9 +350,10 @@ def _parse_family(raw: Any, i: int) -> ConceptFamily:
         source_units=tuple((p, _text(u, f"{where}: source_units.{p}")) for p, u in source_units.items()),
         fuels=fuels,
         end_uses=end_uses,
-        members=tuple(replace(c, basis=tuple((p, b) for p, b in basis if p in _linked(c.links))) for c in members),
+        members=tuple(replace(c, basis=tuple((p, b) for p, b in basis if p in products[c.key])) for c in members),
         description=_description(doc, where),
         basis=basis,
+        counterpart=counterpart.key if counterpart else None,
     )
 
 
@@ -313,7 +365,9 @@ def parse_ontology(doc: Any) -> Ontology:
     concepts = tuple(_parse_concept(c, i) for i, c in enumerate(_list(raw["concepts"], "ontology: concepts")))
     if not concepts:
         raise OntologyError("ontology: concepts must not be empty")
-    families = tuple(_parse_family(f, i) for i, f in enumerate(_list(raw["families"], "ontology: families")))
+    families: tuple[ConceptFamily, ...] = ()
+    for i, f in enumerate(_list(raw["families"], "ontology: families")):
+        families += (_parse_family(f, i, families),)
     _no_duplicates(tuple(c.key for c in concepts) + tuple(f.key for f in families), "ontology: concept keys")
     return Ontology(ONTOLOGY_VERSION, concepts, families)
 

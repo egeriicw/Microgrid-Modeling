@@ -1,0 +1,17 @@
+## A. one building's peak, against its true peak: typical error, and typical signed error
+resstock (1134, 8760) annual check 1.000000099192539
+resstock all details: (i) drawn as it is 43% (-0%) | (ii) drawn, scaled to the expected annual figure 42% (+5%) | (iii) average of candidates 50% (-48%) | middle of the candidates' peaks 33% (+2%)
+resstock parcel record: (i) drawn as it is 53% (-1%) | (ii) drawn, scaled to the expected annual figure 49% (+7%) | (iii) average of candidates 56% (-54%) | middle of the candidates' peaks 40% (-0%)
+comstock (1662, 8760) annual check 1.0000001023296325
+comstock all details: (i) drawn as it is 25% (+3%) | (ii) drawn, scaled to the expected annual figure 24% (+7%) | (iii) average of candidates 19% (-4%) | middle of the candidates' peaks 19% (+4%)
+comstock parcel record: (i) drawn as it is 34% (-1%) | (ii) drawn, scaled to the expected annual figure 31% (+3%) | (iii) average of candidates 26% (-17%) | middle of the candidates' peaks 26% (-2%)
+
+## B. apartment buildings of 50 homes (DC, 5 or more homes, parcel record): peak and annual energy against 50 homes each drawn from the building's candidates. Median (5th to 95th)
+apartment models 605
+1 x 50 homes | PEAK (a) one model 1.93 (0.65 to 5.98); (a) middle of repeats 1.98 (1.11 to 3.07); (b) mixed shape, drawn annual 0.85 (0.45 to 1.65); (c) mixed shape and annual 0.92 (0.72 to 1.15); (c) middle of repeats of 20 drawn 1.07 (0.80 to 1.40) | ANNUAL (a) one model 0.90 (0.55 to 1.65); (c) average of candidates 0.99 (0.91 to 1.09); one repeat of 20 drawn 0.98 (0.84 to 1.16)
+5 x 50 homes | PEAK (a) one model 1.71 (1.06 to 2.93); (a) middle of repeats 1.68 (1.43 to 1.99); (b) mixed shape, drawn annual 0.95 (0.69 to 1.31); (c) mixed shape and annual 0.98 (0.90 to 1.06); (c) middle of repeats of 20 drawn 1.03 (0.93 to 1.11) | ANNUAL (a) one model 0.97 (0.74 to 1.31); (c) average of candidates 1.00 (0.96 to 1.04); one repeat of 20 drawn 0.99 (0.91 to 1.08)
+20 x 50 homes | PEAK (a) one model 1.22 (0.92 to 1.56); (a) middle of repeats 1.21 (1.11 to 1.30); (b) mixed shape, drawn annual 1.00 (0.82 to 1.15); (c) mixed shape and annual 1.00 (0.96 to 1.03); (c) middle of repeats of 20 drawn 1.01 (0.97 to 1.06) | ANNUAL (a) one model 0.99 (0.82 to 1.14); (c) average of candidates 1.00 (0.98 to 1.03); one repeat of 20 drawn 1.00 (0.97 to 1.04)
+100 x 50 homes | PEAK (a) one model 1.06 (0.91 to 1.19); (a) middle of repeats 1.05 (1.02 to 1.09); (b) mixed shape, drawn annual 1.00 (0.93 to 1.07); (c) mixed shape and annual 1.00 (0.98 to 1.02); (c) middle of repeats of 20 drawn 1.00 (0.99 to 1.02) | ANNUAL (a) one model 1.00 (0.93 to 1.07); (c) average of candidates 1.00 (0.99 to 1.01); one repeat of 20 drawn 1.00 (0.98 to 1.02)
+
+## C. DC homes: lived-in models x vacancy factor against all models (stage 1), hour by hour
+lived-in homes scaled by 1.031 to the annual total of all homes (the same total the vacancy factor gives); annual equal by construction; single hours -3.5% to +2.4%, average size 1.3%, peak -0.3%

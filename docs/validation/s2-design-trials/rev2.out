@@ -1,0 +1,27 @@
+## LABELS. share close | electricity one building typical error by label: expected value (drawn) | gas, gas users, expected value | total of 100 within a label, expected value, picked by weight
+resstock DC (1134): close when all known 66% (score median/75th/90th 0.077/0.118/0.158) | close: elec 20 (28), gas 30, T100 2/5 | fair: elec 26 (34), gas 39, T100 4/8 | loose: elec 34 (43), gas 54, T100 4/11
+resstock Philadelphia (2416): close when all known 82% (score median/75th/90th 0.046/0.087/0.133) | close: elec 21 (30), gas 25, T100 2/5 | fair: elec 27 (36), gas 30, T100 3/9 | loose: elec 35 (44), gas 40, T100 4/9
+resstock Richmond (369): close when all known 40% (score median/75th/90th 0.124/0.182/0.226) | close: elec 17 (27), gas 27, T100 too few | fair: elec 26 (36), gas 48, T100 4/9 | loose: elec 37 (48), gas 62, T100 5/11
+resstock Alexandria (284): close when all known 23% (score median/75th/90th 0.131/0.182/0.237) | close: elec 20 (24), gas 40, T100 too few | fair: elec 26 (35), gas 43, T100 4/8 | loose: elec 33 (40), gas 53, T100 4/9
+resstock Cuyahoga (2223): close when all known 85% (score median/75th/90th 0.027/0.079/0.116) | close: elec 19 (26), gas 21, T100 2/5 | fair: elec 25 (32), gas 24, T100 3/9 | loose: elec 32 (41), gas 34, T100 4/12
+resstock Maryland (3000): close when all known 85% (score median/75th/90th 0.037/0.078/0.119) | close: elec 20 (28), gas 33, T100 2/5 | fair: elec 26 (34), gas 46, T100 3/8 | loose: elec 38 (47), gas 57, T100 5/11
+comstock DC (1662): close when all known 84% (score median/75th/90th 0.019/0.026/0.034) | close: elec 21 (27), gas 39, T100 4/10 | fair: elec 22 (28), gas 53, T100 5/11 | loose: elec 59 (73), gas 76, T100 13/30 | TWO LABELS, use and size known: elec 21 (28), gas 49, T100 4/11
+comstock Philadelphia (1753): close when all known 76% (score median/75th/90th 0.021/0.030/0.039) | close: elec 22 (30), gas 40, T100 6/14 | fair: elec 23 (30), gas 50, T100 7/17 | loose: elec 62 (76), gas 75, T100 16/44 | TWO LABELS, use and size known: elec 23 (30), gas 48, T100 6/15
+comstock Richmond (1410): close when all known 79% (score median/75th/90th 0.020/0.028/0.038) | close: elec 21 (28), gas 42, T100 5/12 | fair: elec 22 (29), gas 54, T100 5/14 | loose: elec 61 (74), gas 76, T100 17/38 | TWO LABELS, use and size known: elec 22 (28), gas 51, T100 5/13
+comstock Alexandria (1101): close when all known 74% (score median/75th/90th 0.019/0.031/0.042) | close: elec 23 (29), gas 40, T100 5/12 | fair: elec 23 (30), gas 49, T100 5/12 | loose: elec 57 (74), gas 76, T100 14/36 | TWO LABELS, use and size known: elec 23 (30), gas 46, T100 5/12
+comstock Cuyahoga (1655): close when all known 84% (score median/75th/90th 0.018/0.026/0.036) | close: elec 21 (26), gas 34, T100 5/12 | fair: elec 24 (32), gas 43, T100 5/12 | loose: elec 58 (74), gas 71, T100 15/39 | TWO LABELS, use and size known: elec 23 (30), gas 40, T100 5/12
+comstock Maryland (1839): close when all known 79% (score median/75th/90th 0.020/0.028/0.037) | close: elec 22 (28), gas 39, T100 4/10 | fair: elec 22 (30), gas 56, T100 5/11 | loose: elec 60 (74), gas 75, T100 13/35 | TWO LABELS, use and size known: elec 22 (29), gas 51, T100 5/12
+
+## RANGES. one building: 5th-95th holds truth / lowest-to-highest holds truth (electricity; gas users) | total of 100, full repeats (models resampled + draw): holds truth, half-width
+resstock DC all details: elec 82% / 92%; gas 79% / 91% | T100 88%, half-width 6.9%
+resstock DC parcel record: elec 83% / 91%; gas 89% / 94% | T100 88%, half-width 9.6%
+resstock Philadelphia all details: elec 82% / 91%; gas 83% / 91% | T100 87%, half-width 5.9%
+resstock Philadelphia parcel record: elec 83% / 92%; gas 90% / 96% | T100 88%, half-width 9.0%
+resstock Cuyahoga all details: elec 85% / 94%; gas 85% / 94% | T100 92%, half-width 5.8%
+resstock Cuyahoga parcel record: elec 86% / 94%; gas 91% / 96% | T100 94%, half-width 11.2%
+comstock DC all details: elec 82% / 91%; gas 81% / 92% | T100 92%, half-width 7.6%
+comstock DC parcel record: elec 82% / 91%; gas 85% / 92% | T100 92%, half-width 8.4%
+comstock Philadelphia all details: elec 81% / 92%; gas 81% / 92% | T100 80%, half-width 8.3%
+comstock Philadelphia parcel record: elec 80% / 91%; gas 83% / 91% | T100 84%, half-width 8.5%
+comstock Cuyahoga all details: elec 82% / 92%; gas 78% / 91% | T100 86%, half-width 7.0%
+comstock Cuyahoga parcel record: elec 77% / 91%; gas 82% / 92% | T100 77%, half-width 7.8%

@@ -35,6 +35,10 @@ In scope:
 Not in scope for stage 1: selecting buildings on a map, shapefile loading, neighborhood-scale answers, user
 calibration, upgrades, hourly profiles for the whole stock (see section 8), any web screen.
 
+> **Correction (2026-12-28):** hourly profiles were built in stage 1 after all (S1-8), one per modelled building, for DC
+> and four places: Philadelphia, Richmond, Alexandria and Cuyahoga County. They do not exist for other places. See
+> [`reference/hourly-profiles.md`](./reference/hourly-profiles.md).
+
 ## 3. Terms (one meaning each)
 
 | Term | Meaning |
@@ -80,9 +84,18 @@ to a modeled one:
 The category lists above are a starting proposal; the exact values are fixed when the NREL dictionaries are read in
 work package 1. A concept is added only when a stage needs it.
 
+> **Correction (2026-12-28, from the code):** the shipped values differ from the table. `building_use` adds grocery. `heating_fuel` and `water_heating_fuel`
+> add wood and district heating (water heating also solar thermal). `heating_system` adds district heating.
+> `cooling_system` is central AC, room AC, heat pump, chiller, district cooling, other, none. `tenure` adds vacant.
+> `location` is five concepts (state, county, census microdata area, tract, place). `model_id` and `vintage` are
+> concepts too. `annual_energy` is a family, one concept per fuel and end use. No BEDES links are filled in. The
+> definition is `src/microgrid/ontology/ontology.yaml`; see [`reference/ontology.md`](./reference/ontology.md).
+
 The ontology absorbs two existing files, which become mapping content instead of separate registries:
 `src/microgrid/community_load/building_types.yaml` and `src/microgrid/community_load/exposed_attributes.yaml`. They
 stay in place and keep working until the engine is re-pointed in stage 2.
+
+> **Correction (2026-12-28, from the code):** nothing has been absorbed yet. Both files are still separate registries and the ontology does not read them.
 
 ## 5. Mapping profiles and import
 
@@ -95,6 +108,8 @@ A profile can express, without code:
 - **value translation:** a lookup table from source values to allowed values
 - **constants:** a fixed value for every row (for example `sector: residential` for ResStock)
 - **derived fields:** a simple formula, marked as estimated in the output
+
+> **Correction (2026-12-28, from the code):** there is no formula syntax. Logic is written as registered functions only.
 
 Illustrative shape (not final syntax):
 
@@ -114,6 +129,9 @@ fields:
 unmapped_values: fail        # fail | report
 ```
 
+> **Correction (2026-12-28, from the code):** the example is illustrative only and would not load. For the real syntax see
+> [`reference/mapping-profiles.md`](./reference/mapping-profiles.md).
+
 **Transform functions.** Where a mapping needs logic, the profile names a function. Functions live in one module in
 the repo, are registered by name, take the named input columns and return one column, and each has tests. Arbitrary
 code is never accepted from a web screen or from a profile file: a profile can only name a function that is already
@@ -130,6 +148,9 @@ registered. New functions are added by a code change with a test.
 Nothing is dropped or filled silently. An unrecognised value either stops the import or is listed in the report,
 according to the profile's setting.
 
+> **Correction (2026-12-28, from the code):** the call is `import_file(path, profile, ontology)` (or `import_table` for a table in memory). It returns the
+> table and the report; it writes no file.
+
 ## 6. The stock table and summaries
 
 **Downloader.** Fetches the metadata-and-annual-results tables for a named state from NREL's public store, for
@@ -137,8 +158,14 @@ ResStock 2025 Release 1 and ComStock 2025 Release 3 (2018 weather), baseline onl
 and checksum in a manifest (the existing `src/microgrid/datasets/manifest.py` is reused). Files go under `data/`,
 which is git-ignored; nothing downloaded is committed.
 
+> **Correction (2026-12-28, from the code):** files go to a **data root** the user names (`--data-root` or `MICROGRID_DATA_DIR`), outside the repository,
+> not to `data/`.
+
 **Stock table.** The two imported tables, stacked, in ontology terms: one row per modeled building, with weight,
 location codes and annual energy by fuel and end use. Written as Parquet with the import reports beside it.
+
+> **Correction (2026-12-28, from the code):** a stock table holds **one product and one state**; the two sectors are not stacked. It is built in memory from
+> the downloaded files and is not written to disk. The import reports travel with it in memory.
 
 **Summaries.** `summarise(stock, by=[concepts], measure=...)` returns, for each group: the number of modeled
 buildings behind it, the weighted count of real buildings or units, weighted floor area, annual energy by fuel and
@@ -146,10 +173,18 @@ end use, and energy intensity. Every figure carries an uncertainty estimate that
 are behind it, and groups resting on too few are flagged, not hidden. The method for that estimate is a methodology
 choice and is listed in section 10 for the owner.
 
+> **Correction (2026-12-28, from the code):** the function is `summarize`. Ranges cover sampling only, and some figures have none by construction
+> (ComStock floor area, ResStock total home counts) or because they rest on fewer than 30 models. See
+> [`reference/stock-ranges.md`](./reference/stock-ranges.md).
+
 **Checks against outside figures.**
 - Weighted dwelling units against the census count for the state and county.
 - Weighted annual electricity and gas against NREL's published state totals for the same release.
 - Differences are reported with their size, not smoothed away.
+
+> **Correction (2026-12-28, from the code):** energy was compared with **utility sales and federal surveys (EIA)**, not with NREL's published state totals.
+> The import was checked against NREL's raw files instead. See
+> [`validation/s1-6-outside-checks.md`](./validation/s1-6-outside-checks.md).
 
 ## 7. Work packages, in order
 
@@ -200,6 +235,10 @@ model had to move.
 | 4 | Team size for stage 1 | Small: one builder and one reviewer at a time, to keep cost down |
 | 5 | How uncertainty on stock summaries is estimated (methodology) | Decide at S1-5 from options the lead will set out with their effect on real DC figures |
 
+> **Correction (2026-12-28):** row 5 is decided. On 2026-12-24 the owner chose resampling: whole models for homes, and
+> models within groups with floor area held fixed for commercial buildings. See
+> [`reference/stock-ranges.md`](./reference/stock-ranges.md). Hourly profiles were also added to stage 1 (section 2).
+
 ## 11. Verified and not verified (2026-12-23)
 
 Verified by the lead in this session:
@@ -233,22 +272,50 @@ to 6, this section is right; the code in `src/microgrid/ontology/` is the curren
 Added to the ontology beyond section 4: `model_id`; `vintage` separate from `year_built`; four location concepts;
 `grocery`, `wood`, `solar_thermal`, `chiller`, district heating and cooling; `vacant` under `tenure`.
 
-## 13. Status (2026-12-24)
+## 13. Status (2026-12-28)
 
-| # | Work package | Status |
-|---|---|---|
-| S1-1 | Ontology v1 and strict loader | Built, independently reviewed, review conditions fixed, merged |
-| S1-2 | Mapping profiles, functions, import step and report | Built, independently reviewed twice (19 then 18 defects pinned and fixed), merged |
-| S1-3 | Downloader | Built, independently reviewed, review conditions fixed, merged. Real DC and MD tables downloaded and verified |
-| S1-4 | Shipped ResStock and ComStock mapping profiles and `scripts/check_nrel_profiles.py` | Built, independently reviewed once (no wrong translation; check script strengthened), merged |
-| S1-5 | Stock table and summaries with uncertainty | Being built. Uncertainty method chosen by the owner: resample whole models, 5th to 95th percentile |
-| S1-6, S1-7 | Outside checks, stock reports | Not started |
-| Documentation | `docs/reference/ontology.md`, `docs/reference/mapping-profiles.md`, `docs/runbooks/download-nrel-data.md` | Written from the code; commands not yet run by the writer |
-| Map trial | Stage 2 question, not stage 1 | Done: `docs/research/map-selection-spike.md` |
+From the validation reports and the git log, after S1-16. "Reviewed" means an independent review: a second agent that
+did not build the work. "Fix pass not re-reviewed" means the changes made after that review have only their tests.
+Plain summary for the owner: [`stage-1-closeout.md`](./stage-1-closeout.md).
+
+| # | Work package | Built | Independent reviews | Review conditions |
+|---|---|---|---|---|
+| S1-1 | Ontology v1 and strict loader | Yes, merged | 1 | Fixed. Lead later edited four of the reviewer's tests; fix pass not re-reviewed |
+| S1-2 | Mapping profiles, functions, import step and report | Yes, merged | 2 | Fixed (19 then 18 defects pinned). Second fix pass not re-reviewed; two more defects fixed in S1-9 |
+| S1-3 | Downloader | Yes, merged; DC and MD (later PA, VA, OH) downloaded and verified | 1 | Fixed; fix pass not re-reviewed |
+| S1-4 | ResStock and ComStock profiles, `scripts/check_nrel_profiles.py` | Yes, merged | 1 (no wrong translation; check script strengthened) | Fixed; fix pass not re-reviewed |
+| S1-4b | City or town concept (`location_place`, ResStock only) | Yes, merged | **None** | Not applicable |
+| S1-5 | Stock table and summaries with ranges (`python -m microgrid.stock`) | Yes, merged | 2: code, and [statistical](./validation/s1-5-uncertainty-review.md) | Fixed; its main finding led to S1-5b. Its advice to take city home counts from the census is applied in reports, not in this command. Fix pass not re-reviewed |
+| S1-5b | ComStock ranges within NREL's allocation (owner's method) | Yes, merged | 1, [pass with conditions](./validation/s1-5b-strata-review.md) | 3 defects fixed in S1-5c. Open: retail and lodging counts carry a printed note but no mark; narrowing heating-fuel ranges is the owner's |
+| S1-5c | Fixes to S1-5b | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests now pass |
+| S1-6 | [Outside checks](./validation/s1-6-outside-checks.md), `scripts/outside_checks.py` | Yes, merged | **None** | Not applicable. Findings became report warnings |
+| S1-7a | Reference data: census home counts, places, tracts, warnings | Yes, merged | 1, together with S1-7 | See S1-7 |
+| S1-7 | Stock report (`python -m microgrid.reports stock`) | Yes, merged | 1, [pass with conditions](./validation/s1-7-report-review.md) | D1 to D6 fixed in S1-7c; see S1-11 |
+| S1-7b | Utility sales beside NREL's totals | Yes, merged | None of its own; its table was read in the later reviews | Marks fixed in S1-16 |
+| S1-7c | Fixes to S1-7 | Yes, merged | 1, [second review](./validation/s1-fix-passes-review-2.md) | A1 to A4 fixed in S1-11 |
+| S1-8 | Hourly profiles per model (`python -m microgrid.profiles`); added to stage 1, see section 8 | Yes, merged; stored for DC, Philadelphia, Richmond, Alexandria, Cuyahoga | 1, [pass with conditions](./validation/s1-8-hourly-review.md) | D1 to D6 addressed in S1-8b. Open: 3 Cuyahoga homes still refused at the 1 kWh limit. Commercial shape and borrowed weather are published with a warning |
+| S1-8b | Fixes to S1-8 | Yes, merged | 1, [second review](./validation/s1-fix-passes-review-2.md) | B1 to B3 fixed in S1-11 |
+| S1-9 | `hourly_energy` in the ontology; saved stock table; summaries by county, city, microdata area or tract | Yes, merged | 1, [final review](./validation/s1-final-round-review.md) | D2, D5, D6 and D7 fixed in S1-16 |
+| S1-10 | Read-only results pages (`python -m microgrid.reports site`, `serve`) | Yes, merged | 1, [pass with conditions](./validation/s1-10-viewer-review.md) | Fixed in S1-14 |
+| S1-11 | Fixes from the second review: warning scopes for ratios, name and tract list must fit, clock limits, summary runbook | Yes, merged | 1, final review | D1, D3, D4 and D8 fixed in S1-16 |
+| S1-12 | Killed downloads; `check_nrel_profiles.py` refuses damaged data (from the [end-to-end check](./validation/s1-end-to-end-qc.md)) | Yes, merged | 1, final review | Sound |
+| S1-13 | Rounding allowance; warnings in the summary command; wording for states not examined; tract lists for any city | Yes, merged | 1, final review | Sound |
+| S1-14 | Fixes from the viewer review | Yes, merged | 1, final review | Sound; on a phone the headline comes first since S1-16 |
+| S1-15 | Fixes from the [security review](./security/s1-security-review.md) | Yes, merged | **None** (not re-reviewed) | The reviewer's failing tests passed, one of them corrected by the lead. See S1-16 for one |
+| S1-16 | Fixes from the final review; size limits; records | Built, not merged | **None** | The reviewer's failing tests pass. Two older tests assert what S1-16 was asked to change; the lead decides (see below) |
+| Documentation | Reference pages and runbooks | Written | S1-6 to S1-8 reviews read some pages | Commands run 2026-12-28, offline where possible |
+| Map trial | Stage 2 question, not stage 1 | Done: [`research/map-selection-spike.md`](./research/map-selection-spike.md) | None (throwaway) | Not applicable |
+
+Checks run on 2026-12-28 after S1-16: 3,894 tests passed, none failed, 29 skipped, 4 expected failures; ruff, format and mypy clean.
+Two reviewers' tests contradicted later decisions and were narrowed by the lead on 2026-12-28:
+`test_marylands_energy_per_square_foot_is_not_marked_as_doubtful` now covers electricity only, and
+`test_a_saved_table_cannot_send_control_codes_to_the_terminal` now expects the edited table to be refused.
+Open decisions of the owner: six, listed in the close-out.
+Section 2 lists hourly profiles for the whole stock as out of scope: S1-8 added them for the places above only.
 
 Real tables (baseline): ResStock DC 1,259 rows, MD 9,940; ComStock DC 19,216 rows, MD 134,266. Sums of weights: DC
-319,665 dwelling units and 10,040 commercial buildings; MD 2,523,803 and 72,163. Not yet checked against outside
-figures (S1-6).
+319,665 dwelling units and 10,040 commercial buildings; MD 2,523,803 and 72,163. Outside checks have since been
+run (S1-6).
 
 Corrections to earlier sections, found when the reference documentation was written from the code (the code is
 right): section 5's "derived fields by formula" does not exist, only registered functions; the import step returns

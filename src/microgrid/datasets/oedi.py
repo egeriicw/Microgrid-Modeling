@@ -9,11 +9,13 @@ folder names as in the store, and recorded in the data root's ``manifest.json``.
   * Resume is per file: a file whose size and checksum already match is skipped, anything else is fetched again to a
     temporary name and only then renamed into place. A run that fails keeps the files already finished.
   * Checksum: the store publishes an MD5 (its ETag) for files uploaded in one piece. For files uploaded in parts it
-    publishes none, so a download is checked by size only. Later runs then rely on the manifest's SHA-256 and on the
-    ETag recorded there, which changes when the store's file does.
+    publishes none, so a download is checked by size only, and the manifest says so. Later runs then rely on the
+    manifest's SHA-256 and on the ETag recorded there, which changes when the store's file does.
   * Only the entries of downloaded files are written to the manifest; all other entries, and fields this tool does not
     know, are kept as they are. Runs may overlap: each uses its own temporary files, and updates of the manifest are
     serialised by a lock file (``.manifest.json.lock``, left in place). ``manifest build`` does not take that lock.
+  * A run holds a lock on the temporary file it is writing. The system releases it when the run ends, however it ends,
+    so every run can remove at once what a killed one left, and never touches the file of a run that is still going.
   * Before the first file of a run is fetched, the manifest records which files the state consists of, and that it is
     not complete; once all have arrived, that it is (``recorded_plan``). So a download that was cut off can be told from
     a small state without asking the store. In a data root that is still empty the record is written together with the
@@ -49,12 +51,16 @@ from typing import IO, Any
 from microgrid.datasets.catalog import CatalogError, resolve_data_root
 from microgrid.datasets.identity import PRODUCTS
 from microgrid.datasets.manifest import (
+    CHECKED_MD5,
+    CHECKED_SIZE,
     LOCK_NAME,
     MANIFEST_NAME,
+    REMEDY,
     FileEntry,
     Manifest,
     VerifyReport,
     _human,
+    arrival_checks,
     read_manifest,
     sha256_file,
     verify_manifest,
@@ -68,14 +74,16 @@ LOCAL_FOLDER = "oedi"  # under the data root; below it, folder names are those o
 DICTIONARY_FILES = ("data_dictionary.tsv", "enumeration_dictionary.tsv", "upgrades_lookup.json")
 TIMEOUT_S = 60
 MAX_PAGES = 1000  # of a listing, 1,000 keys each; the largest state needs under 20
+MAX_PAGE_BYTES = 16 << 20  # of one page; 1,000 keys of the longest kind S3 allows are under 2 MB
 LOCK_WAIT_S = 30.0  # the lock is held only while the small manifest file is rewritten
-STALE_PART_S = 3600  # a live download writes at least every TIMEOUT_S seconds
 _CHUNK = 1 << 20
 _NS = "{*}"  # any XML namespace
 _PART = re.compile(r"\.(?P<name>.+?)(?P<run>\.[0-9a-f]{32})?\.part")  # no run id: written by the first version
 _PLANS_FIELD = "oedi_states"  # our top-level field in the manifest: state folder -> planned files, and if all arrived
 _OS_FILES = re.compile(r"\.DS_Store|\._.*|Thumbs\.db|desktop\.ini")  # what macOS and Windows leave in folders
-_STORE_FIELD = "store"  # our field in a manifest entry: the store's ETag and the content it was recorded for
+_STORE_FIELD = (
+    "store"  # our field in a manifest entry: the store's ETag the content it was recorded for, and how that was checked
+)
 
 Opener = Callable[[str], IO[bytes]]
 Log = Callable[[str], None]
@@ -158,6 +166,11 @@ class RemoteObject:
         """The content's MD5, or None if the store publishes none (file uploaded in parts)."""
         return self.etag if re.fullmatch(r"[0-9a-f]{32}", self.etag) else None
 
+    @property
+    def checked(self) -> str:
+        """How a download of it is compared with the store."""
+        return CHECKED_SIZE if self.md5 is None else CHECKED_MD5
+
 
 @dataclass(frozen=True)
 class StatePlan:
@@ -177,6 +190,7 @@ class DownloadResult:
 @dataclass
 class StoreVerifyReport(VerifyReport):
     differs: list[str] = field(default_factory=list)  # intact by the manifest or not, but not what the store publishes
+    arrived: str = ""  # how the files were checked when they were downloaded (``arrival_checks``)
 
     @property
     def ok(self) -> bool:
@@ -196,23 +210,39 @@ def select(product: str, release: str, weather: str, state: str, detail: str = "
     return Selection(product, release, weather, state.upper(), detail, layout)
 
 
+def _same_place(url: str, new: str) -> bool:
+    """Whether ``new`` is at the same host as ``url``, by https and on its usual port."""
+    try:
+        there = urllib.parse.urlsplit(new)
+        return (
+            there.scheme == "https"
+            and there.hostname == urllib.parse.urlsplit(url).hostname
+            and there.port in (None, 443)
+        )
+    except ValueError:  # not a port number
+        return False
+
+
 class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only by https and within the host that was asked."""
+
     def redirect_request(
         self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> urllib.request.Request | None:
-        if not newurl.lower().startswith("https:"):
-            raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} is not https", headers, fp)
+        if not _same_place(req.full_url, newurl):
+            why = f"redirect to {newurl} is refused: it is not https at the same host"
+            raise urllib.error.HTTPError(req.full_url, code, why, headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _urlopen(url: str) -> IO[bytes]:
-    """The default opener. ``main`` also installs ``_HttpsOnlyRedirects``, so there no plain-http hop is ever made;
-    other callers get at least a refusal of an answer that came from plain http."""
+    """The default opener. ``main`` also installs ``_HttpsOnlyRedirects``, so there no other host is ever asked;
+    other callers get at least a refusal of an answer that came from one, or from plain http."""
     resp = urllib.request.urlopen(url, timeout=TIMEOUT_S)
     final = getattr(resp, "url", url)
-    if not final.lower().startswith("https:"):
+    if not _same_place(url, final):
         resp.close()
-        raise OediError(f"{url} was redirected to {final}, which is not https; refusing")
+        raise OediError(f"{url} was redirected to {final}, which is not https at the same host; refusing")
     return resp
 
 
@@ -232,9 +262,11 @@ def list_objects(
             query["continuation-token"] = token
         try:
             with opener(f"{STORE_URL}?{urllib.parse.urlencode(query)}") as resp:
-                body = resp.read()
+                body = resp.read(MAX_PAGE_BYTES + 1)
         except (OSError, http.client.HTTPException) as exc:
             raise OediError(f"cannot list {prefix}: {exc}") from exc
+        if len(body) > MAX_PAGE_BYTES:
+            raise OediError(f"listing of {prefix} has a page of more than {MAX_PAGE_BYTES:,} bytes; refusing")
         try:
             doc = ET.fromstring(body)
         except (ET.ParseError, LookupError, ValueError) as exc:  # the last two: an encoding the parser cannot use
@@ -322,8 +354,9 @@ def _md5_file(path: Path) -> str:
         return hashlib.file_digest(fh, lambda: hashlib.md5(usedforsecurity=False)).hexdigest()
 
 
-def _entry(obj: RemoteObject, sha256: str, dest: Path) -> FileEntry:
-    store = {"etag": obj.etag, "sha256": sha256}
+def _entry(obj: RemoteObject, sha256: str, dest: Path, checked: str | None) -> FileEntry:
+    """``checked``: how the download was compared with the store, or None if that is not known."""
+    store = {"etag": obj.etag, "sha256": sha256} | ({"checked": checked} if checked else {})
     return FileEntry(obj.size, sha256, dest.stat().st_mtime_ns, {_STORE_FIELD: store})
 
 
@@ -336,62 +369,83 @@ def _matches_store(path: Path, obj: RemoteObject, recorded: FileEntry | None) ->
         return False
     if obj.md5 is not None:
         return _md5_file(path) == obj.md5
-    return recorded is not None and recorded.extra.get(_STORE_FIELD) == {
-        "etag": obj.etag,
-        "sha256": sha256_file(path),
-    }
+    store = _store_record(recorded)
+    return store.get("etag") == obj.etag and store.get("sha256") == sha256_file(path)
+
+
+def _store_record(recorded: FileEntry | None) -> dict[str, Any]:
+    store = recorded.extra.get(_STORE_FIELD) if recorded else None
+    return store if isinstance(store, dict) else {}
 
 
 def _existing_entry(dest: Path, obj: RemoteObject, recorded: FileEntry | None) -> FileEntry | None:
     """The manifest entry for ``dest`` if it already holds exactly ``obj``, else None."""
     if dest.is_symlink() or not dest.is_file() or not _matches_store(dest, obj, recorded):
         return None
-    return _entry(obj, sha256_file(dest), dest)
+    sha256, store = sha256_file(dest), _store_record(recorded)
+    return _entry(obj, sha256, dest, store.get("checked") if store.get("sha256") == sha256 else None)
 
 
 def _remove_stale_parts(dests: list[Path]) -> None:
-    """Remove temporary files that a killed run left for ``dests``. Those of a run still going are left alone."""
+    """Remove temporary files that a killed run left for ``dests``. Those of a run still going are left alone: it holds
+    a lock on them (``_new_part``)."""
     names = {d.name for d in dests}
     for folder in {d.parent for d in dests}:
         for path in folder.iterdir() if folder.is_dir() else ():
             match = _PART.fullmatch(path.name)
             if not match or match["name"] not in names:
                 continue
+            if match["run"] is None or path.is_symlink():  # never what a run is writing now
+                path.unlink(missing_ok=True)
+                continue
             try:
-                if match["run"] is None or time.time() - path.lstat().st_mtime > STALE_PART_S:
-                    path.unlink()
-            except FileNotFoundError:
-                pass  # its own run has just finished with it
+                with open(path, "rb") as part:
+                    fcntl.flock(part, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    path.unlink()  # while the lock is held, so that its run cannot start writing in between
+            except (BlockingIOError, FileNotFoundError):
+                pass  # its run is still going, or has just finished with it
+
+
+@contextmanager
+def _new_part(dest: Path) -> Iterator[tuple[Path, IO[bytes]]]:
+    """A new temporary file for ``dest``, locked for as long as this run works on it, and removed at the end."""
+    while True:
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
+        with open(tmp, "xb") as out:
+            try:
+                fcntl.flock(out, fcntl.LOCK_EX)
+                if not tmp.exists():  # another run took it for a leftover before it was locked
+                    continue
+                yield tmp, out
+                return
+            finally:
+                tmp.unlink(missing_ok=True)
 
 
 def _download_one(obj: RemoteObject, dest: Path, opener: Opener) -> FileEntry:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
     md5, sha, size = hashlib.md5(usedforsecurity=False), hashlib.sha256(), 0
-    try:
-        with open(tmp, "xb") as out:
-            try:
-                with opener(STORE_URL + urllib.parse.quote(obj.key)) as resp:
-                    # One byte more than is left is enough to notice a body that is too long.
-                    while block := resp.read(min(_CHUNK, obj.size - size + 1)):
-                        size += len(block)
-                        if size > obj.size:
-                            raise OediError(f"download of {obj.key} is too long: more than {obj.size:,} bytes")
-                        out.write(block)
-                        md5.update(block)
-                        sha.update(block)
-            except (OSError, http.client.HTTPException) as exc:
-                raise OediError(f"download of {obj.key} failed after {size:,} bytes: {exc}") from exc
-            out.flush()
-            os.fsync(out.fileno())
+    with _new_part(dest) as (tmp, out):
+        try:
+            with opener(STORE_URL + urllib.parse.quote(obj.key)) as resp:
+                # One byte more than is left is enough to notice a body that is too long.
+                while block := resp.read(min(_CHUNK, obj.size - size + 1)):
+                    size += len(block)
+                    if size > obj.size:
+                        raise OediError(f"download of {obj.key} is too long: more than {obj.size:,} bytes")
+                    out.write(block)
+                    md5.update(block)
+                    sha.update(block)
+        except (OSError, http.client.HTTPException) as exc:
+            raise OediError(f"download of {obj.key} failed after {size:,} bytes: {exc}") from exc
+        out.flush()
+        os.fsync(out.fileno())
         if size < obj.size:
             raise OediError(f"download of {obj.key} is truncated: got {size:,} of {obj.size:,} bytes")
         if obj.md5 is not None and md5.hexdigest() != obj.md5:
             raise OediError(f"download of {obj.key} does not match the store's checksum (MD5 {obj.md5})")
-        os.replace(tmp, dest)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return _entry(obj, sha.hexdigest(), dest)
+        os.replace(tmp, dest)  # before the lock is released
+    return _entry(obj, sha.hexdigest(), dest, obj.checked)
 
 
 def _read_or_empty(root: Path) -> Manifest:
@@ -464,13 +518,14 @@ def recorded_plan(sel: Selection, root: Path) -> StatePlan | None:
     if isinstance(raw, dict) and isinstance(raw.get("complete"), bool) and isinstance(raw.get("files"), list):
         if raw["files"] and all(isinstance(f, str) for f in raw["files"]):
             return StatePlan(tuple(raw["files"]), raw["complete"])
-    raise OediError(f"the manifest at {root} has an unreadable record of the download of {sel}")
+    remedy = "run the download again, which writes it anew" if isinstance(plans, dict) else REMEDY
+    raise OediError(f"the manifest at {root} has an unreadable record of the download of {sel}; {remedy}")
 
 
 def _with_plan(manifest: Manifest, sel: Selection, plan: StatePlan) -> Manifest:
     plans = manifest.extra.get(_PLANS_FIELD, {})
     if not isinstance(plans, dict):
-        raise OediError(f"the manifest has an unreadable {_PLANS_FIELD!r} field")
+        raise OediError(f"the manifest has an unreadable {_PLANS_FIELD!r} field; {REMEDY}")
     plans = {**plans, state_folder(sel): {"complete": plan.complete, "files": sorted(plan.files)}}
     return replace(manifest, extra={**manifest.extra, _PLANS_FIELD: dict(sorted(plans.items()))})
 
@@ -531,6 +586,7 @@ def download(sel: Selection, root: Path, *, opener: Opener = _urlopen, log: Log 
             _record(root, rel, entry)
         done += obj.size
     _update_manifest(root, lambda m: _with_plan(m, sel, replace(incomplete, complete=True)))
+    _remove_stale_parts(dests)  # of a run that was killed while this one was going
     return DownloadResult(len(todo), skipped, done)
 
 
@@ -561,6 +617,7 @@ def verify(sel: Selection, root: Path, *, objects: list[RemoteObject] | None = N
         extra=sorted(extra | on_disk),
         skipped_dirs=base.skipped_dirs,
         differs=sorted(r for r in present if not _matches_store(root / r, published[r], mine[r])),
+        arrived=arrival_checks(mine.values()),
     )
 
 
@@ -575,7 +632,12 @@ def _print_verify(report: StoreVerifyReport, offline: bool) -> int:
             print(f"{label}: {name}")
     if offline:
         print("offline: completeness and content were not checked against the store")
+    print(report.arrived)
     print("OK" if report.ok else "MISMATCH")
+    if report.missing or report.modified or report.differs:
+        print("to fetch these files again, run the same command without --verify")
+    if report.extra:
+        print("move files that are not in the manifest out of the folder, or run the download if they belong to it")
     return 0 if report.ok else 1
 
 

@@ -23,19 +23,25 @@ import json
 import os
 import shutil
 import sys
-import tempfile
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from microgrid.datasets.catalog import CatalogError, resolve_data_root
+from microgrid.datasets.outputs import replacement
 from microgrid.datasets.pathsafety import is_inside
 
 MANIFEST_NAME = "manifest.json"
 LOCK_NAME = "." + MANIFEST_NAME + ".lock"  # held by tools that read, change and rewrite the manifest
 MANIFEST_VERSION = 1
 _ENTRY_KEYS = ("path", "size", "sha256", "mtime_ns")
+REMEDY = (
+    "restore it from a backup, or move it away and run the downloads again (docs/runbooks/download-nrel-data.md says "
+    "what is kept)"
+)
+CHECKED_MD5, CHECKED_SIZE = "md5", "size only"  # how a download was compared with the store when it arrived
 DEFAULT_BUDGET_GB = 30.0  # owner's disk limit
 
 Progress = Callable[[int, int, str], None]
@@ -163,19 +169,30 @@ def write_manifest(manifest: Manifest, path: Path, *, root: Path | None = None) 
         **manifest.extra,
     }
     payload = (json.dumps(doc, indent=1) + "\n").encode()
-    # mkstemp creates a brand-new file (O_CREAT|O_EXCL, so an existing file or symlink of any name is never opened).
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)  # replaces the name itself; never writes through a symlink at ``path``
-    except BaseException:
-        Path(tmp_name).unlink(missing_ok=True)  # only our own just-created temp file
-        raise
+    with replacement(path) as fh:  # a brand-new file, then renamed: no existing file or symlink is ever opened
+        fh.write(payload)
     return path
+
+
+def arrival_checks(entries: Iterable[FileEntry]) -> str:
+    """How the downloads among ``entries`` were compared with the store when they arrived, in words; "" if none are.
+
+    The part files of the hourly data stand for the files they were made from, which are not kept.
+    """
+    found: Counter[str] = Counter()
+    for entry in entries:
+        store, hourly = entry.extra.get("store"), entry.extra.get("hourly")
+        sources = hourly.get("models") if isinstance(hourly, dict) else None
+        for record in [store, *(sources if isinstance(sources, list) else [])]:
+            if isinstance(record, dict):
+                found[str(record.get("checked", ""))] += 1
+    if not found:
+        return ""
+    md5, size = found[CHECKED_MD5], found[CHECKED_SIZE]
+    return (
+        f"checked on arrival: {md5:,} files by the store's MD5, {size:,} by size only, "
+        f"{found.total() - md5 - size:,} not recorded"
+    )
 
 
 def content_hash(manifest: Manifest, prefix: str) -> str:
@@ -196,10 +213,12 @@ def content_hash(manifest: Manifest, prefix: str) -> str:
 def read_manifest(path: Path) -> Manifest:
     try:
         doc = json.loads(Path(path).read_text())
-    except (OSError, ValueError) as exc:  # ValueError: not JSON, or not even text
+    except OSError as exc:
         raise CatalogError(f"cannot read manifest {path}: {exc}") from exc
+    except ValueError as exc:  # not JSON, or not even text
+        raise CatalogError(f"cannot read manifest {path}: {exc}; {REMEDY}") from exc
     if not isinstance(doc, dict) or doc.get("version") != MANIFEST_VERSION or not isinstance(doc.get("files"), list):
-        raise CatalogError(f"manifest {path} has an unsupported format")
+        raise CatalogError(f"manifest {path} has an unsupported format; {REMEDY}")
     files: dict[str, FileEntry] = {}
     for i, item in enumerate(doc["files"]):
         try:
@@ -208,7 +227,8 @@ def read_manifest(path: Path) -> Manifest:
             files[rel] = FileEntry(int(item["size"]), str(item["sha256"]), int(item.get("mtime_ns", 0)), extra)
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise CatalogError(
-                f"manifest {path}: entry {i} is malformed (needs path, size, sha256): {type(exc).__name__} {exc}"
+                f"manifest {path}: entry {i} is malformed (needs path, size, sha256): {type(exc).__name__} {exc}; "
+                f"{REMEDY}"
             ) from exc
     return Manifest(files, extra={k: v for k, v in doc.items() if k not in ("version", "files")})
 
@@ -315,10 +335,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify":
             if not mpath.exists():
                 raise CatalogError(f"no manifest at {mpath}; run 'build' first")
-            rep = verify_manifest(root, read_manifest(mpath), progress=_print_progress)
+            listed = read_manifest(mpath)
+            rep = verify_manifest(root, listed, progress=_print_progress)
             for label, names in (("missing", rep.missing), ("modified", rep.modified), ("not in manifest", rep.extra)):
                 for n in names:
                     print(f"{label}: {n}")
+            if arrived := arrival_checks(listed.files.values()):
+                print(arrived)
             print("OK" if rep.ok else "MISMATCH")
             rc = 0 if rep.ok else 1
         else:

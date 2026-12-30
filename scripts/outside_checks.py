@@ -4,7 +4,9 @@
 
 Every table in docs/validation/s1-6-outside-checks.md comes from this script. It works offline from files under the data
 root: NREL's raw tables in ``oedi/`` and the outside files in ``outside/`` (listed, with addresses and checksums, in the
-report; ``--checksums`` prints them). ``--write-tracts FILE`` writes the list of Cleveland's census tracts.
+report; ``--checksums`` prints them). ``--write-tracts FILE --census-place 3916000`` writes the list of census tracts
+of a city or town, given by its census code: two digits for the state, five for the place (how:
+docs/reference/reference-data.md, section "Places").
 
 Model figures are read from NREL's raw files, not through the project's import; section 0 then checks that the import
 gives the same totals.
@@ -17,6 +19,7 @@ import csv
 import hashlib
 import io
 import math
+import os
 import re
 import sys
 import zipfile
@@ -28,7 +31,13 @@ import openpyxl
 import pandas as pd
 import pyarrow.parquet as pq
 
-BTU_PER_KWH = 3412.14
+from microgrid.reference import MissingFileError, geoid_to_gisjoin_tract, gisjoin_tract_to_geoid
+from microgrid.reference import ReferenceDataError as OutsideCheckError
+from microgrid.reference.files import need, read_acs, read_acs_sequence, read_eia_sales, read_seds, read_tract_codes
+from microgrid.reference.sales import BTU_PER_KWH
+from microgrid.reference.states import state_of
+from microgrid.reference.tracts import classify_codes
+
 Z90 = 1.645  # half-width, in standard errors, of a 5th-to-95th percentile range
 YEAR = 2018
 
@@ -52,8 +61,9 @@ PLACES = {
     "Cuyahoga County OH": ("OH", "050", "39035", "in.county", "G3900350"),
     "Cleveland city OH": ("OH", "160", "3916000", "in.city", "OH, Cleveland"),
 }
-CLEVELAND = "16000"  # place code inside Ohio
+CLEVELAND = "3916000"
 CUYAHOGA = "39035"
+CENSUS_GEO = "https://www2.census.gov/geo/docs/maps-data/data"
 
 KWH = ".total.energy_consumption..kwh"
 FUELS = ("electricity", "natural_gas", "fuel_oil", "propane")
@@ -104,10 +114,6 @@ ACTIVITY = {
 NOT_MODELLED = ("Public assembly", "Public order and safety", "Religious worship", "Service", "Other", "Vacant")
 
 
-class OutsideCheckError(ValueError):
-    """An input file is missing or not what this script expects."""
-
-
 # --- small calculations, tested on made-up numbers -------------------------------------------------------------------
 
 
@@ -146,28 +152,6 @@ def count_half_width(rows: int, of_rows: int, weight: float) -> float:
     return Z90 * weight * math.sqrt(of_rows * share * (1 - share))
 
 
-def gisjoin_tract_to_geoid(code: str) -> str:
-    """G3900350107701 -> 39035107701: NHGIS adds a zero after the state and after the county."""
-    if not re.fullmatch(r"G\d{2}0\d{3}0\d{6}", code):
-        raise OutsideCheckError(f"not a tract code: {code!r}")
-    return code[1:3] + code[4:7] + code[8:]
-
-
-def geoid_to_gisjoin_tract(geoid: str) -> str:
-    if not re.fullmatch(r"\d{11}", geoid):
-        raise OutsideCheckError(f"not a tract GEOID: {geoid!r}")
-    return f"G{geoid[:2]}0{geoid[2:5]}0{geoid[5:]}"
-
-
-def classify_codes(codes: Iterable[str], in_2010: set[str], in_2020: set[str]) -> dict[str, set[str]]:
-    """Split tract codes by the census they exist in."""
-    out: dict[str, set[str]] = {"both": set(), "2010 only": set(), "2020 only": set(), "neither": set()}
-    for code in codes:
-        old, new = code in in_2010, code in in_2020
-        out["both" if old and new else "2010 only" if old else "2020 only" if new else "neither"].add(code)
-    return out
-
-
 def land_share_in_place(blocks: pd.DataFrame, place: str) -> pd.Series:
     """Per tract, the share of land area in ``place``. Needs ``block`` (15 digits), ``place`` and ``land``."""
     if blocks["block"].duplicated().any():
@@ -204,12 +188,6 @@ def markdown(header: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
 # --- readers ---------------------------------------------------------------------------------------------------------
 
 
-def need(path: Path) -> Path:
-    if not path.is_file():
-        raise OutsideCheckError(f"missing file: {path}")
-    return path
-
-
 def read_resstock(root: Path, state: str) -> pd.DataFrame:
     columns = ["bldg_id", "weight", "in.state", "in.county", "in.city", "in.vacancy_status", "in.heating_fuel"]
     columns += ["in.geometry_building_type_acs", "in.vintage", "out.electricity.net.energy_consumption..kwh"]
@@ -239,54 +217,6 @@ def read_comstock(root: Path, state: str) -> pd.DataFrame:
     return df
 
 
-def read_seds(path: Path, codes: Iterable[str], year: int = YEAR) -> dict[tuple[str, str], float]:
-    """(series, state) -> value from EIA's State Energy Data System, one year."""
-    wanted, out = set(codes), {}
-    with need(path).open(newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row["Year"] == str(year) and row["MSN"] in wanted:
-                out[row["MSN"], row["StateCode"]] = float(row["Data"])
-    return out
-
-
-def read_eia_sales(path: Path, year: int = YEAR) -> dict[str, dict[str, float]]:
-    """State -> residential and commercial sales (MWh) and customers, all sellers together."""
-    sheet = openpyxl.load_workbook(need(path), read_only=True, data_only=True)["Total Electric Industry"]
-    rows = list(sheet.iter_rows(values_only=True))
-    if [rows[0][2], rows[0][6]] != ["RESIDENTIAL", "COMMERCIAL"] or rows[2][3:5] != ("Megawatthours", "Count"):
-        raise OutsideCheckError(f"{path.name}: the columns are not where they were")
-    names = {"res_mwh": 3, "res_customers": 4, "com_mwh": 7, "com_customers": 8}
-    return {str(r[1]).strip(): {n: float(str(r[i])) for n, i in names.items()} for r in rows[3:] if r[0] == year}
-
-
-def read_acs(path: Path, geoids: Iterable[str]) -> dict[str, list[float]]:
-    """GEOID -> estimates, from a table file of the ACS summary file (estimates and margins alternate)."""
-    wanted, out = set(geoids), {}
-    with need(path).open() as handle:
-        header = handle.readline().strip().split("|")
-        if header[0] != "GEO_ID":
-            raise OutsideCheckError(f"{path.name} is not an ACS table file")
-        keep = [i for i, name in enumerate(header) if re.search(r"_E\d+$", name)]
-        for line in handle:
-            if line[: line.index("|")] in wanted:
-                cells = line.strip().split("|")
-                out[cells[0]] = [float(cells[i]) for i in keep]
-    return out
-
-
-def read_acs_sequence(folder: Path, lookup: Path, year: int, state: str, table: str) -> dict[str, list[float]]:
-    """GEOID -> estimates of one table, from the older by-state 'sequence' files."""
-    with need(lookup).open(encoding="latin-1", newline="") as handle:
-        first = next(r for r in csv.reader(handle) if r[1] == table and "CELL" in r[5])
-    sequence, start, cells = first[2], int(first[4]) - 1, int(first[5].split()[0])
-    with need(folder / f"g{year}5{state}.csv").open(encoding="latin-1", newline="") as handle:
-        names = {r[4]: r[48] for r in csv.reader(handle)}
-    member = f"e{year}5{state}{sequence}000.txt"
-    with zipfile.ZipFile(need(folder / f"{year}5{state}{sequence}000.zip")) as archive:
-        rows = csv.reader(io.TextIOWrapper(archive.open(member), encoding="latin-1", newline=""))
-        return {names[r[5]]: [float(c or "nan") for c in r[start : start + cells]] for r in rows}
-
-
 def read_cbecs(path: Path, columns: dict[str, int], sheet: str = "data") -> dict[str, dict[str, float]]:
     """First column label -> named columns; the first row with a label wins. Withheld cells (Q, N) become NaN."""
     out: dict[str, dict[str, float]] = {}
@@ -306,11 +236,6 @@ def _number(cell: object) -> float:
         return math.nan
 
 
-def read_tract_codes(path: Path) -> tuple[set[str], set[str]]:
-    df = pd.read_csv(need(path), sep="|", dtype=str, encoding="utf-8-sig", usecols=["GEOID_TRACT_20", "GEOID_TRACT_10"])
-    return set(df["GEOID_TRACT_10"].dropna()), set(df["GEOID_TRACT_20"].dropna())
-
-
 def replaced_and_present(path: Path, old: set[str], new: set[str]) -> set[str]:
     """The tracts of ``old`` (2010 codes) that share land with a tract of ``new`` (2020 codes)."""
     columns = ["GEOID_TRACT_20", "GEOID_TRACT_10", "AREALAND_PART"]
@@ -319,28 +244,61 @@ def replaced_and_present(path: Path, old: set[str], new: set[str]) -> set[str]:
     return set(df["GEOID_TRACT_10"][both])
 
 
-def city_tracts(census: Path, place: str = CLEVELAND) -> pd.DataFrame:
-    """Every Cuyahoga tract code of either census, with the share of its land inside the city."""
-    archive = zipfile.ZipFile(need(census / "TAB2010_TAB2020_ST39.zip"))
-    area = pd.read_csv(archive.open(archive.namelist()[0]), sep="|", dtype=str, encoding="utf-8-sig")
-    result = {}
+def _census_archive(path: Path, url: str) -> Path:
+    if not path.is_file():
+        raise MissingFileError(f"missing file: {path}. Download it from {url} and save it under this name")
+    return path
+
+
+def city_tracts(census: Path, place: str, county: str | None = None) -> pd.DataFrame:
+    """Every tract code of either census in the counties that ``place`` (seven digits) has land or water in, with the
+    share of its land inside the place. ``county``: take this county's tracts instead."""
+    if not re.fullmatch(r"[0-9]{7}", place):
+        raise OutsideCheckError(f"a census place is seven digits, two for the state and five for the place: {place!r}")
+    fips, code, state = place[:2], place[2:], state_of(place)
+    name = f"TAB2010_TAB2020_ST{fips}.zip"
+    relationship = _census_archive(census / name, f"{CENSUS_GEO}/rel2020/t10t20/{name}")
+    name = f"BlockAssign_ST{fips}_{state}"
+    lists = {
+        year: _census_archive(census / f"baf{year}_{name}.zip", f"{CENSUS_GEO}/{folder}/{name}.zip")
+        for year, folder in ((2010, "baf"), (2020, "baf2020"))
+    }
+    with zipfile.ZipFile(relationship) as archive:
+        area = pd.read_csv(archive.open(archive.namelist()[0]), sep="|", dtype=str, encoding="utf-8-sig")
+    found = {}
     for year, sep in ((2010, ","), (2020, "|")):
         cols = [f"{c}_{year}" for c in ("STATE", "COUNTY", "TRACT", "BLK")]
         block = area[cols[0]] + area[cols[1]] + area[cols[2]] + area[cols[3]]
         land = pd.DataFrame({"block": block, "land": pd.to_numeric(area[f"AREALAND_{year}"])}).dropna()
         land = land.drop_duplicates()
-        with zipfile.ZipFile(need(census / f"baf{year}_BlockAssign_ST39_OH.zip")) as baf:
-            assigned = pd.read_csv(baf.open("BlockAssign_ST39_OH_INCPLACE_CDP.txt"), sep=sep, dtype=str)
+        with zipfile.ZipFile(lists[year]) as baf:
+            assigned = pd.read_csv(baf.open(f"{name}_INCPLACE_CDP.txt"), sep=sep, dtype=str)
         assigned.columns = ["block", "place"]
-        blocks = land.merge(assigned, on="block", how="left", validate="one_to_one", indicator=True)
-        blocks = blocks[blocks["block"].str[:5] == CUYAHOGA]
+        if not (assigned["place"] == code).any():
+            raise OutsideCheckError(f"no block of {state} is in place {place} in the {year} census; check the code")
+        found[year] = land.merge(assigned, on="block", how="left", validate="one_to_one", indicator=True)
+    counties = {county} if county else {c for b in found.values() for c in b["block"][b["place"] == code].str[:5]}
+    result = {}
+    for year, every in found.items():
+        blocks = every[every["block"].str[:5].isin(counties)]
         if (blocks["_merge"] != "both").any():
             raise OutsideCheckError(f"{year}: some blocks have no line in the place file")
-        result[f"land_share_{year}"] = land_share_in_place(blocks, place)
+        result[f"land_share_{year}"] = land_share_in_place(blocks, code)
     out = pd.DataFrame(result).rename_axis("tract_geoid")
     out["land_share"] = out[["land_share_2010", "land_share_2020"]].mean(axis=1)
-    out["in_cleveland"] = out["land_share"] >= 0.5
+    out["in_place"] = out["land_share"] >= 0.5
     return out
+
+
+def write_tracts(census: Path, place: str, path: Path, *, overwrite: bool = False) -> None:
+    """The tracts that touch the place, as the ``tract_file`` of an entry in ``outside/places.yaml``."""
+    if os.path.lexists(path) and not overwrite:
+        raise OutsideCheckError(f"cannot write {path}: it exists already (--force replaces it)")
+    tracts = city_tracts(census, place)
+    tracts = tracts[tracts["land_share"] > 0].round(4).reset_index()
+    tracts.insert(1, "nhgis_tract_gisjoin", tracts["tract_geoid"].map(geoid_to_gisjoin_tract))
+    tracts.to_csv(path, index=False)
+    print(f"wrote {path}: {len(tracts)} tract codes touch place {place}, {tracts['in_place'].sum()} are mostly inside")
 
 
 # --- the report's tables ---------------------------------------------------------------------------------------------
@@ -354,9 +312,9 @@ class Data:
         self.eia, self.census = root / "outside/eia", root / "outside/census"
         self.homes = {s: read_resstock(root, s) for s in STATES}
         self.shops = {s: read_comstock(root, s) for s in STATES}
-        self.sales = read_eia_sales(self.eia / "sales_annual_a.xlsx")
+        self.sales = read_eia_sales(self.eia / "sales_annual_a.xlsx", YEAR)
         series = "NGRCP NGCCP NGRCB NGCCB NGTXK DFRCB KSRCB PQRCB WDRCB DFCCB PQCCB SOR7P TPOPP ESCCP ESRCP".split()
-        self.seds = read_seds(self.eia / "Complete_SEDS.csv", [*series, "ZWHDP", "ZWCDP"])
+        self.seds = read_seds(self.eia / "Complete_SEDS.csv", [*series, "ZWHDP", "ZWCDP"], YEAR)
         self.seds_2020 = read_seds(self.eia / "Complete_SEDS.csv", ["ZWHDP", "ZWCDP"], 2020)
         self.activity = read_cbecs(self.eia / "cbecs2018_c1.xlsx", {"n": 1, "ft2": 2, "elec": 5, "gas": 6})
 
@@ -579,7 +537,7 @@ def section_cities(d: Data) -> None:
     old = len(kinds["2010 only"])
     print(f"\nOf {old} codes found only in 2010, {len(replaced)} have a 2020 replacement that is also in ComStock.")
 
-    tracts = city_tracts(d.census)
+    tracts = city_tracts(d.census, CLEVELAND, CUYAHOGA)
     county = d.shops["OH"][d.shops["OH"]["county"] == CUYAHOGA]
     unplaced = set(county["tract"]) - set(tracts.index)
     if unplaced:
@@ -599,7 +557,7 @@ def section_cities(d: Data) -> None:
         rows.append(cells)
     head = ["Area", "Tract codes", "Buildings", "Million sq ft", "Electricity TWh", "Share of county (each)"]
     print("\n### Table 5b. Cleveland's commercial buildings in ComStock\n\n" + markdown(head, rows))
-    listed = tracts["in_cleveland"].sum()
+    listed = tracts["in_place"].sum()
     disagree = tracts.dropna()
     moved = ((disagree["land_share_2010"] >= 0.5) != (disagree["land_share_2020"] >= 0.5)).sum()
     print(
@@ -609,7 +567,7 @@ def section_cities(d: Data) -> None:
     rows = []
     for name, (state, _, code, _, _) in PLACES.items():
         df = d.shops[state]
-        df = df[df["tract"].isin(tracts.index[tracts["in_cleveland"]])] if len(code) > 5 else df[df["county"] == code]
+        df = df[df["tract"].isin(tracts.index[tracts["in_place"]])] if len(code) > 5 else df[df["county"] == code]
         rows.append([name, f"{df['weight'].sum():,.0f}", f1(df["ft2"].sum() / 1e6), f"{df['kwh'].sum() / 1e9:.2f}"])
         rows[-1] += [f1(df["kwh"].sum() / df["ft2"].sum()), df["bldg_id"].nunique()]
         rows[-1] += [f"{df['weight'][df['type'] == t].sum():,.0f}" for t in ("Warehouse", "Hospital")]
@@ -822,16 +780,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--section", action="append", choices=SECTIONS, help="only this part; repeatable")
     parser.add_argument("--checksums", action="store_true", help="print the outside files' SHA-256 and stop")
-    parser.add_argument("--write-tracts", type=Path, metavar="FILE", help="write Cleveland's tract list and stop")
+    parser.add_argument("--write-tracts", type=Path, metavar="FILE", help="write a city's tract list and stop")
+    parser.add_argument("--census-place", metavar="CODE", help="the city for --write-tracts: seven digits, state first")
+    parser.add_argument("--force", action="store_true", help="replace the --write-tracts file if it exists")
     args = parser.parse_args(argv)
+    if (args.write_tracts is None) != (args.census_place is None):
+        parser.error("--write-tracts and --census-place go together (for Cleveland, Ohio: --census-place 3916000)")
+    if args.force and args.write_tracts is None:
+        parser.error("--force only applies to --write-tracts")
     try:
         if args.checksums:
             print_checksums(args.data_root / "outside")
         elif args.write_tracts:
-            tracts = city_tracts(args.data_root / "outside/census")
-            tracts = tracts[tracts["land_share"] > 0].round(4).reset_index()
-            tracts.insert(1, "nhgis_tract_gisjoin", tracts["tract_geoid"].map(geoid_to_gisjoin_tract))
-            tracts.to_csv(args.write_tracts, index=False)
+            write_tracts(args.data_root / "outside/census", args.census_place, args.write_tracts, overwrite=args.force)
         else:
             data = Data(args.data_root)
             for name in args.section or SECTIONS:

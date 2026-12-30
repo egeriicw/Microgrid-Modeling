@@ -1,0 +1,34 @@
+## A. calibration: worked examples (made-up numbers)
+1. 100 modelled, 20 with uploads, known count 120: a = (120-20)/(100-20) = 1.2500; buildings stood for = 120. The first draft's 120/100 = 1.2 gave 116
+2. same community, no count, known electricity 5,000: uploads 20 x 60 = 1,200; others 80 x 50 = 4,000; k = (5,000-1,200)/4,000 = 0.9500; total after = 5000
+3. count 120 and electricity 5,000 together: a = 1.2500, others = 80 x 1.25 x 50 = 5,000, k = (5,000-1,200)/5,000 = 0.7600; total after = 5000; buildings = 120
+4. known total 1000 with uploads of 1,200 and 80 buildings without: refused: el community: uploads add up to 1200, known total is 1000
+4. known total 1200 with uploads of 1,200 and 80 buildings without: refused: el community: uploads add up to 1200, known total is 1200
+4b. known total 1,300: k = (1,300-1,200)/4,000 = 0.025: defined, but below 0.5, so the limit of 9.3 stops it
+5. 300 rowhouses + 40 shops; known: 330 rowhouses, electricity 6,500 for all and 2,400 for homes (so 4,100 for shops), gas 1,500 for shops:
+   a = {'rowhouse': 1.1111111111111112}; k = {('el', 'res'): 0.8263, ('el', 'com'): 0.9291, ('gas', 'com'): 1.0622}
+   after: electricity all 6500.000000, homes 2400.000000, shops 4100.000000; gas shops 1500.000000; homes stood for 330.000000; uploads unchanged: True
+6. 50 shuffles of the buildings x every order of the three totals: every building's figures the same to 9 digits: True
+7. community total and both sector totals that disagree: refused: el: sector totals add up to 7400, community total is 6500
+
+## B. vacancy by place and fuel: share empty; an empty home's use as a share of a lived-in one; stage 1 total; lived-in x factor; lived-in with no factor
+DC: empty 9.9% | electricity: share 0.28, stage 1 2.943 TWh, rule 2.943, no factor +7.7%, factor 0.929, factor with electricity's share 0.929 | gas: share 0.29, stage 1 2.822 TWh, rule 2.822, no factor +7.6%, factor 0.930, factor with electricity's share 0.929 | all fuels: share 0.29, stage 1 5.835 TWh, rule 5.835, no factor +7.6%, factor 0.929, factor with electricity's share 0.929
+Philadelphia: empty 12.3% | electricity: share 0.29, stage 1 5.448 TWh, rule 5.448, no factor +9.6%, factor 0.913, factor with electricity's share 0.913 | gas: share 0.33, stage 1 8.909 TWh, rule 8.909, no factor +9.0%, factor 0.917, factor with electricity's share 0.913 | all fuels: share 0.31, stage 1 14.910 TWh, rule 14.910, no factor +9.3%, factor 0.915, factor with electricity's share 0.913
+Richmond: empty 10.0% | electricity: share 0.31, stage 1 1.369 TWh, rule 1.369, no factor +7.5%, factor 0.931, factor with electricity's share 0.931 | gas: share 0.31, stage 1 0.837 TWh, rule 0.837, no factor +7.4%, factor 0.931, factor with electricity's share 0.931 | all fuels: share 0.30, stage 1 2.382 TWh, rule 2.382, no factor +7.6%, factor 0.930, factor with electricity's share 0.931
+Alexandria: empty 7.8% | electricity: share 0.31, stage 1 0.735 TWh, rule 0.735, no factor +5.7%, factor 0.946, factor with electricity's share 0.946 | gas: share 0.16, stage 1 0.645 TWh, rule 0.645, no factor +7.0%, factor 0.935, factor with electricity's share 0.946 | all fuels: share 0.25, stage 1 1.383 TWh, rule 1.383, no factor +6.3%, factor 0.941, factor with electricity's share 0.946
+Cuyahoga: empty 12.4% | electricity: share 0.31, stage 1 5.673 TWh, rule 5.673, no factor +9.4%, factor 0.914, factor with electricity's share 0.914 | gas: share 0.36, stage 1 16.870 TWh, rule 16.870, no factor +8.6%, factor 0.921, factor with electricity's share 0.914 | all fuels: share 0.35, stage 1 22.621 TWh, rule 22.621, no factor +8.8%, factor 0.919, factor with electricity's share 0.914
+Maryland: empty 9.9% | electricity: share 0.29, stage 1 34.324 TWh, rule 34.324, no factor +7.6%, factor 0.929, factor with electricity's share 0.929 | gas: share 0.29, stage 1 23.582 TWh, rule 23.582, no factor +7.6%, factor 0.929, factor with electricity's share 0.929 | all fuels: share 0.29, stage 1 65.293 TWh, rule 65.293, no factor +7.6%, factor 0.929, factor with electricity's share 0.929
+
+## C. building uses with fewer than 30 models
+DC comstock uses: 8 with fewer than 30 models: {}
+DC resstock uses: 4 with fewer than 30 models: {}
+Philadelphia comstock uses: 8 with fewer than 30 models: {}
+Philadelphia resstock uses: 5 with fewer than 30 models: {'mobile_home': 8}
+Richmond comstock uses: 8 with fewer than 30 models: {}
+Richmond resstock uses: 5 with fewer than 30 models: {'single_family_attached': 27, 'mobile_home': 3}
+Alexandria comstock uses: 8 with fewer than 30 models: {'grocery': 14, 'health_care': 14}
+Alexandria resstock uses: 4 with fewer than 30 models: {'multifamily_2_to_4': 12}
+Cuyahoga comstock uses: 8 with fewer than 30 models: {}
+Cuyahoga resstock uses: 5 with fewer than 30 models: {'mobile_home': 12}
+Maryland comstock uses: 8 with fewer than 30 models: {}
+Maryland resstock uses: 5 with fewer than 30 models: {}

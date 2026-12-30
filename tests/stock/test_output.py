@@ -50,7 +50,7 @@ def test_the_words_of_the_review_are_used():
         "the accuracy of the figure."
     ) in text
     headers = [x for x in text.splitlines() if "range (sampling only)" in x]
-    assert len(headers) == 5 and not any(" rows  " in h or h.split("models")[0].endswith("rows ") for h in headers)
+    assert len(headers) == 6 and not any(" rows  " in h or h.split("models")[0].endswith("rows ") for h in headers)
 
 
 def test_a_count_that_cannot_vary_is_called_fixed_and_the_share_of_all_is_empty():
@@ -60,7 +60,7 @@ def test_a_count_that_cannot_vary_is_called_fixed_and_the_share_of_all_is_empty(
     assert " to " in line(text, "share of count", "office")
     com = printed(homes(), "comstock")
     assert line(com, "share of count", "(all)").split() == ["(all)", "1", "60", "60", "0"]
-    assert "totals are fixed by NREL's allocation" in line(com, "count", "(all)") and FIXED not in com
+    assert "fixed by NREL's allocation (no sampling range)" in line(com, "count", "(all)") and FIXED not in com
 
 
 def test_too_few_models_and_few_effective_models():
@@ -152,7 +152,7 @@ def test_a_file_that_git_tracks_is_never_replaced(tmp_path, monkeypatch):
     tracked.unlink()  # deleted in the work tree, still tracked
     with pytest.raises(StockError, match="git keeps"):
         write(tracked)
-    write(tmp_path / "sub" / "new.csv")
+    write(tmp_path / "sub" / "new.csv", allow_in_repository=True)
     git("init", "other")
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))  # as in a git hook; this one does not track it
     with pytest.raises(StockError, match="git keeps"):

@@ -1,0 +1,29 @@
+# What NREL's ComStock should reach of a state's commercial energy sales if it were exact. It leaves out some kinds of
+# building, so a total below sales is expected. Format: docs/reference/reference-data.md. Say only what the evidence says.
+version: 1
+benchmarks:
+  - id: comstock-commercial-electricity
+    product: comstock
+    sector: commercial
+    fuel: electricity
+    year: 2018
+    expected_share: 0.68
+    noise: 0.15
+    text: >-
+      Nationally, the buildings in the federal survey of commercial buildings (CBECS) use 0.866 of the electricity in
+      federal commercial sales, and the kinds of building that ComStock models use 79% of that.
+    evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
+    added: 2026-12-27
+
+  - id: comstock-commercial-natural-gas
+    product: comstock
+    sector: commercial
+    fuel: natural_gas
+    year: 2018
+    expected_share: 0.48
+    noise: 0.15
+    text: >-
+      Nationally, the buildings in the federal survey of commercial buildings (CBECS) use 0.629 of the natural gas in
+      federal commercial sales, and the kinds of building that ComStock models use 76% of that.
+    evidence: {document: docs/validation/s1-6-outside-checks.md, section: 8. What ComStock covers}
+    added: 2026-12-27

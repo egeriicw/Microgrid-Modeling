@@ -134,6 +134,11 @@ def test_no_manifest_no_state_no_root(root, tmp_path):
     refused(root, "download first")
 
 
+def test_a_changed_file_is_refused_with_what_to_do(root):
+    (state_folder(root, "comstock") / county_file("G2400010")).write_text("x")
+    refused(root, "changed since download .run the download again.*G2400010")
+
+
 def test_an_unknown_dataset_is_refused(root):
     with pytest.raises(StockError, match="2024_release_9"):
         build_stock_table("comstock", "2024_release_9", "amy2018", "MD", root)
@@ -259,7 +264,10 @@ def test_a_part_file_and_an_empty_county_folder_are_refused(root):
     folder = state_folder(root, "comstock")
     part = folder / "county=G2400010" / f".MD_G2400010_upgrade0.parquet.{'0' * 32}.part"
     part.write_bytes(b"half")
-    refused(root, "cut off.*part")
+    refused(root, "cut off or is still going .wait for it, or run the download again.*part")
+    with pytest.raises(StockError) as raised:
+        build(root)
+    assert "hour" not in str(raised.value)  # the next download removes it at once
     part.unlink()
     (folder / "county=G2400050").mkdir()
     refused(root, "folders without a table: .*G2400050")

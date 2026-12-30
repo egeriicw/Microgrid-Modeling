@@ -1,0 +1,73 @@
+## A. LABELS, by weight (equal chance in brackets). Electricity; gas over buildings that use gas. Expected value; drawn model after the slash
+resstock DC (1134): close when all known 66% (66%) | close: elec 20 (20) / drawn 28 (28); gas 30 (30) | fair: elec 26 (26) / drawn 34 (34); gas 39 (39) | loose: elec 34 (34) / drawn 43 (43); gas 54 (54)
+resstock Philadelphia (2416): close when all known 82% (82%) | close: elec 21 (21) / drawn 30 (30); gas 25 (25) | fair: elec 27 (27) / drawn 36 (36); gas 30 (30) | loose: elec 35 (35) / drawn 44 (44); gas 40 (40)
+resstock Richmond (369): close when all known 40% (40%) | close: elec 17 (17) / drawn 27 (27); gas 27 (27) | fair: elec 26 (26) / drawn 36 (36); gas 48 (48) | loose: elec 37 (37) / drawn 48 (48); gas 62 (62)
+resstock Alexandria (284): close when all known 23% (23%) | close: elec 20 (20) / drawn 23 (24); gas 40 (40) | fair: elec 26 (26) / drawn 35 (35); gas 43 (43) | loose: elec 33 (33) / drawn 40 (40); gas 53 (53)
+resstock Cuyahoga (2223): close when all known 85% (85%) | close: elec 19 (19) / drawn 26 (26); gas 21 (21) | fair: elec 25 (25) / drawn 32 (32); gas 24 (24) | loose: elec 32 (32) / drawn 41 (41); gas 34 (34)
+resstock Maryland (3000): close when all known 85% (85%) | close: elec 20 (20) / drawn 28 (28); gas 33 (33) | fair: elec 26 (26) / drawn 34 (34); gas 46 (46) | loose: elec 38 (38) / drawn 47 (47); gas 57 (57)
+comstock DC (1662): close when all known 77% (84%) | close: elec 21 (21) / drawn 27 (27); gas 27 (39) | fair: elec 25 (22) / drawn 30 (28); gas 41 (53) | loose: elec 82 (59) / drawn 71 (73); gas 88 (76) | USE AND SIZE KNOWN (two labels): elec 24 (21) / drawn 30 (28); gas 41 (49)
+comstock Philadelphia (1753): close when all known 81% (76%) | close: elec 33 (22) / drawn 40 (30); gas 39 (40) | fair: elec 37 (23) / drawn 41 (30); gas 44 (50) | loose: elec 100 (62) / drawn 75 (76); gas 89 (75) | USE AND SIZE KNOWN (two labels): elec 35 (23) / drawn 41 (30); gas 42 (48)
+comstock Richmond (1410): close when all known 73% (79%) | close: elec 20 (21) / drawn 25 (28); gas 29 (42) | fair: elec 19 (22) / drawn 26 (29); gas 38 (54) | loose: elec 90 (61) / drawn 67 (74); gas 84 (76) | USE AND SIZE KNOWN (two labels): elec 19 (22) / drawn 26 (28); gas 35 (51)
+comstock Alexandria (1101): close when all known 75% (74%) | close: elec 20 (23) / drawn 27 (29); gas 29 (40) | fair: elec 23 (23) / drawn 27 (30); gas 48 (49) | loose: elec 93 (57) / drawn 67 (74); gas 99 (76) | USE AND SIZE KNOWN (two labels): elec 22 (23) / drawn 27 (30); gas 41 (46)
+comstock Cuyahoga (1655): close when all known 81% (84%) | close: elec 27 (21) / drawn 26 (26); gas 29 (34) | fair: elec 33 (24) / drawn 44 (32); gas 31 (43) | loose: elec 102 (58) / drawn 73 (74); gas 86 (71) | USE AND SIZE KNOWN (two labels): elec 31 (23) / drawn 39 (30); gas 31 (40)
+comstock Maryland (1839): close when all known 86% (79%) | close: elec 22 (22) / drawn 28 (28); gas 39 (39) | fair: elec 22 (22) / drawn 32 (30); gas 47 (56) | loose: elec 96 (60) / drawn 71 (74); gas 76 (75) | USE AND SIZE KNOWN (two labels): elec 22 (22) / drawn 30 (29); gas 44 (51)
+
+## B. NUMBER OF CANDIDATES, all details, electricity, by weight (equal chance in brackets): one building expected value; drawn; range holds truth 5-95|2.5-97.5|low-high
+DC resstock K=1: expected 26 (26); drawn 27 (27); holds -
+DC resstock K=5: expected 23 (23); drawn 28 (29); holds 68|68|68 (68|68|68)
+DC resstock K=20: expected 22 (22); drawn 30 (30); holds 82|92|92 (82|92|92)
+DC resstock K=50: expected 23 (23); drawn 31 (31); holds 89|93|97 (89|93|97)
+DC comstock K=1: expected 26 (24); drawn 27 (24); holds -
+DC comstock K=5: expected 22 (21); drawn 26 (25); holds 56|58|60 (62|65|68)
+DC comstock K=20: expected 21 (21); drawn 28 (27); holds 80|83|85 (82|87|91)
+DC comstock K=50: expected 23 (22); drawn 30 (30); holds 83|87|90 (86|91|97)
+Philadelphia resstock K=1: expected 27 (27); drawn 29 (29); holds -
+Philadelphia resstock K=5: expected 23 (23); drawn 30 (30); holds 69|69|69 (69|69|69)
+Philadelphia resstock K=20: expected 22 (22); drawn 30 (30); holds 82|91|91 (82|91|91)
+Philadelphia resstock K=50: expected 22 (22); drawn 31 (31); holds 88|93|96 (88|93|96)
+Philadelphia comstock K=1: expected 32 (22); drawn 33 (23); holds -
+Philadelphia comstock K=5: expected 31 (21); drawn 38 (25); holds 64|65|67 (65|67|69)
+Philadelphia comstock K=20: expected 34 (22); drawn 36 (28); holds 77|79|83 (81|86|92)
+Philadelphia comstock K=50: expected 32 (24); drawn 41 (31); holds 79|86|91 (86|91|97)
+Cuyahoga comstock K=1: expected 36 (23); drawn 37 (24); holds -
+Cuyahoga comstock K=5: expected 28 (20); drawn 36 (24); holds 62|65|66 (64|67|69)
+Cuyahoga comstock K=20: expected 30 (21); drawn 37 (27); holds 81|85|86 (82|87|92)
+Cuyahoga comstock K=50: expected 31 (22); drawn 39 (30); holds 82|85|96 (87|92|97)
+Maryland comstock K=1: expected 25 (25); drawn 24 (25); holds -
+Maryland comstock K=5: expected 22 (22); drawn 23 (25); holds 64|67|69 (65|67|69)
+Maryland comstock K=20: expected 20 (21); drawn 27 (27); holds 79|87|93 (80|86|91)
+Maryland comstock K=50: expected 20 (23); drawn 31 (29); holds 87|91|97 (85|90|96)
+
+## C. WEIGHTS, 20 candidates, electricity, one building expected value by weight with its 5th-95th from resampling (equal chance in brackets): all details / parcel record
+DC comstock from data: 21 (17-25) [21], hundred 4 / 24 (20-30) [22], hundred 5
+DC comstock all equal: 27 (22-34) [25], hundred 5 / 25 (19-32) [23], hundred 5
+DC comstock same use, then nearest floor area: 24 (20-31) [22], hundred 5 / 24 (20-32) [22], hundred 5
+Philadelphia comstock from data: 34 (24-43) [22], hundred 7 / 31 (25-43) [24], hundred 7
+Philadelphia comstock all equal: 38 (30-48) [26], hundred 10 / 37 (28-53) [24], hundred 7
+Philadelphia comstock same use, then nearest floor area: 31 (27-45) [24], hundred 7 / 31 (26-45) [24], hundred 7
+Cuyahoga comstock from data: 30 (22-33) [21], hundred 5 / 34 (28-37) [25], hundred 5
+Cuyahoga comstock all equal: 38 (29-45) [26], hundred 11 / 28 (23-38) [25], hundred 5
+Cuyahoga comstock same use, then nearest floor area: 29 (23-39) [25], hundred 5 / 29 (23-39) [25], hundred 5
+Maryland comstock from data: 20 (17-24) [21], hundred 5 / 28 (22-31) [23], hundred 5
+Maryland comstock all equal: 25 (22-28) [27], hundred 10 / 27 (23-29) [24], hundred 5
+Maryland comstock same use, then nearest floor area: 24 (20-26) [23], hundred 5 / 24 (18-26) [23], hundred 5
+
+## D. ALL FUELS, one building, expected value, by weight (equal chance)
+DC resstock all details 21 (21); parcel record 21 (21)
+DC comstock all details 22 (21); parcel record 21 (22)
+Philadelphia resstock all details 20 (20); parcel record 21 (21)
+Philadelphia comstock all details 25 (20); parcel record 23 (21)
+Cuyahoga comstock all details 18 (19); parcel record 15 (19)
+Maryland comstock all details 20 (20); parcel record 24 (21)
+
+## E. PEAKS, Washington, electricity
+resstock all details: ONE by weight (equal chance): drawn as it is 43 (43), scaled example 42 (42), average of candidates 50 (50), middle of candidates' peaks 33 (33) [32-35], hour of day off 4h (4h) | HUNDRED by weight, middle of 40 repeats: typical 5.7%, 9 in 10 within 16.2%, bias -2.9%, hour off 2h, range of repeats holds true peak 5-95 80%, 2.5-97.5 84%
+resstock parcel record: ONE by weight (equal chance): drawn as it is 53 (53), scaled example 49 (49), average of candidates 56 (56), middle of candidates' peaks 40 (40) [38-42], hour of day off 4h (4h) | HUNDRED by weight, middle of 40 repeats: typical 8.8%, 9 in 10 within 20.8%, bias -1.2%, hour off 2h, range of repeats holds true peak 5-95 84%, 2.5-97.5 91%
+comstock all details: ONE by weight (equal chance): drawn as it is 25 (25), scaled example 24 (24), average of candidates 22 (19), middle of candidates' peaks 23 (19) [18-28], hour of day off 2h (2h) | HUNDRED by weight, middle of 40 repeats: typical 3.4%, 9 in 10 within 7.8%, bias +0.3%, hour off 0h, range of repeats holds true peak 5-95 92%, 2.5-97.5 95%
+comstock parcel record: ONE by weight (equal chance): drawn as it is 37 (34), scaled example 31 (31), average of candidates 30 (26), middle of candidates' peaks 27 (26) [24-31], hour of day off 3h (3h) | HUNDRED by weight, middle of 40 repeats: typical 4.2%, 9 in 10 within 10.0%, bias +0.4%, hour off 1h, range of repeats holds true peak 5-95 88%, 2.5-97.5 92%
+
+## F. RANGE OF A SMALL TOTAL from repeats, parcel record, electricity, by weight: holds truth 5-95 / 2.5-97.5 of repeats (half-width of each)
+DC resstock N=1: 83% / 87% (+-76% / 90%), candidates' 2.5-97.5: 87% | N=2: 90% / 95% (+-56% / 66%) | N=5: 90% / 95% (+-36% / 42%) | N=10: 84% / 90% (+-26% / 31%) | N=30: 85% / 91% (+-17% / 20%) | N=100: 91% / 95% (+-10% / 11%)
+DC comstock N=1: 76% / 79% (+-51% / 59%), candidates' 2.5-97.5: 79% | N=2: 80% / 85% (+-42% / 49%) | N=5: 81% / 86% (+-32% / 37%) | N=10: 85% / 89% (+-27% / 32%) | N=30: 83% / 90% (+-18% / 21%) | N=100: 84% / 90% (+-11% / 13%)
+Philadelphia resstock N=1: 87% / 92% (+-86% / 104%), candidates' 2.5-97.5: 94% | N=2: 84% / 92% (+-62% / 72%) | N=5: 86% / 92% (+-38% / 45%) | N=10: 89% / 96% (+-28% / 33%) | N=30: 87% / 93% (+-16% / 19%) | N=100: 90% / 94% (+-9% / 11%)
+Philadelphia comstock N=1: 76% / 78% (+-65% / 68%), candidates' 2.5-97.5: 79% | N=2: 78% / 85% (+-45% / 53%) | N=5: 81% / 85% (+-36% / 41%) | N=10: 85% / 90% (+-30% / 35%) | N=30: 86% / 90% (+-20% / 24%) | N=100: 87% / 91% (+-14% / 16%)

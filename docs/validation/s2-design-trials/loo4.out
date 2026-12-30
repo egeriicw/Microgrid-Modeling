@@ -1,0 +1,32 @@
+resstock weights {'building_use': 0.174, 'floor_area': 0.241, 'vintage': 0.039, 'stories': 0.039, 'dwelling_units': 0.082, 'heating_fuel': 0.151, 'heating_system': 0.121, 'cooling_system': 0.072, 'water_heating_fuel': 0.08}
+resstock mean distance of two random buildings {'building_use': 0.583, 'floor_area': 0.354, 'vintage': 0.413, 'stories': 0.416, 'dwelling_units': 0.311, 'heating_fuel': 0.601, 'heating_system': 0.608, 'cooling_system': 0.643, 'water_heating_fuel': 0.56}
+resstock cost of a blank (weight x mean distance) {'building_use': np.float64(0.102), 'floor_area': np.float64(0.085), 'vintage': np.float64(0.016), 'stories': np.float64(0.016), 'dwelling_units': np.float64(0.026), 'heating_fuel': np.float64(0.091), 'heating_system': np.float64(0.074), 'cooling_system': np.float64(0.046), 'water_heating_fuel': np.float64(0.045)} sum 0.501
+resstock score floor by scenario {'all details': 0, 'parcel record + heating fuel': np.float64(0.165), 'parcel record': np.float64(0.256), 'footprint + use': np.float64(0.297), 'use only': np.float64(0.399), 'nothing': np.float64(0.501)}
+comstock weights {'building_use': 0.8, 'floor_area': 0.097, 'vintage': 0.012, 'stories': 0.01, 'heating_fuel': 0.025, 'heating_system': 0.032, 'cooling_system': 0.013, 'water_heating_fuel': 0.013}
+comstock mean distance of two random buildings {'building_use': 0.788, 'floor_area': 0.277, 'vintage': 0.442, 'stories': 0.191, 'heating_fuel': 0.483, 'heating_system': 0.56, 'cooling_system': 0.32, 'water_heating_fuel': 0.52}
+comstock cost of a blank (weight x mean distance) {'building_use': np.float64(0.63), 'floor_area': np.float64(0.027), 'vintage': np.float64(0.005), 'stories': np.float64(0.002), 'heating_fuel': np.float64(0.012), 'heating_system': np.float64(0.018), 'cooling_system': np.float64(0.004), 'water_heating_fuel': np.float64(0.007)} sum 0.704
+comstock score floor by scenario {'all details': 0, 'parcel record': np.float64(0.041), 'footprint + use': np.float64(0.046), 'use only': np.float64(0.074), 'footprint, no use': np.float64(0.676), 'nothing': np.float64(0.704)}
+DC           resstock all details    K= 5: one building's range holds its true electricity   68% | total of 100: range holds truth   78%, half-width  5.2%
+DC           resstock all details    K=20: one building's range holds its true electricity   82% | total of 100: range holds truth   89%, half-width  6.6%
+DC           resstock all details    K=50: one building's range holds its true electricity   89% | total of 100: range holds truth   83%, half-width  7.1%
+DC           resstock parcel record  K= 5: one building's range holds its true electricity   72% | total of 100: range holds truth   86%, half-width  8.8%
+DC           resstock parcel record  K=20: one building's range holds its true electricity   82% | total of 100: range holds truth   87%, half-width  9.2%
+DC           resstock parcel record  K=50: one building's range holds its true electricity   89% | total of 100: range holds truth   92%, half-width  8.9%
+DC           comstock all details    K= 5: one building's range holds its true electricity   62% | total of 100: range holds truth   78%, half-width  6.0%
+DC           comstock all details    K=20: one building's range holds its true electricity   82% | total of 100: range holds truth   86%, half-width  7.3%
+DC           comstock all details    K=50: one building's range holds its true electricity   86% | total of 100: range holds truth   78%, half-width  7.9%
+DC           comstock parcel record  K= 5: one building's range holds its true electricity   67% | total of 100: range holds truth   74%, half-width  7.0%
+DC           comstock parcel record  K=20: one building's range holds its true electricity   82% | total of 100: range holds truth   84%, half-width  7.9%
+DC           comstock parcel record  K=50: one building's range holds its true electricity   85% | total of 100: range holds truth   89%, half-width  8.3%
+Philadelphia resstock all details    K= 5: one building's range holds its true electricity   69% | total of 100: range holds truth   78%, half-width  4.9%
+Philadelphia resstock all details    K=20: one building's range holds its true electricity   82% | total of 100: range holds truth   82%, half-width  5.8%
+Philadelphia resstock all details    K=50: one building's range holds its true electricity   88% | total of 100: range holds truth   82%, half-width  6.1%
+Philadelphia resstock parcel record  K= 5: one building's range holds its true electricity   76% | total of 100: range holds truth   87%, half-width  8.3%
+Philadelphia resstock parcel record  K=20: one building's range holds its true electricity   83% | total of 100: range holds truth   90%, half-width  8.8%
+Philadelphia resstock parcel record  K=50: one building's range holds its true electricity   89% | total of 100: range holds truth   88%, half-width  8.8%
+Philadelphia comstock all details    K= 5: one building's range holds its true electricity   65% | total of 100: range holds truth   80%, half-width  6.1%
+Philadelphia comstock all details    K=20: one building's range holds its true electricity   81% | total of 100: range holds truth   76%, half-width  8.2%
+Philadelphia comstock all details    K=50: one building's range holds its true electricity   86% | total of 100: range holds truth   71%, half-width 10.2%
+Philadelphia comstock parcel record  K= 5: one building's range holds its true electricity   62% | total of 100: range holds truth   74%, half-width  6.8%
+Philadelphia comstock parcel record  K=20: one building's range holds its true electricity   80% | total of 100: range holds truth   83%, half-width  8.1%
+Philadelphia comstock parcel record  K=50: one building's range holds its true electricity   86% | total of 100: range holds truth   90%, half-width  8.9%

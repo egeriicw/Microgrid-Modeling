@@ -61,11 +61,17 @@ def test_json_carries_provenance_and_method(go, tmp_path):
     assert (doc["method"]["seed"], doc["method"]["resamples"]) == (9, 250)
     assert doc["basis"] == "buildings" and doc["notes"]
     first = doc["figures"][0]
-    assert (
-        first["vintage"] == "before_1960"
-        and first["low"] is None
-        and first["range"].startswith("no range: totals are fixed")
-    )
+    assert (first["vintage"], first["low"], first["range"]) == ("before_1960", None, "too few models")
+    assert doc["method"]["name"] == "models within strata, floor area held fixed"
+
+
+def test_the_limit_for_single_models_can_be_set(go):
+    """Both models are in one stratum, which leaves out half of its variation; a county with one model leaves out all."""
+    options = ("--measure", "annual_energy.electricity.total", "--min-models", 1, "--county", "24001")
+    assert "too narrow: about 100% of its variation is missing (groups of 3 models or fewer)" in go(*options)[1]
+    assert "too narrow: about" not in go(*options, "--max-single-model-share", 1)[1]
+    code, _, err = go(*options, "--max-single-model-share", 2)
+    assert code == 2 and "max_single_model_share" in err
 
 
 def test_csv_carries_provenance_in_comment_lines(go, tmp_path):
@@ -85,7 +91,8 @@ def test_csv_carries_provenance_in_comment_lines(go, tmp_path):
         (["--measure", "stories"], "stories"),
         (["--out", "out.xlsx"], "out.xlsx"),
         (["--out", "no/such/folder/out.csv"], "folder"),
-        (["--state", "VA"], "VA"),
+        (["--state", "VA"], "download first"),
+        (["--state", "XX"], "'XX' is not a state code"),
         (["--seed", "-1"], "seed"),
         (["--resamples", "100"], "at least 200"),
         (["--county", "24999"], "24999"),
@@ -94,6 +101,11 @@ def test_csv_carries_provenance_in_comment_lines(go, tmp_path):
 def test_a_refusal_ends_with_an_error(go, extra, match):
     code, out, err = go(*extra)
     assert (code, out) == (2, "") and err.startswith("error: ") and match in err
+
+
+def test_a_wrong_state_code_is_not_answered_with_download_first(go):
+    assert "download" not in go("--state", "XX")[2]
+    assert go("--state", "md")[0] == 0  # as the downloader takes it
 
 
 def test_a_county_is_summarised_and_named(go, tmp_path):

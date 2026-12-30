@@ -192,3 +192,17 @@ def test_verify_can_be_limited_to_one_folder(tmp_path):
 def test_lock_file_is_not_part_of_the_data(tmp_path):
     (tmp_path / mf.LOCK_NAME).write_bytes(b"")
     assert mf.build_manifest(tmp_path).files == {}
+
+
+@pytest.mark.parametrize("text", ["{", '{"version": 2, "files": []}', '{"version": 1, "files": [{"path": "a"}]}'])
+def test_an_unusable_manifest_says_what_to_do(tmp_path, text):
+    path = tmp_path / mf.MANIFEST_NAME
+    path.write_text(text)
+    with pytest.raises(CatalogError, match="move it away and run the downloads again"):
+        mf.read_manifest(path)
+
+
+def test_a_manifest_that_is_not_there_is_not_called_damaged(tmp_path):
+    with pytest.raises(CatalogError, match="cannot read manifest") as stop:
+        mf.read_manifest(tmp_path / mf.MANIFEST_NAME)
+    assert "move it away" not in str(stop.value)

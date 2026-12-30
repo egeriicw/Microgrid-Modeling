@@ -10,6 +10,11 @@ translates one data source into these concepts). Project terms are in the [gloss
 The current definition is [`src/microgrid/ontology/ontology.yaml`](../../src/microgrid/ontology/ontology.yaml),
 version 1. If this page and that file differ, the file is right.
 
+**The version.** Mapping profiles and [saved stock tables](../runbooks/download-nrel-data.md#5-keep-the-stock-table-in-one-file)
+name the version they were made with, and another version is refused. Raise it whenever an existing concept changes its
+meaning, unit or allowed values, or goes away. The `hourly_energy` family was added without raising it, because nothing
+that existed changed.
+
 Two public data sources are referred to throughout. **ResStock** (homes) and **ComStock** (commercial buildings) are
 simulated building datasets from NREL, the US National Renewable Energy Laboratory.
 
@@ -110,6 +115,30 @@ backup heat.
 Some end uses exist in only one product (for example `refrigeration` is ComStock only, `plug_loads` is ResStock
 only). The two products share a key only where they measure the same thing.
 
+## The `hourly_energy` family
+
+The same energy, hour by hour: the columns of the [hourly store](./hourly-profiles.md).
+
+- Keys are formed as `hourly_energy.<fuel>.<end_use>`. Type `number`, unit `kWh per hour`: the energy used in one hour.
+- Each figure is for the hour that **begins** at the time shown, in Eastern Standard Time all year, as stored. It is
+  for one simulated model, **not** multiplied by its weight.
+- Basis: ResStock per dwelling unit, ComStock per building.
+- Minimum 0, except `electricity.net` and `electricity.pv`. Solar generation (`pv`) is never above 0.
+
+| Fuel key | End-use keys that exist |
+|---|---|
+| `electricity` | `total`, `heating`, `cooling`, `water_heating`, `other_uses`, `net`, `pv` |
+| `natural_gas` | `total`, `heating`, `water_heating`, `other_uses` |
+| `fuel_oil`, `propane` | `total` |
+| `district_heating`, `district_cooling` | `total` (ComStock only) |
+
+Each concept names its **counterpart**, the `annual_energy` concept with the same fuel and end use, and means the same.
+`other_uses` has none. It is the fuel's total minus the end uses listed in its `total_minus`: heating, cooling and water
+heating for electricity; heating and water heating for gas.
+
+These concepts have no `links`, because NREL's annual files have no such fields. The hourly reader takes units and
+definitions from here, and refuses to run if the store's columns and this family differ.
+
 ## Warnings before you use the numbers
 
 | Warning | What it means for you |
@@ -164,10 +193,13 @@ is broken.
 
 **Families**
 
-- A family needs `key`, `label`, `dtype` (`number` or `integer`), `unit`, `source_units`, `fuels`, `end_uses`,
-  `members`.
+- A family needs `key`, `label`, `dtype` (`number` or `integer`), `unit`, `fuels`, `end_uses`, `members`, and either
+  `source_units` or `counterpart`.
 - Each member names a `fuel` and `end_use` from the family's lists. Every listed fuel and end use must be used.
-- One source field cannot be counted by two members.
+- With `source_units`, members have `links`. One source field cannot be counted by two members.
+- With `counterpart` (the key of a family listed earlier), members have no `links`. A member that the counterpart also
+  has means the same. Any other member needs `total_minus`, the end uses it leaves out of its fuel's total. Products and
+  basis follow from the counterpart, and `basis` must agree with them.
 - A member can set its own `minimum` or `maximum`, or lift the family's with `null`.
 
 **Also required**

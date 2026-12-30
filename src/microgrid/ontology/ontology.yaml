@@ -7,7 +7,10 @@
 # about something else counts as absent, except in the last field) or split (the field also holds another concept).
 # `basis` says what one row's value describes in each product: one dwelling_unit or the whole building.
 # `minimum` and `maximum` are the smallest and largest value allowed, in the concept's unit; a family's apply to every
-# member that does not set its own, and null lifts them. `bedes` stays empty until a term has been checked against BEDES.
+# member that does not set its own, and null lifts them. A family with a `counterpart` is not in NREL's annual files and
+# has no links: each member means the same as the member of that family with the same fuel and end use, or says in
+# `total_minus` which end uses it leaves out of the fuel's total. Its products follow from that.
+# `bedes` stays empty until a term has been checked against BEDES.
 version: 1
 
 concepts:
@@ -660,3 +663,85 @@ families:
         links:
           resstock: [out.site_energy.net.energy_consumption..kwh]
           comstock: [out.site_energy.net.energy_consumption..kwh]
+
+  # The columns of the hourly store (docs/reference/hourly-profiles.md), keyed hourly_energy.<fuel>.<end_use>.
+  - key: hourly_energy
+    label: Hourly energy
+    dtype: number
+    unit: kWh per hour
+    counterpart: annual_energy
+    minimum: 0  # except pv and net, as in annual_energy
+    description: >-
+      Energy used in the hour that begins at the time shown, so 00:00 means midnight to 1 a.m. There is one figure for
+      each of the 8,760 hours of the weather year 2018. The clock is Eastern Standard Time all year, in every state, as
+      stored, and never jumps: in summer, add one hour for the time on the wall. The figure is for one simulated model,
+      not multiplied by its weight: one dwelling unit in ResStock, one whole building in ComStock.
+    basis: {resstock: dwelling_unit, comstock: building}
+    fuels:
+      - {key: electricity, label: Electricity}
+      - {key: natural_gas, label: Natural gas}
+      - {key: fuel_oil, label: Fuel oil}
+      - {key: propane, label: Propane}
+      - {key: district_heating, label: District heating}
+      - {key: district_cooling, label: District cooling}
+    end_uses:
+      - {key: total, label: Total}
+      - {key: heating, label: Space heating}
+      - {key: cooling, label: Space cooling}
+      - {key: water_heating, label: Water heating}
+      - {key: other_uses, label: All other uses}
+      - {key: net, label: Total minus on-site generation}
+      - {key: pv, label: Solar generation}
+    members:
+      - fuel: electricity
+        end_use: total
+        description: All electricity used, before solar generation is taken off.
+      - fuel: electricity
+        end_use: heating
+        description: Electricity for space heating, with heat pump backup heat, without fans and pumps.
+      - fuel: electricity
+        end_use: cooling
+        description: Electricity for space cooling, without fans and pumps.
+      - fuel: electricity
+        end_use: water_heating
+        description: Electricity for heating water. The pump of a solar water heater is in other_uses.
+      - fuel: electricity
+        end_use: other_uses
+        total_minus: [heating, cooling, water_heating]
+        description: >-
+          All electricity that is not for space heating, space cooling or water heating, such as lighting, appliances,
+          equipment, refrigeration, fans and pumps.
+      - fuel: electricity
+        end_use: net
+        minimum: null
+        description: Electricity used minus solar generation. Below zero in an hour when solar makes more than is used.
+      - fuel: electricity
+        end_use: pv
+        minimum: null
+        maximum: 0
+        description: Solar generation, written as a negative number, or zero.
+      - fuel: natural_gas
+        end_use: total
+        description: All natural gas used.
+      - fuel: natural_gas
+        end_use: heating
+        description: Natural gas for space heating, with backup heat for a heat pump.
+      - fuel: natural_gas
+        end_use: water_heating
+        description: Natural gas for heating water.
+      - fuel: natural_gas
+        end_use: other_uses
+        total_minus: [heating, water_heating]
+        description: All natural gas that is not for space heating or water heating, such as cooking and clothes drying.
+      - fuel: fuel_oil
+        end_use: total
+        description: All fuel oil used.
+      - fuel: propane
+        end_use: total
+        description: All propane used.
+      - fuel: district_heating
+        end_use: total
+        description: All heat bought from a plant that serves many buildings. ComStock only.
+      - fuel: district_cooling
+        end_use: total
+        description: All cooling bought, as chilled water, from a plant that serves many buildings. ComStock only.

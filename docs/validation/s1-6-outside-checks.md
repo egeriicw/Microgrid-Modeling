@@ -338,7 +338,7 @@ in section 10, then run:
 
 ```bash
 uv run python scripts/outside_checks.py --data-root /home/user/microgrid-data \
-    --write-tracts /home/user/microgrid-data/outside/cleveland_tracts.csv
+    --write-tracts /home/user/microgrid-data/outside/cleveland_tracts.csv --census-place 3916000
 ```
 
 It adds up the land area of each tract's blocks inside the city and keeps tracts at least half inside.
@@ -534,6 +534,8 @@ hospital in Richmond.
 - That a city's energy total is right. We have no utility sales by city; only home counts and mix were checked there.
 - Why homes are high, why Maryland is off, or why gas is uneven.
 - Any range for ComStock. Its method is under review, so none is given.
+  **Later correction (2026-12-28):** the method is no longer under review. It was replaced on 2026-12-24, and ComStock
+  figures now have ranges: see [`stock-ranges.md`](../reference/stock-ranges.md). The tables here still have none.
 - That matches on home counts are independent evidence. They are not.
 
 **For the owner to weigh (we changed nothing):** showing home electricity beside the state's sales ratio; warning on
@@ -635,3 +637,5 @@ and the State Energy Data System's technical notes.
 | `eia/recs2020_ce2.1.xlsx` | <https://www.eia.gov/consumption/residential/data/2020/c%26e/xls/ce2.1.xlsx> | `14c8a8c29b419eae27a477347cf70569720544ce51d441e391f4e97d540ef7ff` |
 | `eia/recs2020_state_ce2.1.xlsx` | <https://www.eia.gov/consumption/residential/data/2020/state/xls/ce2.1.st.xlsx> | `c896d660cc99ee8f42e2446675cb0d5f490b3a9b87fcb9f609c5c5d74caaf9eb` |
 | `eia/sales_annual_a.xlsx` | <https://www.eia.gov/electricity/data/state/sales_annual_a.xlsx> | `9b8c4dd49ec3f869ecd1a96dc6837b151d626136e32b8ebe5f49da484556b637` |
+
+Correction, 2026-12-28: the tract-list command now needs `--census-place` and names its last column `in_place`, not `in_cleveland`. A list made again has the same rows as the one recorded above, but not the same checksum.

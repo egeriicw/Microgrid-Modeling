@@ -5,7 +5,8 @@ Last verified against the repository: 2026-11-19 (batch 1 rows by the records ke
 Maintained by the Business Analyst role (see `agent-team.md`). A requirement is **Done** only when it has a green
 test, merged code, and updated docs. Generated from `docs/PRD.md` on 2026-11-06; statuses re-established from the
 repository (tests that exist and exercise the acceptance criteria, plus code that exists) on 2026-11-17; Wave 1 batch 1
-rows (FR-ENG-4/10/11/13, FR-WEB-1/2/5/8, FR-PLAT-2/4) updated 2026-11-19.
+rows (FR-ENG-4/10/11/13, FR-WEB-1/2/5/8, FR-PLAT-2/4) updated 2026-11-19. Stage 1 work packages (last table) added
+2026-12-28; the FR rows were not re-checked then.
 
 Status words: **Done**, **Partial** (the note says which acceptance criteria are met and which are not), **Not started**.
 A skipped, xfail or placeholder test is not evidence. Paths in Tests and Code are relative to the repo root unless
@@ -68,3 +69,29 @@ count as evidence: `api/tests/test_runs_api.py`, `test_configs_api.py`, `test_sc
 | FR-PLAT-5 | MUST | CI gates merges | 1 | tests/test_ci_config.py, tests/test_deploy_fixpass.py | .github/workflows/ci.yml, pyproject.toml tool config | docs/sprints/sprint-1-backlog.md | Done (lint, format, types, tests with coverage on every push; API job has an 85% coverage floor, root job reports coverage without a threshold; workflow shows uncommitted edits at verification time) |
 | FR-PLAT-6 | SHOULD | Public demo with live capped computation | 4 (stretch), L2 | api/tests/test_auth_roles.py, api/tests/test_fix_pass_results.py, api/tests/test_l2_4_run_quotas.py, api/tests/test_qa_l2_4_hostile.py, tests/test_deploy_l2_3.py | api/src/microgrid_api/services/demo.py, services/quotas.py, config.py, deploy/demo-compositions.yaml | docs/research/hosting-options.md | Local demo role and per-caller run limits done (2026-12-10; limits tested on SQLite and a throwaway Postgres 16 by QA, not on the stack's Postgres 17). Public hosting still deferred (owner decision 1) |
 | FR-PLAT-7 | SHOULD | Public repo readiness (license, README, CONTRIBUTING, no secrets or large data, data attribution) | 4 |  |  | README.md, docs/reference/data-licenses.md | Partial (README and data-licenses note exist; no LICENSE file (owner decision pending), no CONTRIBUTING, no history scan for secrets or large data; README status section is out of date) |
+
+## Stage 1 work packages (building stock layer)
+
+Requirements come from `docs/stage-1-design.md`, not the PRD. Checked 2026-12-28 after S1-16: the full root suite ran
+(3,894 tests passed, none failed, 29 skipped, 4 expected failures). "Done" means built, tested and documented; the review column in the
+design's section 13 says what was independently reviewed. Real-data runs are those named in the validation reports and
+the runbooks.
+
+| ID | Title | Tests | Code | Docs | Status |
+|---|---|---|---|---|---|
+| S1-1, S1-4b | Ontology and city concept | tests/ontology/ | src/microgrid/ontology/ | docs/reference/ontology.md | Done (S1-4b not independently reviewed) |
+| S1-2 | Mapping profiles and import | tests/mapping/ | src/microgrid/mapping/ | docs/reference/mapping-profiles.md | Done (CSV and Parquet; no shapefile) |
+| S1-3 | NREL downloader | tests/test_datasets_oedi.py, tests/test_qa_datasets_oedi.py | src/microgrid/datasets/oedi.py | docs/runbooks/download-nrel-data.md | Done |
+| S1-4 | NREL profiles and check script | tests/mapping/, tests/test_check_nrel_profiles.py | src/microgrid/mapping/profiles/, scripts/check_nrel_profiles.py | docs/reference/mapping-profiles.md | Done |
+| S1-5, S1-5b, S1-5c | Stock table, summaries, ranges | tests/stock/ | src/microgrid/stock/ | docs/reference/stock-ranges.md | Done (ranges by heating fuel too wide; some counts too narrow) |
+| S1-6 | Outside checks | tests/test_outside_checks.py | scripts/outside_checks.py | docs/validation/s1-6-outside-checks.md | Done (not independently reviewed) |
+| S1-7a, S1-7b | Reference data and utility sales | tests/reference/ | src/microgrid/reference/ | docs/reference/reference-data.md | Done (S1-7b not independently reviewed) |
+| S1-7, S1-7c | Stock report | tests/reports/ | src/microgrid/reports/ | docs/runbooks/make-a-stock-report.md | Done |
+| S1-8, S1-8b | Hourly profiles | tests/profiles/, tests/test_datasets_timeseries.py, tests/test_qa_datasets_timeseries.py, tests/test_check_hourly_profiles.py | src/microgrid/profiles/, src/microgrid/datasets/timeseries.py, scripts/check_hourly_profiles.py | docs/reference/hourly-profiles.md | Done for DC and four places (3 Cuyahoga homes refused; hourly names in the ontology since S1-9) |
+| S1-9 | Hourly concepts, saved stock table, summaries by place | tests/ontology/, tests/stock/test_saved_table.py, test_by_place.py | src/microgrid/ontology/, src/microgrid/stock/store.py, summary.py | docs/runbooks/summarise-the-stock.md, docs/reference/stock-ranges.md | Done |
+| S1-10, S1-14 | Results pages and local server | tests/reports/test_site.py, test_site_server.py, test_site_fixes.py, test_qa_site.py, test_qa_site_charts.py, test_qa3_site.py | src/microgrid/reports/site/, scripts/check_site_in_browser.js | docs/runbooks/view-stage-1-results.md | Done (no ranges for hourly peaks: owner) |
+| S1-11 | Fixes from the second review | tests/reports/test_review_fixes.py, test_qa2_stock_report.py, tests/reference/test_qa2_reference.py, tests/profiles/test_qa2_profiles.py | src/microgrid/reference/, src/microgrid/profiles/clock.py | docs/reference/reference-data.md | Done |
+| S1-12, S1-13 | Fixes from the end-to-end check | tests/test_qa_stage1_e2e.py, tests/test_check_nrel_profiles.py, tests/stock/test_known_problems.py | src/microgrid/datasets/, src/microgrid/profiles/reduce.py, src/microgrid/stock/marks.py, scripts/ | docs/validation/s1-end-to-end-qc.md | Done (open: Delaware has no warning, owner) |
+| S1-15 | Security fixes | tests/test_sec_stage1_datasets.py, tests/stock/test_sec_stock.py, test_safe_output.py, tests/reports/test_sec_reports.py, test_safe_reports.py | src/microgrid/datasets/, src/microgrid/stock/, src/microgrid/reports/, .gitignore, private/ | docs/security/s1-security-review.md | Done (not re-reviewed) |
+| S1-16 | Fixes from the final review | tests/reports/test_places_that_fit.py, test_state_warnings.py, test_qa3_places.py, tests/stock/test_table_seal.py, test_qa3_stock.py, tests/reference/test_name_and_state.py | src/microgrid/reference/, src/microgrid/stock/, src/microgrid/reports/, src/microgrid/mapping/importer.py | docs/validation/s1-final-round-review.md, docs/decision-log.md | Done (not reviewed) |
+

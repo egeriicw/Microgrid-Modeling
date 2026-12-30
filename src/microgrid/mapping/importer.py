@@ -7,7 +7,9 @@ estimated is counted in the report. Three things are left as they are; the repor
 - Number text that is not exactly a whole number is rounded to the nearest float.
 - A blank line is not a row, which in a CSV with one column means that an empty cell must be written as "".
 
-A cell in a CSV may hold up to ``MAX_CELL`` characters, and a row up to ``_CSV_BLOCK`` bytes.
+A cell in a CSV may hold up to ``MAX_CELL`` characters, and a row up to ``_CSV_BLOCK`` bytes. A file may have up to
+``MAX_FILE_BYTES`` bytes, ``MAX_ROWS`` rows (in a CSV: lines) and, for Parquet, ``MAX_UNPACKED_BYTES`` bytes unpacked.
+More is refused before the rows are read.
 """
 
 from __future__ import annotations
@@ -79,6 +81,7 @@ def import_file(path: Path | str, profile: MappingProfile, ontology: Ontology) -
         raise MappingError(f"cannot import {path}: only {sorted(readers)} files are supported")
     list_fields, read = readers[path.suffix.lower()]
     try:
+        _check_size(path)
         fields = list_fields(path)
         plan = _plan(profile, ontology, fields)
         # With no field needed (constants only), one is still read, for the number of rows.
@@ -91,6 +94,29 @@ def import_file(path: Path | str, profile: MappingProfile, ontology: Ontology) -
         raise MappingError(f"cannot read {path}: {exc}") from exc
     except MappingError as exc:
         raise MappingError(f"{path}: {exc}", exc.problems) from exc
+
+
+# The largest file of NREL's among those in use has 37,800 rows, 33 MB, and 36 MB unpacked.
+MAX_FILE_BYTES = 2 << 30
+MAX_ROWS = 10_000_000
+MAX_UNPACKED_BYTES = 8 << 30
+
+
+def _check_size(path: Path) -> None:
+    """Refuse a file that would fill the memory. A small Parquet file can unpack to any size."""
+    found = [(path.stat().st_size, MAX_FILE_BYTES, "bytes")]
+    if found[0][0] <= MAX_FILE_BYTES:
+        if path.suffix.lower() == ".parquet":
+            about = pq.read_metadata(path)
+            unpacked = sum(about.row_group(i).total_byte_size for i in range(about.num_row_groups))
+            found += [(about.num_rows, MAX_ROWS, "rows"), (unpacked, MAX_UNPACKED_BYTES, "bytes when unpacked")]
+        else:
+            with path.open("rb") as raw:
+                lines = sum(block.count(b"\n") for block in iter(lambda: raw.read(1 << 20), b""))
+            found.append((lines, MAX_ROWS, "lines"))
+    for n, most, what in found:
+        if n > most:
+            raise MappingError(f"the file has {n:,} {what}; more than {most:,} are not read")
 
 
 def _parquet_fields(path: Path) -> list[str]:

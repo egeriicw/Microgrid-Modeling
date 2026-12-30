@@ -1,0 +1,6 @@
+resstock (1134, 8760) annual check 1.000000099192539
+resstock all details: one building peak kW median err 43%, 9 in 10 within 147%, peak hour of day off by median 4 h | 100 buildings: peak median err 7.9%, 9 in 10 within 17.9%, bias -1.4%, hour off median 1 h, redraw range holds true peak 81% | 10 buildings: peak of blended profiles vs true -23% (median)
+resstock parcel record: one building peak kW median err 52%, 9 in 10 within 191%, peak hour of day off by median 4 h | 100 buildings: peak median err 11.6%, 9 in 10 within 31.7%, bias +1.2%, hour off median 2 h, redraw range holds true peak 86% | 10 buildings: peak of blended profiles vs true -25% (median)
+comstock (1662, 8760) annual check 1.0000001023296325
+comstock all details: one building peak kW median err 25%, 9 in 10 within 76%, peak hour of day off by median 2 h | 100 buildings: peak median err 4.0%, 9 in 10 within 9.5%, bias +0.9%, hour off median 0 h, redraw range holds true peak 82% | 10 buildings: peak of blended profiles vs true -4% (median)
+comstock parcel record: one building peak kW median err 33%, 9 in 10 within 99%, peak hour of day off by median 4 h | 100 buildings: peak median err 4.2%, 9 in 10 within 10.1%, bias -0.8%, hour off median 1 h, redraw range holds true peak 84% | 10 buildings: peak of blended profiles vs true -4% (median)

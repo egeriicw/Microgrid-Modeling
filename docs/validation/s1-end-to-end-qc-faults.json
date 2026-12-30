@@ -1,0 +1,408 @@
+[
+ {
+  "file": "ontology/model.py",
+  "desc": "range check: minimum becomes exclusive (slow path)",
+  "result": "caught",
+  "by": "FAILED tests/ontology/test_limits.py::test_out_of_range_values_are_a_problem_of_their_own",
+  "s": 3
+ },
+ {
+  "file": "ontology/model.py",
+  "desc": "range check: maximum exclusive (fast path)",
+  "result": "SURVIVED",
+  "by": "788 passed, 3 skipped in 50.65s",
+  "s": 52
+ },
+ {
+  "file": "ontology/model.py",
+  "desc": "a code read as a number is accepted",
+  "result": "caught",
+  "by": "FAILED tests/ontology/test_qa_hostile.py::test_columns_as_they_arrive[code-series6-1]",
+  "s": 11
+ },
+ {
+  "file": "mapping/units.py",
+  "desc": "ft2 factor wrong (not squared)",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_capabilities.py::test_unit_on_a_function - assert [...",
+  "s": 11
+ },
+ {
+  "file": "mapping/units.py",
+  "desc": "therm ten times too large",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_units.py::test_factors[therm-kWh-29.307107017222222]",
+  "s": 47
+ },
+ {
+  "file": "mapping/units.py",
+  "desc": "other definition of the Btu (0.067%)",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_qa_coverage.py::test_pattern_converts_once_and_honors_missing_tokens",
+  "s": 31
+ },
+ {
+  "file": "mapping/functions.py",
+  "desc": "sum with a missing part gives a partial sum",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_capabilities.py::test_sum_fields - assert [3, 2.0, ...",
+  "s": 2
+ },
+ {
+  "file": "mapping/importer.py",
+  "desc": "constant marked as estimate loses its flag",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_importer.py::test_constant - assert (0, 0) == (0, 2)",
+  "s": 11
+ },
+ {
+  "file": "mapping/importer.py",
+  "desc": "one bad value no longer stops the import",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_capabilities.py::test_a_part_that_is_not_a_number_still_stops_the_import",
+  "s": 2
+ },
+ {
+  "file": "mapping/profiles/comstock_2025_release_3.yaml",
+  "desc": "outpatient clinics mapped to office",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_shipped_profiles.py::test_value_tables_hold_exactly_the_values_nrel_lists_and_mean_what_was_decided",
+  "s": 39
+ },
+ {
+  "file": "mapping/profiles/comstock_2025_release_3.yaml",
+  "desc": "1946-1959 put into the 1960s",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_shipped_profiles.py::test_value_tables_hold_exactly_the_values_nrel_lists_and_mean_what_was_decided",
+  "s": 37
+ },
+ {
+  "file": "mapping/profiles/comstock_2025_release_3.yaml",
+  "desc": "county taken from where the model was simulated",
+  "result": "caught",
+  "by": "FAILED tests/mapping/test_qa_shipped_profiles.py::test_the_check_script_notices_a_county_taken_from_where_the_model_was_simulated",
+  "s": 26
+ },
+ {
+  "file": "datasets/oedi.py",
+  "desc": "checksum of a download not compared",
+  "result": "caught",
+  "by": "FAILED tests/test_datasets_oedi.py::test_bad_download_fails_and_leaves_nothing[XXXXXXXXXXXXX-checksum]",
+  "s": 2
+ },
+ {
+  "file": "datasets/oedi.py",
+  "desc": "slightly truncated download accepted",
+  "result": "caught",
+  "by": "FAILED tests/test_datasets_oedi.py::test_bad_download_fails_and_leaves_nothing[full-short|truncated]",
+  "s": 2
+ },
+ {
+  "file": "datasets/oedi.py",
+  "desc": "disk space check removed",
+  "result": "caught",
+  "by": "FAILED tests/test_datasets_oedi.py::test_not_enough_disk_space_stops_before_downloading",
+  "s": 2
+ },
+ {
+  "file": "datasets/oedi.py",
+  "desc": "finished download never marked complete",
+  "result": "caught",
+  "by": "FAILED tests/test_datasets_oedi.py::test_a_finished_download_is_recorded_as_complete",
+  "s": 3
+ },
+ {
+  "file": "datasets/oedi.py",
+  "desc": "stale-part age test reversed",
+  "result": "caught",
+  "by": "FAILED tests/test_datasets_oedi.py::test_start_up_removes_only_this_tools_stale_temporary_files",
+  "s": 2
+ },
+ {
+  "file": "datasets/timeseries.py",
+  "desc": "a file replaced in the store with the same size goes unnoticed",
+  "result": "SURVIVED",
+  "by": "372 passed, 1 skipped in 28.37s",
+  "s": 29
+ },
+ {
+  "file": "datasets/timeseries.py",
+  "desc": "disk check forgets raw files in flight",
+  "result": "SURVIVED",
+  "by": "372 passed, 1 skipped in 28.68s",
+  "s": 30
+ },
+ {
+  "file": "datasets/timeseries.py",
+  "desc": "429 (slow down) not retried",
+  "result": "SURVIVED",
+  "by": "372 passed, 1 skipped in 29.23s",
+  "s": 30
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "mean divided by floor area instead of weight",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_output.py::test_percentages_of_a_negative_figure - Ke...",
+  "s": 15
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "range uses 10th-90th percentile",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_qa_stat_ranges.py::test_the_range_of_a_mean_holds_the_truth_about_as_often_as_it_says",
+  "s": 31
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "threshold counts rows, not models",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_strata.py::test_few_models_still_get_no_range_and_the_old_wording_is_gone",
+  "s": 86
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "floor area no longer held in a resample",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_qa_strata_coverage.py::test_every_figure_equals_a_literal_reading_of_the_method[building_use]",
+  "s": 40
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "stratum factor uses the mean area",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_qa_strata_coverage.py::test_every_figure_equals_a_literal_reading_of_the_method[building_use]",
+  "s": 46
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "models of the whole counted once per group",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_qa_coverage.py::test_identifiers_with_leading_zeros_are_different_models",
+  "s": 25
+ },
+ {
+  "file": "stock/design.py",
+  "desc": "strata ignore the size range",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_build.py::test_the_fields_of_the_sample_design_are_carried_unchanged",
+  "s": 12
+ },
+ {
+  "file": "stock/table.py",
+  "desc": "rows of another state accepted",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_build.py::test_rows_of_another_state_are_refused - Fa...",
+  "s": 6
+ },
+ {
+  "file": "stock/table.py",
+  "desc": "manifest mismatch no longer refused",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_build.py::test_a_missing_file_is_refused - AssertionE...",
+  "s": 3
+ },
+ {
+  "file": "stock/table.py",
+  "desc": "stale provenance: profile version hard-coded",
+  "result": "SURVIVED",
+  "by": "410 passed in 249.03s (0:04:09)",
+  "s": 250
+ },
+ {
+  "file": "stock/table.py",
+  "desc": "provenance claims completeness was checked",
+  "result": "caught",
+  "by": "FAILED tests/stock/test_build.py::test_data_from_before_the_record_is_built_and_says_how_to_check",
+  "s": 12
+ },
+ {
+  "file": "stock/summary.py",
+  "desc": "sign ignored when averaging the left-out share",
+  "result": "SURVIVED",
+  "by": "410 passed in 248.28s (0:04:08)",
+  "s": 250
+ },
+ {
+  "file": "reference/housing.py",
+  "desc": "vacant homes given as occupied",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_housing.py::test_state_county_and_census_place[OH-100-90]",
+  "s": 8
+ },
+ {
+  "file": "reference/housing.py",
+  "desc": "place of several counties counts only the first",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_housing.py::test_a_place_of_several_counties_is_their_sum",
+  "s": 2
+ },
+ {
+  "file": "reference/sales.py",
+  "desc": "homes and commercial sales swapped",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_sales.py::test_the_four_figures_in_kwh - Assertio...",
+  "s": 2
+ },
+ {
+  "file": "reference/sales.py",
+  "desc": "gas conversion check ten times looser",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_sales.py::test_gas_that_disagrees_with_eias_own_btu_is_refused",
+  "s": 2
+ },
+ {
+  "file": "reference/data_warnings.py",
+  "desc": "warning on a family no longer touches its members",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_data_warnings.py::test_matching - AssertionError:...",
+  "s": 1
+ },
+ {
+  "file": "reference/coverage.yaml",
+  "desc": "coverage benchmark digits swapped",
+  "result": "caught",
+  "by": "FAILED tests/reference/test_coverage.py::test_the_shipped_benchmark_says_what_its_evidence_says",
+  "s": 1
+ },
+ {
+  "file": "reports/sales.py",
+  "desc": "ratio upside down",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_utility_sales.py::test_the_table_is_the_whole_states_model_total_over_sales[state]",
+  "s": 67
+ },
+ {
+  "file": "reports/stock_report.py",
+  "desc": "census ratio upside down",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_qa_stock_report.py::test_scaling_in_a_city_that_falls_back_uses_the_countys_homes",
+  "s": 16
+ },
+ {
+  "file": "reports/stock_report.py",
+  "desc": "only the first warning per product shown",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_review_fixes.py::test_marks_follow_the_measure_and_the_building_use",
+  "s": 35
+ },
+ {
+  "file": "reports/figures.py",
+  "desc": "rounded one digit too coarse",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_stock_report.py::test_figures_are_rounded_together[values0-shown0]",
+  "s": 100
+ },
+ {
+  "file": "reports/figures.py",
+  "desc": "withheld ranges not listed",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_stock_report.py::test_the_list_of_withheld_and_marked_figures_is_complete[city]",
+  "s": 115
+ },
+ {
+  "file": "reports/figures.py",
+  "desc": "energy per ft2 not marked by a floor area warning",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_review_fixes.py::test_marks_follow_the_measure_and_the_building_use",
+  "s": 52
+ },
+ {
+  "file": "reports/stock_report.py",
+  "desc": "--seed ignored",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_cli.py::test_writes_the_report_and_its_json - asser...",
+  "s": 6
+ },
+ {
+  "file": "reports/sales.py",
+  "desc": "warning marks dropped from the sales table",
+  "result": "caught",
+  "by": "FAILED tests/reports/test_utility_sales.py::test_the_table_is_the_whole_states_model_total_over_sales[state]",
+  "s": 75
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "time stamps of any kind accepted",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_reduce.py::test_an_odd_file_is_refused_with_the_reason[<lambda>-2018]",
+  "s": 11
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "15-minute shift of the energy",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_qa_reduce.py::test_a_pulse_lands_in_the_hour_its_stamp_ends_in[2018-01-01T01:00-2018-01-01T00-resstock]",
+  "s": 3
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "mean instead of sum of the four steps",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_qa_reduce.py::test_a_pulse_lands_in_the_hour_its_stamp_ends_in[2018-01-01T00:15-2018-01-01T00-resstock]",
+  "s": 3
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "end-use check 1000 times looser",
+  "result": "SURVIVED",
+  "by": "175 passed in 27.79s",
+  "s": 29
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "negative-use limit ten times looser",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_reduce.py::test_an_odd_file_is_refused_with_the_reason[<lambda>-negative]",
+  "s": 13
+ },
+ {
+  "file": "profiles/reduce.py",
+  "desc": "other uses taken from the unzeroed total",
+  "result": "SURVIVED",
+  "by": "175 passed in 27.48s",
+  "s": 29
+ },
+ {
+  "file": "profiles/reader.py",
+  "desc": "weights dropped in the weighted total",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_store.py::test_a_weighted_total_is_the_sum_of_weight_times_profile",
+  "s": 23
+ },
+ {
+  "file": "profiles/reader.py",
+  "desc": "models returned in another order than asked",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_store.py::test_a_weighted_total_is_the_sum_of_weight_times_profile",
+  "s": 23
+ },
+ {
+  "file": "profiles/clock.py",
+  "desc": "clock error halved",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_reduce.py::test_a_file_on_another_clock_is_refused_with_the_evidence[11.95-resstock]",
+  "s": 19
+ },
+ {
+  "file": "profiles/clock.py",
+  "desc": "longitude of one state wrong",
+  "result": "SURVIVED",
+  "by": "175 passed in 24.49s",
+  "s": 26
+ },
+ {
+  "file": "profiles/clock.py",
+  "desc": "Delaware said not to be on Eastern time",
+  "result": "SURVIVED",
+  "by": "175 passed in 23.70s",
+  "s": 25
+ },
+ {
+  "file": "profiles/reader.py",
+  "desc": "caution counts Eastern models instead of others",
+  "result": "caught",
+  "by": "FAILED tests/profiles/test_store.py::test_the_store_and_the_reader_say_where_a_model_was_simulated",
+  "s": 16
+ }
+]

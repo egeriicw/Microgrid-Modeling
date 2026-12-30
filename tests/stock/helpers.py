@@ -10,12 +10,18 @@ from tests.mapping.test_shipped_profiles import COMSTOCK, RESSTOCK, table
 
 ELEC, GAS, AREA = "annual_energy.electricity.total", "annual_energy.natural_gas.total", "floor_area"
 SAMPLE_FIELDS = {"in.sampling_region_id": 9, "in.size_bin_id": 2}  # beside the building type, which the profile reads
+STRATUM = SAMPLE_FIELDS | {"in.comstock_building_type": "SmallOffice"}  # one of NREL's allocation groups
 RELEASES = {"resstock": "2025_release_1", "comstock": "2025_release_3"}
 
 
 def stock(rows, product="resstock", **columns):
-    """A table as ``build_stock_table`` returns it, from dicts of concept values."""
+    """A table as ``build_stock_table`` returns it, from dicts of concept values. ComStock rows that do not name NREL's
+    allocation group are all in one."""
+    if product == "comstock" and isinstance(rows, list):
+        rows = [STRATUM | row for row in rows]
     df = pd.DataFrame(rows)
+    if product == "comstock":
+        df = df.assign(**{k: v for k, v in STRATUM.items() if k not in df})
     df = df.assign(product=product, release=RELEASES[product], weather="amy2018", **columns)
     return df.assign(model_id=df["model_id"].astype("string"))
 

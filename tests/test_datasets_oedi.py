@@ -445,9 +445,10 @@ def test_start_up_removes_only_this_tools_stale_temporary_files(tmp_path: Path, 
     foreign = [dest.with_name(".other.parquet." + "0" * 32 + ".part"), dest.with_name(f".{dest.name}.mine.part")]
     for f in (stale, live, *foreign):
         f.write_bytes(b"x")
-        os.utime(f, (time.time() - 90000,) * 2)
-    os.utime(live)
-    fetch(tmp_path, store)
+    os.utime(live, (time.time() - 90000,) * 2)  # age says nothing: a live run holds a lock on its file
+    with open(live, "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        fetch(tmp_path, store)
     assert not stale.exists()
     assert live.exists() and all(f.exists() for f in foreign)
 
@@ -537,14 +538,18 @@ def test_offline_verify_reports_an_absent_dictionary(
     assert f"missing: {rel}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(("location", "ok"), [("http://evil.test/x", False), ("https://other.test/x", True)])
-def test_redirect_to_plain_http_is_refused(location: str, ok: bool) -> None:
+@pytest.mark.parametrize(
+    ("location", "ok"),
+    [("http://start.test/x", False), ("https://other.test/x", False), ("https://start.test/x", True), ("/x", True)],
+)
+def test_redirect_to_plain_http_or_another_host_is_refused(location: str, ok: bool) -> None:
     class Fake(urllib.request.HTTPSHandler, urllib.request.HTTPHandler):
         def https_open(self, req: urllib.request.Request) -> urllib.response.addinfourl:
             headers = email.message.Message()
-            if req.host == "start.test":
+            first = req.selector == "/"
+            if first:
                 headers["Location"] = location
-            code = 302 if req.host == "start.test" else 200
+            code = 302 if first else 200
             resp = urllib.response.addinfourl(io.BytesIO(b"body"), headers, req.full_url, code)
             resp.msg = "x"  # type: ignore[attr-defined]
             return resp
@@ -723,3 +728,43 @@ def test_files_of_the_operating_system_are_not_looked_at(filled: Path, store: Fa
     assert run(store, *COM_ARGS, "--data-root", str(filled), "--verify") == 0
     (folder / "own.parquet").write_bytes(b"x")
     assert run(store, *COM_ARGS, "--data-root", str(filled), "--verify") == 1
+
+
+def test_a_failed_verify_says_what_to_do(filled: Path, store: FakeStore, capsys: pytest.CaptureFixture[str]) -> None:
+    args = (*COM_ARGS, "--data-root", str(filled), "--verify")
+    table = next(filled.rglob(f"*{COUNTIES[0]}_upgrade0.parquet"))
+    assert run(store, *args) == 0
+    assert "download" not in capsys.readouterr().out
+    table.write_bytes(b"changed")
+    assert run(store, *args) == 1
+    out = capsys.readouterr().out
+    assert "run the same command without --verify" in out and "move" not in out
+    fetch(filled, store)
+    (table.parent / "mine.parquet").write_bytes(b"x")
+    assert run(store, *args) == 1
+    out = capsys.readouterr().out
+    assert "move files that are not in the manifest out of the folder" in out and "without --verify" not in out
+
+
+@pytest.mark.parametrize("record", [7, {"files": [], "complete": True}])
+def test_an_unreadable_record_of_a_download_says_what_to_do(filled: Path, store: FakeStore, record: object) -> None:
+    path = filled / MANIFEST_NAME
+    doc = json.loads(path.read_text())
+    doc["oedi_states"][oedi.state_folder(sel())] = record
+    path.write_text(json.dumps(doc))
+    with pytest.raises(oedi.OediError, match="unreadable record.*run the download again"):
+        oedi.recorded_plan(sel(), filled)
+    fetch(filled, store)
+    plan = oedi.recorded_plan(sel(), filled)
+    assert plan is not None and plan.complete
+
+
+def test_when_no_record_of_a_download_can_be_read_the_manifest_has_to_go(filled: Path, store: FakeStore) -> None:
+    path = filled / MANIFEST_NAME
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"oedi_states": 7}))
+    for action in (lambda: oedi.recorded_plan(sel(), filled), lambda: fetch(filled, store)):
+        with pytest.raises(oedi.OediError, match="unreadable.*move it away"):
+            action()
+    path.unlink()
+    fetch(filled, store)
+    assert oedi.verify(sel(), filled).ok
