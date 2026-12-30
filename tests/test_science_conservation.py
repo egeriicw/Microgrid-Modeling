@@ -227,25 +227,26 @@ def test_science_scalar_statistics_follow_from_the_per_run_rows(runs, name):
 def test_science_configured_end_use_scaling_is_applied(real_like, runs):
     """D3: lognormal end-use factors (sigma 0.5 on HVAC and lighting) change each run's energy by exactly the weighted
     end-use change: per building, unit count x sum over groups of (factor - 1) x the group's own kWh, which the test
-    reads from the files with pandas. Offices are not scaled. The same buildings are drawn as without factors."""
+    reads from the files with pandas, offices included. The same buildings are drawn as without factors."""
     raw = _cfg(real_like, "mixed_dirichlet_shifted")
     raw["perturbation"]["end_use_factors"] = {"hvac": {"sigma": 0.5}, "lighting": {"sigma": 0.5}}
     res, doc = _run(raw)
     plain_res, plain = runs["mixed_dirichlet_shifted"]
-    columns = {"hvac": ("cooling", "heating"), "lighting": ("lighting",)}
+    columns = {
+        "resstock": {"hvac": ("cooling", "heating"), "lighting": ("lighting",)},
+        "comstock": {"hvac": ("cooling", "heating"), "lighting": ("interior_lighting",)},
+    }
     for r, r0, row, row0 in zip(
         res.ensemble.runs, plain_res.ensemble.runs, doc["metrics"], plain["metrics"], strict=True
     ):
         assert r.selections == r0.selections
         change = 0.0
         for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
-            if sel.source == "comstock":
-                assert "end_use_factors" not in log
-                continue
-            path = Path(real_like.data_dirs["resstock"]) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
+            unit = "..kwh" if sel.source == "resstock" else ""
+            path = Path(real_like.data_dirs[sel.source]) / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
             df = pd.read_parquet(path).drop(columns="timestamp").astype("float64")
-            for group, uses in columns.items():
-                kwh = sum(df[f"out.electricity.{u}.energy_consumption..kwh"].sum() for u in uses)
+            for group, uses in columns[sel.source].items():
+                kwh = sum(df[f"out.electricity.{u}.energy_consumption{unit}"].sum() for u in uses)
                 change += sel.unit_multiplier * (log["end_use_factors"][group] - 1.0) * kwh
         assert abs(change) > 0.001 * row0["annual_energy_kwh"]
         # both annual figures carry float32 rounding (RTOL), so compare the change on the scale of the total
