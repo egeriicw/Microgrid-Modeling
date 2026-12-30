@@ -24,7 +24,13 @@ from microgrid.community_load.synthetic._types import (
 from microgrid.community_load.synthetic.config import ScenarioConfig
 from microgrid.community_load.synthetic.multifamily import UNITS_COL, draw_donors, parse_unit_count
 
-__all__ = ["building_draw_probabilities", "home_presence", "parse_unit_count", "sample_buildings", "sample_composition"]
+__all__ = [
+    "building_draw_probabilities",
+    "parse_unit_count",
+    "sample_buildings",
+    "sample_composition",
+    "scalable_presence",
+]
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -226,15 +232,16 @@ def building_draw_probabilities(pool_ids: list[BuildingId], chars: pd.DataFrame)
     return p / p.sum()
 
 
-def home_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[bool, bool]:
-    """``(possible, certain)``: can a variation contain, and does every variation contain, a home whose end uses can
-    be scaled (a ResStock building that is not a sampled multifamily one)? From the config and the filtered pool only:
-    no random number is drawn, so the answer is the same for every seed.
+def scalable_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[frozenset[str], frozenset[str]]:
+    """``(possible, certain)``: the products ("resstock", "comstock") of which a variation can contain, and of which
+    every variation contains, a building whose end uses can be scaled (any but a sampled multifamily one). From the
+    config and the filtered pool only: no random number is drawn, so the answer is the same for every seed.
 
     A category can have buildings when its fixed count is above 0, or when it is ranged with ``max_fraction`` above 0
-    and the fixed counts leave buildings to share. Certain: a category made only of such homes has a fixed count, or
-    ``min_fraction`` x the buildings to share is at least 1, or every ranged category that can have buildings is one.
-    A reachable category with an empty pool counts as possible: drawing from it reports the empty pool itself.
+    and the fixed counts leave buildings to share. Certain: a category made only of such buildings has a fixed count,
+    or ``min_fraction`` x the buildings to share is at least 1, or every ranged category that can have buildings is one
+    of that product. A reachable category with an empty pool counts as possible: drawing from it reports the empty pool
+    itself.
     """
     cats = cfg.composition.categories
     to_share = cfg.composition.total_buildings - sum(c.fixed_count or 0 for c in cats.values())
@@ -243,20 +250,22 @@ def home_presence(cfg: ScenarioConfig, pool: ArchetypePool) -> tuple[bool, bool]
         for n, c in cats.items()
         if (c.fixed_count or 0) > 0 or (c.fixed_count is None and c.max_fraction > 0 < to_share)
     }
-    some: set[str] = set()  # categories with at least one scalable home, and with nothing else
-    only: set[str] = set()
-    for name, cat in reachable.items():
-        if cat.source != "resstock":
-            continue
-        ids = set(pool.residential.get(name, []))
-        n_sampled = _count_sampled(ids, cfg, pool.resstock_chars)
-        if not ids or n_sampled < len(ids):
-            some.add(name)
-        if ids and n_sampled == 0:
-            only.add(name)
     ranged = {n for n, c in reachable.items() if c.fixed_count is None}
-    certain = any(n not in ranged or int(reachable[n].min_fraction * to_share) >= 1 for n in only)
-    return bool(some), certain or (bool(ranged) and ranged <= only)
+    possible: set[str] = set()
+    certain: set[str] = set()
+    for source, by_category in (("resstock", pool.residential), ("comstock", pool.commercial)):
+        only: set[str] = set()  # categories of this product with nothing but scalable buildings
+        for name in (n for n, c in reachable.items() if c.source == source):
+            ids = set(by_category.get(name, []))
+            n_sampled = _count_sampled(ids, cfg, pool.resstock_chars) if source == "resstock" else 0
+            if not ids or n_sampled < len(ids):
+                possible.add(source)
+            if ids and n_sampled == 0:
+                only.add(name)
+        always = any(n not in ranged or int(reachable[n].min_fraction * to_share) >= 1 for n in only)
+        if always or (ranged and ranged <= only):
+            certain.add(source)
+    return frozenset(possible), frozenset(certain)
 
 
 def _count_sampled(ids: set[BuildingId], cfg: ScenarioConfig, chars: pd.DataFrame) -> int:

@@ -70,6 +70,7 @@ own clock; naive stamps are taken as they are (no zone is assumed). Weather file
   seed, layer and run index).
 - **The perturbation's end-use factors:** fixed on this trunk; they were accepted and never applied. Now each
   building's electric end uses are scaled by group and its total moves by exactly the change, in the hourly and
-  15-minute series (engine-reference §9). Checked on five real DC ResStock files. Not scaled: sampled multifamily
-  buildings and commercial (ComStock) buildings; the results count both.
+  15-minute series (engine-reference §9). Homes and commercial (ComStock) buildings are both scaled, each
+  with its own table of end uses. Checked on five real DC ResStock and five real DC ComStock files. Not scaled:
+  sampled multifamily buildings; the results count them.
 - **A multifamily row with no unit count** is still modelled as one unit; it is now logged once per building.
