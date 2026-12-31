@@ -19,20 +19,18 @@ Keys of a building's perturbation log (``NeighborhoodResult.perturbation_logs``)
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import replace
-from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from microgrid.community_load.synthetic._types import PerturbedProfile
+from microgrid.community_load.synthetic._types import NeighborhoodResult, PerturbedProfile
 from microgrid.community_load.synthetic.config import PerturbationConfig
-from microgrid.community_load.synthetic.end_uses import END_USE_GROUPS
+from microgrid.community_load.synthetic.end_uses import COLUMN_SPELLING, END_USE_GROUPS
 from microgrid.community_load.synthetic.loader import hourly_sum
 
 SKIP_SAMPLED = "sampled_multifamily"
-SKIP_COMMERCIAL = "commercial_columns_not_supported"  # every commercial building, whatever its columns are called
 SKIP_NO_GROUP = "no_column_for_any_configured_group"
 
 
@@ -75,35 +73,37 @@ def add_end_use_change(profile: PerturbedProfile, change: pd.Series) -> Perturbe
     )
 
 
-def check_can_be_scaled(cfg: PerturbationConfig, home_possible: bool) -> None:
+def check_can_be_scaled(cfg: PerturbationConfig, any_scalable: bool) -> None:
     """Before the first variation: refuse factors that no building of this scenario could ever receive."""
-    if active_end_use_groups(cfg) and not home_possible:
+    if active_end_use_groups(cfg) and not any_scalable:
         raise ValueError(
-            "perturbation.end_use_factors: no building category of this scenario can be scaled: commercial (ComStock) "
-            "buildings and sampled multifamily buildings never are, and no other category can have a building. "
-            "Remove end_use_factors, or add homes"
+            "perturbation.end_use_factors: no building category of this scenario can be scaled: sampled "
+            "multifamily buildings never are, and no other category can have a building. Remove end_use_factors, use "
+            "multifamily.mode 'copy', or add other homes or commercial buildings"
         )
 
 
-def groups_not_found(cfg: PerturbationConfig, logs: Sequence[dict[str, Any]]) -> list[str]:
-    """Configured groups that no home in ``logs`` has a column for; empty when that cannot be told.
+def groups_not_found(cfg: PerturbationConfig, runs: Sequence[NeighborhoodResult], scalable: Set[str]) -> list[str]:
+    """Configured groups that no building in ``runs`` has a column for; empty when that cannot be told.
 
-    It cannot be told when no home was examined, or when a sampled multifamily building is present: those are skipped
-    by design and their files are not examined.
+    ``scalable``: the products ("resstock", "comstock") of which a scalable building can be drawn. Files of one product
+    have the same columns, the two products do not, so it cannot be told while one of these products has not been
+    drawn at all. Nor when a sampled multifamily building is present: its files are not examined.
     """
-    skips = [log.get("end_use_factors_skipped") for log in logs]
-    if SKIP_SAMPLED in skips or all(s == SKIP_COMMERCIAL for s in skips):
+    logs = [log for r in runs for log in r.perturbation_logs]
+    drawn = {s.source for r in runs for s in r.selections}
+    if any(log.get("end_use_factors_skipped") == SKIP_SAMPLED for log in logs) or not logs or not scalable <= drawn:
         return []
     found = {g for log in logs for g in log.get("end_use_factors", {})}
     return [g for g in active_end_use_groups(cfg) if g not in found]
 
 
 def refuse_groups(groups: list[str], where: str) -> None:
-    """Raise for configured groups no home has a column for (they would do nothing, silently)."""
+    """Raise for configured groups no building has a column for (they would do nothing, silently)."""
     raise ValueError(
         f"perturbation.end_use_factors: {where} has an electric end-use column for "
         f"{', '.join(groups)}, so the setting would do nothing. Remove the group(s), or use files with "
-        "out.electricity.<end_use>.energy_consumption..kwh columns"
+        f"{COLUMN_SPELLING['resstock']} (homes) or {COLUMN_SPELLING['comstock']} (commercial) columns"
     )
 
 

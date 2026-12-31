@@ -9,9 +9,10 @@ All disk access is concentrated here. Three read paths:
   disk every time and NOT cached. It exists for callers that need other columns: today the temperature path
   (``temperature._from_buildings`` reads ``timestamp`` and the declared temperature column only, and lists column
   names from the schema via ``building_column_names`` when that column is missing) and tests.
-* **End-use path** (``load_end_use_change``): only when ``perturbation.end_use_factors`` is on. Reads only the
-  electric end-use columns of the configured groups (at most 12 of a real file's 192 columns) and keeps ONE array per
-  group (the sum of its columns, float64, about 0.27 MB) in the same cache, under the same bound.
+* **End-use path** (``load_end_use_change``): only when ``perturbation.end_use_factors`` is on. Reads every
+  electric end-use column once (27 of a real ResStock file's 192 columns, 11 of a real ComStock file's 64) to check
+  that they add up to the total, and keeps only ONE array per configured group (the sum of its columns, float64,
+  about 0.27 MB) in the same cache, under the same bound.
 
 Cache bound
 -----------
@@ -63,7 +64,13 @@ import pandas as pd
 from microgrid.community_load.synthetic._types import BuildingId, BuildingSelection, PerturbedProfile
 from microgrid.community_load.synthetic.archetype import MF_BUILDING_TYPES
 from microgrid.community_load.synthetic.config import ScenarioConfig
-from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS, end_use_of
+from microgrid.community_load.synthetic.end_uses import (
+    COLUMN_GROUPS_BY_SOURCE,
+    COLUMN_SPELLING,
+    END_USE_GROUPS,
+    end_use_of,
+    is_misspelt_end_use,
+)
 
 # ResStock total electricity column name
 RESSTOCK_KWH_COL = "out.electricity.total.energy_consumption..kwh"
@@ -269,35 +276,71 @@ def _load_needed_columns(path: str, column: str) -> _Needed:
 _ENTRY_OVERHEAD = 1024
 
 
-def _load_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+def _load_end_use_sums(path: str, source: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
     """Per-group end-use sums of one file, through the same bounded cache (one entry per file and set of groups)."""
-    return _cached((path, f"end-use groups: {','.join(groups)}"), lambda: _read_end_use_sums(path, groups, building))
+    key = (path, f"{source} end-use groups: {','.join(groups)}")
+    return _cached(key, lambda: _read_end_use_sums(path, source, groups, building))
 
 
-def _read_end_use_sums(path: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+def _read_end_use_sums(path: str, source: str, groups: tuple[str, ...], building: str) -> _EndUseSums:
+    """Read ALL electric end uses once, to check them against the total; keep only the sums of ``groups``."""
     import pyarrow.parquet as pq
 
-    uses = [(c, use) for c in pq.read_schema(path).names if (use := end_use_of(c)) is not None]
-    wanted = [(c, g) for c, use in uses if (g := END_USE_COLUMN_GROUPS.get(use)) in groups]
+    where = f"building {building} ({path})"
+    table = COLUMN_GROUPS_BY_SOURCE[source]
+    names = pq.read_schema(path).names
+    uses = [(c, use) for c in names if (use := end_use_of(c, source)) is not None]
+    if uses and (odd := [c for c in names if is_misspelt_end_use(c, source)]):
+        raise ValueError(
+            f"{where}: electric end-use columns mix spellings, so their units are in doubt: {', '.join(odd)} next to "
+            f"{COLUMN_SPELLING[source]} columns; end-use factors cannot be applied to it"
+        )
     sums: dict[str, np.ndarray] = {}
-    if wanted:
-        df = _read_parquet(path, [c for c, _ in wanted])
-        for column, group in wanted:
+    if uses:
+        df = _read_parquet(path, [c for c, _ in uses])
+        used = 0.0
+        for column, use in uses:
             values = df[column].to_numpy(dtype="float64")
-            if not (np.isfinite(values) & (values >= 0)).all():
+            group = table.get(use)
+            scaled = group in groups
+            if not np.isfinite(values).all() or (scaled and (values < 0).any()):
                 raise ValueError(
-                    f"building {building} ({path}): end-use column {column!r} has negative, missing or non-finite "
+                    f"{where}: end-use column {column!r} has {'negative, ' if scaled else ''}missing or non-finite "
                     "values; end-use factors cannot be applied to it"
                 )
-            assert group is not None
-            sums[group] = sums[group] + values if group in sums else values.copy()
+            used += float(values.sum())
+            if scaled:
+                assert group is not None
+                sums[group] = sums[group] + values if group in sums else values.copy()
+        _check_adds_up(used, _load_needed_columns(path, _get_electricity_col(source)), where)
     for arr in sums.values():
         arr.flags.writeable = False
     return _EndUseSums(
         sums=sums,
         has_end_uses=bool(uses),
-        unrecognised=tuple(use for _, use in uses if use not in END_USE_COLUMN_GROUPS),
+        unrecognised=tuple(use for _, use in uses if use not in table),
         nbytes=_ENTRY_OVERHEAD + sum(int(a.nbytes) for a in sums.values()),
+    )
+
+
+#: Largest accepted difference between a file's electric end uses and its total, over the year. In the published
+#: annual figures of the DC and MD models it is at most 0.04% (ComStock, 3,501) and 0.08% (ResStock, 11,199).
+_ADDS_UP_RTOL = 1e-3
+
+
+def _check_adds_up(used: float, needed: _Needed, where: str) -> None:
+    """Refuse a file whose electric end uses (all of them, scaled or not) do not add up to its total over the year.
+
+    They are then not parts of it in the same unit (ComStock column names state none), or a use is missing. End uses
+    that are all zero pass: there is nothing to scale and nothing to judge a unit by.
+    """
+    total = float(needed.values.sum(dtype="float64"))
+    if used == 0 or abs(used - total) <= _ADDS_UP_RTOL * abs(total):
+        return
+    raise ValueError(
+        f"{where}: the electric end uses add up to {'more' if used > total else 'less'} than the electricity total "
+        f"over the year ({used:g} vs {total:g}), so they are not all its parts in the same unit; end-use factors "
+        "cannot be applied to it"
     )
 
 
@@ -519,16 +562,14 @@ def load_end_use_change(
 
     Per interval: sum over groups of (factor - 1) x (sum of the group's electric end-use columns), which is the sum
     of (scaled - original) over those columns, times the unit count exactly when ``load_and_scale_profile`` multiplied
-    the total by it. Not defined for a sampled multifamily building (``donor_ids``) or a commercial one, which the
-    engine never scales.
+    the total by it (never for a commercial building). The product's own column table applies (``end_uses``). Not
+    defined for a sampled multifamily building (``donor_ids``), which the engine never scales.
     """
     building = f"{selection.source}/{selection.bldg_id}"
     if selection.donor_ids:
         raise ValueError(f"building {building}: sampled multifamily is never scaled")
-    if selection.source == "comstock":
-        raise ValueError(f"building {building}: commercial buildings are never scaled")
     path = str(_resolve_parquet_path(selection.bldg_id, selection.source, data_dirs, cfg.data.upgrade, cfg.data.state))
-    entry = _load_end_use_sums(path, tuple(g for g in END_USE_GROUPS if g in factors), building)
+    entry = _load_end_use_sums(path, selection.source, tuple(g for g in END_USE_GROUPS if g in factors), building)
     change: pd.Series | None = None
     if entry.sums:
         index = _load_needed_columns(path, _get_electricity_col(selection.source)).index()

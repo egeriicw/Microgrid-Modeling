@@ -66,6 +66,7 @@ def _frame(step: str = "15min", end_stamped: bool = False, uses: dict[str, float
     stamps = idx + pd.Timedelta(step) if end_stamped else idx
     ramp = np.where(idx.hour == 12, 2.0, 1.0)  # the noon hour uses double, so a misplaced hour is visible
     cols = {TOT: ramp * total, **{_col(u): ramp * v for u, v in uses.items()}}
+    cols[_col("freezer")] = cols[TOT] - ramp * sum(uses.values())  # unscaled: the end uses add up to the total
     df = pd.DataFrame({k: v.astype("float32") for k, v in cols.items()})
     df.insert(0, "timestamp", stamps)
     return df.assign(**DECOYS)
@@ -158,6 +159,23 @@ def test_a_group_with_zero_use_leaves_the_profile_bit_for_bit_unchanged(tmp_path
     base, out = _base_and_scaled(tmp_path, factors={"hot_water": 3.0})
     pd.testing.assert_series_equal(out.hourly_kwh, base.hourly_kwh, check_exact=True)
     pd.testing.assert_series_equal(out.kwh_15min, base.kwh_15min, check_exact=True)
+
+
+@pytest.mark.parametrize(("ratio", "word"), [(1.01, "more"), (0.99, "less")])
+def test_a_home_whose_end_uses_do_not_add_up_to_its_total_is_refused(tmp_path, ratio, word):
+    """11,199 published DC and MD models agree within 0.08%, five 15-minute files within 0.004%."""
+    df = _frame()
+    ends = [c for c in df.columns if end_use_of(c)]
+    df[ends] = (df[ends] * ratio).astype("float32")
+    _write(tmp_path, 1, df)
+    with pytest.raises(ValueError, match=rf"building resstock/1\b.*{word} than the electricity total"):
+        _base_and_scaled(tmp_path)
+
+
+def test_a_home_file_with_some_end_uses_without_a_unit_is_refused_naming_them(tmp_path):
+    _write(tmp_path, 1, _frame().rename(columns={_col("cooling"): "out.electricity.cooling.energy_consumption"}))
+    with pytest.raises(ValueError, match=r"resstock/1\b.*mix.*out\.electricity\.cooling\.energy_consumption\b"):
+        _base_and_scaled(tmp_path)
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), -0.001])
@@ -364,9 +382,12 @@ def own_dataset(tmp_path):
 
 
 def _drop_columns(ds, keep, only: set[int] | None = None) -> None:
+    """Drop columns; the energy of dropped end uses goes to the refrigerator, so the rest still add up."""
     for path in (ds.resstock_dir / "upgrade=0" / "state=DC").glob("*.parquet"):
         if only is None or int(path.stem.split("-")[0]) in only:
             df = pd.read_parquet(path)
+            if keep(_col("refrigerator")):
+                df[_col("refrigerator")] += df[[c for c in df.columns if end_use_of(c) and not keep(c)]].sum(axis=1)
             df[[c for c in df.columns if keep(c)]].to_parquet(path, index=False)
 
 
@@ -390,14 +411,14 @@ def test_a_group_only_some_buildings_have_is_recorded_not_fatal(own_dataset):
     _drop_columns(own_dataset, lambda c: "lighting" not in c, only=sfd)
     res = run.run_scenario(_mixed(own_dataset, ON))
     block = res.to_dict()["results"]["end_use_factors"]
-    n = {c: sum(s.category == c for r in res.ensemble.runs for s in r.selections) for c in ("sfd", "mf_mid")}
+    n = {c: sum(s.category == c for r in res.ensemble.runs for s in r.selections) for c in ("sfd", "mf_mid", "office")}
     assert min(n.values()) > 0
     assert block["groups"]["lighting"] == {
         "sigma": 0.2,
-        "n_buildings_scaled": n["mf_mid"],
+        "n_buildings_scaled": n["mf_mid"] + n["office"],
         "n_buildings_without_columns": n["sfd"],
     }
-    assert block["groups"]["hvac"]["n_buildings_scaled"] == n["sfd"] + n["mf_mid"]
+    assert block["groups"]["hvac"]["n_buildings_scaled"] == sum(n.values())
     logs = [log for r in res.ensemble.runs for log in r.perturbation_logs]
     assert [log["end_use_groups_without_columns"] for log in logs if "end_use_groups_without_columns" in log] == [
         ["lighting"]
@@ -407,32 +428,16 @@ def test_a_group_only_some_buildings_have_is_recorded_not_fatal(own_dataset):
 # --- 7. what the results say --------------------------------------------------------------------------------------
 
 
-def test_results_record_settings_and_counts_and_that_commercial_files_were_not_scaled(synthetic_dataset):
+def test_results_record_settings_and_counts_homes_and_commercial_alike(synthetic_dataset):
     doc = _doc(_mixed(synthetic_dataset, ON))
     assert doc["schema_version"] == doc["results"]["schema_version"] == "1.5"
     block = doc["results"]["end_use_factors"]
     assert block["applied"] is True and block["n_buildings"] == 24
-    assert block["n_buildings_scaled"] == 20
-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 4}
+    assert block["n_buildings_scaled"] == 24
+    assert block["n_buildings_not_scaled"] == {}
     assert {g: v["sigma"] for g, v in block["groups"].items()} == {"hvac": 0.3, "lighting": 0.2}
     assert block["unrecognised_end_uses"] == []
     assert "median 1" in block["note"]
-
-
-def test_commercial_buildings_are_bit_for_bit_unchanged(synthetic_dataset):
-    off, on = (run.run_scenario(_mixed(synthetic_dataset, {**ON, "end_use_factors": f})) for f in ({}, SIGMAS))
-    for a, b in zip(off.ensemble.runs, on.ensemble.runs, strict=True):
-        pd.testing.assert_series_equal(a.commercial_profile, b.commercial_profile, check_exact=True)
-        pd.testing.assert_series_equal(a.commercial_profile_15min, b.commercial_profile_15min, check_exact=True)
-
-
-def test_an_all_commercial_run_with_factors_is_refused_before_the_first_variation(synthetic_dataset):
-    raw = _mixed(synthetic_dataset, ON)
-    raw["composition"] = {
-        "total_buildings": 2,
-        "categories": {"office": {"fixed_count": 2, "source": "comstock"}},
-    }
-    _refused_up_front(raw)
 
 
 def test_sampled_multifamily_buildings_skip_factors_and_the_results_say_so(synthetic_dataset):
@@ -444,7 +449,7 @@ def test_sampled_multifamily_buildings_skip_factors_and_the_results_say_so(synth
     n_mf = sum(bool(s.donor_ids) for r in on.ensemble.runs for s in r.selections)
     assert n_mf > 0
     block = on.to_dict()["results"]["end_use_factors"]
-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 4, "sampled_multifamily": n_mf}
+    assert block["n_buildings_not_scaled"] == {"sampled_multifamily": n_mf}
     for a, b in zip(off.ensemble.runs, on.ensemble.runs, strict=True):
         pd.testing.assert_series_equal(a.category_profiles["mf_mid"], b.category_profiles["mf_mid"], check_exact=True)
 
@@ -467,17 +472,20 @@ def test_a_run_of_only_sampled_multifamily_is_refused_before_the_first_variation
     run.run_scenario({**raw, "multifamily": SAMPLED, "perturbation": {**ON, "enabled": False}})
 
 
-@pytest.mark.parametrize("home", [{"fixed_count": 0}, {"min_fraction": 0.0, "max_fraction": 0.0}])
-def test_a_home_category_that_can_only_be_empty_does_not_count(synthetic_dataset, home):
-    raw = _mixed(synthetic_dataset, ON)
-    office = {"min_fraction": 0.0, "max_fraction": 1.0, "source": "comstock"}
-    raw["composition"] = {"total_buildings": 3, "categories": {"sfd": home, "office": office}}
+@pytest.mark.parametrize("empty", [{"fixed_count": 0}, {"min_fraction": 0.0, "max_fraction": 0.0}])
+@pytest.mark.parametrize("source", ["resstock", "comstock"])
+def test_a_scalable_category_that_can_only_be_empty_does_not_count(synthetic_dataset, empty, source):
+    """The other category, sampled multifamily buildings, is never scaled."""
+    raw = {**_mixed(synthetic_dataset, ON), "multifamily": SAMPLED}
+    name = "sfd" if source == "resstock" else "office"
+    sampled = {"min_fraction": 0.0, "max_fraction": 1.0}
+    raw["composition"] = {"total_buildings": 3, "categories": {name: {**empty, "source": source}, "mf_mid": sampled}}
     _refused_up_front(raw)
     raw["composition"]["categories"] = {
-        "sfd": {"min_fraction": 0, "max_fraction": 1},
-        "office": {**office, "fixed_count": 3},
+        name: {"min_fraction": 0, "max_fraction": 1, "source": source},
+        "mf_mid": {**sampled, "fixed_count": 3},
     }
-    _refused_up_front(raw)  # the fixed offices leave nothing for the ranged homes
+    _refused_up_front(raw)  # the fixed multifamily buildings leave nothing for the ranged category
 
 
 def _homes_optional(ds, hot_water: bool) -> dict:
@@ -496,12 +504,14 @@ def _homes_optional(ds, hot_water: bool) -> dict:
 
 def test_a_run_whose_homes_may_be_absent_never_fails_for_want_of_a_home(synthetic_dataset):
     """Valid files and settings: the outcome is the same for every seed, also when no home is drawn at all."""
-    applied = set()
+    has_home = set()
     for seed in range(12):
         raw = _homes_optional(synthetic_dataset, hot_water=False)
         raw["rng"]["composition_seed"], raw["ensemble"]["max_runs"] = seed, 1
-        applied.add(run.run_scenario(raw).to_dict()["results"]["end_use_factors"]["applied"])
-    assert applied == {True, False}
+        res = run.run_scenario(raw)
+        assert res.to_dict()["results"]["end_use_factors"]["applied"] is True  # the offices are scaled
+        has_home.add(any(s.source == "resstock" for s in res.ensemble.runs[0].selections))
+    assert has_home == {True, False}
 
 
 def test_a_group_no_home_has_fails_after_the_first_variation_when_every_variation_has_a_home(synthetic_dataset):
@@ -528,7 +538,7 @@ def test_a_group_no_home_has_warns_first_and_fails_at_the_end_when_homes_may_be_
     raw["ensemble"]["max_runs"] = 12
     raw["rng"]["composition_seed"] = _seed_whose_first_variation_has_a_home(synthetic_dataset)
     tried: list[int] = []
-    with caplog.at_level("WARNING"), pytest.raises(ValueError, match=r"no home in the run.*hot_water"):
+    with caplog.at_level("WARNING"), pytest.raises(ValueError, match=r"no building in the run.*hot_water"):
         run.run_scenario(raw, should_cancel=lambda: bool(tried.append(1)))
     assert len(tried) == 12
     assert sum("hot_water" in r.getMessage() for r in caplog.records) == 1
@@ -565,8 +575,10 @@ def test_the_results_count_buildings_beyond_the_energy_tolerance(synthetic_datas
         for sel, log in zip(r.selections, r.perturbation_logs, strict=True):
             if "end_use_factors" not in log:
                 continue
-            path = synthetic_dataset.resstock_dir / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
+            path = synthetic_dataset.data_dirs[sel.source] / "upgrade=0" / "state=DC" / f"{sel.bldg_id}-0.parquet"
             kwh = pd.read_parquet(path).drop(columns="timestamp").astype("float64").sum()
+            if sel.source == "comstock":  # its own names, without a unit
+                kwh = kwh.rename(lambda c: f"{c}..kwh".replace("interior_lighting", "lighting"))
             f = log["end_use_factors"]
             moved = (f["hvac"] - 1) * (kwh[_col("cooling")] + kwh[_col("heating")])
             want += abs(moved + (f["lighting"] - 1) * kwh[_col("lighting")]) > 0.04 * kwh[TOT]
@@ -646,7 +658,8 @@ def test_only_the_configured_groups_columns_are_read_once_and_cached_read_only(t
     _write(tmp_path, 1, _frame())
     for _ in range(3):
         _base_and_scaled(tmp_path, factors={"hvac": 2.0})
-    assert seen == [["timestamp", TOT], [_col("cooling"), _col("heating_fans_pumps")]]
+    # every end use is read once, to check it against the total; only the configured group's sum is kept
+    assert [sorted(c) for c in seen] == [sorted(["timestamp", TOT]), sorted(_col(u) for u in [*USES, "freezer"])]
     stats = loader.cache_stats()
     assert stats.entries == 2 and stats.bytes >= 35040 * (8 + 4 + 8)
     for entry in loader._cache.values():

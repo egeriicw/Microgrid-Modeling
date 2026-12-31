@@ -244,10 +244,10 @@ def _end_use_note(cfg: PerturbationConfig, groups: list[str]) -> str:
         "Each scaled building's electric end-use columns were multiplied by one random factor per group, constant over "
         "the year, drawn per building and variation from a lognormal distribution with median 1. The mean multiplier "
         f"is exp(sigma^2 / 2): {means}; so average energy rises. The building's total moved by exactly the change. The "
-        "sigmas are assumptions, so the spread is a sensitivity assumption, not calibrated uncertainty. Commercial "
-        "buildings are not scaled; one factor covers all units of a copied multifamily building. Counts are over all "
-        "accepted variations, so a building drawn twice counts twice; a building whose columns are zero for a group "
-        "counts as scaled."
+        "sigmas are assumptions, so the spread is a sensitivity assumption, not calibrated uncertainty. The "
+        "same sigmas apply to homes and commercial buildings; one factor covers all units of a copied multifamily "
+        "building. Counts are over all accepted variations, so a building drawn twice counts twice; a building whose "
+        "columns are zero for a group counts as scaled."
     )
 
 

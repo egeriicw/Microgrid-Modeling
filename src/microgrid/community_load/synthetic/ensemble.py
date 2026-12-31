@@ -32,9 +32,10 @@ from microgrid.community_load.synthetic._types import (
     NeighborhoodResult,
     PerturbedProfile,
 )
-from microgrid.community_load.synthetic.composition import home_presence, sample_buildings, sample_composition
+from microgrid.community_load.synthetic.composition import sample_buildings, sample_composition, scalable_presence
 from microgrid.community_load.synthetic.config import ConvergenceConfig, ScenarioConfig, check_runnable
 from microgrid.community_load.synthetic.convergence import ConvergenceCheck, ConvergenceTracker
+from microgrid.community_load.synthetic.end_uses import COLUMN_SPELLING
 from microgrid.community_load.synthetic.loader import load_and_scale_profile, load_end_use_change
 from microgrid.community_load.synthetic.multifamily import check_donor_columns
 from microgrid.community_load.synthetic.results import ENERGY_RTOL
@@ -89,17 +90,15 @@ def _scale_end_uses(
     """Apply this building's end-use factors and note in its log what was, and was not, scaled.
 
     A sampled multifamily building is skipped: it is a sum of distinct real apartments, which already differ from
-    each other. A commercial building is never scaled, whatever its columns are called; its file is not examined. A
-    home file without any electric end-use column is refused.
+    each other. Homes and commercial buildings are scaled alike, each with its own column table (``end_uses``). A file
+    without any electric end-use column is refused.
     """
-    if sel.source == "comstock":
-        return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_COMMERCIAL})
     if sel.donor_ids:
         return replace(loaded, perturbation_log={"end_use_factors_skipped": perturbation.SKIP_SAMPLED})
     found = load_end_use_change(sel, data_dirs, cfg, factors, building_type=_building_type(sel, pool))
     if not found.has_end_uses:
         raise ValueError(
-            f"{found.path}: no electric end-use column (out.electricity.<end_use>.energy_consumption..kwh), only "
+            f"{found.path}: no electric end-use column ({COLUMN_SPELLING[sel.source]}), only "
             "totals; perturbation.end_use_factors cannot be applied. Remove end_use_factors or use the full file"
         )
     log: dict = {}
@@ -425,10 +424,11 @@ def run_ensemble(
     check_runnable(cfg)
     if cfg.multifamily.mode == "sampled":
         check_donor_columns(pool.resstock_chars, cfg.multifamily)  # before any run, not at the first building
-    home_possible = home_certain = False
+    scalable: frozenset[str] = frozenset()  # products of which a variation can, and must, contain a scalable building
+    always: frozenset[str] = frozenset()
     if perturbation.active_end_use_groups(cfg.perturbation):
-        home_possible, home_certain = home_presence(cfg, pool)
-        perturbation.check_can_be_scaled(cfg.perturbation, home_possible)
+        scalable, always = scalable_presence(cfg, pool)
+        perturbation.check_can_be_scaled(cfg.perturbation, bool(scalable))
     # Random seeds unless the config fixes them; always recorded in the result so the run can be replayed.
     used = seed_triple(resolve_seeds(cfg.rng))
     root_rng = make_rng_bundle(*used)
@@ -449,12 +449,12 @@ def run_ensemble(
         result = _run_single(i, pool, cfg, run_rng, data_dirs)
         all_runs.append(result)
         n_attempted += 1
-        if i == 0 and (missing := perturbation.groups_not_found(cfg.perturbation, result.perturbation_logs)):
-            if home_certain:  # decided from the config, not from this draw
-                perturbation.refuse_groups(missing, "after the first variation, no home in it")
+        if i == 0 and (missing := perturbation.groups_not_found(cfg.perturbation, [result], scalable)):
+            if scalable <= always:  # decided from the config, not from this draw
+                perturbation.refuse_groups(missing, "after the first variation, no building in it")
             logger.warning(
-                "perturbation.end_use_factors: no home in the first variation has a column for %s; if none has by the "
-                "last variation the run will be refused",
+                "perturbation.end_use_factors: no building in the first variation has a column for %s; if none has by "
+                "the last variation the run will be refused",
                 ", ".join(missing),
             )
 
@@ -496,10 +496,9 @@ def run_ensemble(
                     )
                     break
 
-    # Over every variation tried: a group is refused when homes were examined and none had a column for it.
-    all_logs = [log for r in all_runs for log in r.perturbation_logs]
-    if missing := perturbation.groups_not_found(cfg.perturbation, all_logs):
-        perturbation.refuse_groups(missing, "no home in the run")
+    # Over every variation tried: a group is refused when buildings were examined and none had a column for it.
+    if missing := perturbation.groups_not_found(cfg.perturbation, all_runs, scalable):
+        perturbation.refuse_groups(missing, "no building in the run")
 
     if ens_cfg.mode == "fixed":
         converged = None  # fixed mode never checks convergence: "not checked", not "converged"

@@ -69,7 +69,20 @@ _STORIES = {
 WEATHER_TIME_COL = "date_time"  # [verify] real NREL weather file column names
 WEATHER_TEMP_COL_F = "Dry Bulb Temperature [F]"
 WEATHER_TEMP_COL_C = "Dry Bulb Temperature [C]"
-_END_USES = ("cooling", "heating", "lighting", "plug_loads")
+#: Load part -> end-use name in the building files. The ComStock names (and their lack of a ``..kwh`` suffix) are those
+#: of the real 2025 Release 3 files; real ResStock splits lighting in three, here it is one column.
+_END_USES = {
+    "resstock": {"cooling": "cooling", "heating": "heating", "lighting": "lighting", "plug_loads": "plug_loads"},
+    "comstock": {
+        "cooling": "cooling",
+        "heating": "heating",
+        "lighting": "interior_lighting",
+        "plug_loads": "interior_equipment",
+    },
+}
+#: The rest of the total goes to a real end use that no factor group scales, so that a file's end uses add up to its
+#: total, as in the real files. The total itself is not changed by it.
+_REMAINDER_USE = {"resstock": "refrigerator", "comstock": "refrigeration"}
 _RESSTOCK_ID0 = 1000
 _COMSTOCK_ID0 = 500000
 
@@ -156,9 +169,15 @@ def _write_building(
     df = pd.DataFrame(
         {"timestamp": index if stamps is None else stamps, total_col: np.round(p["total"], 4).astype("float32")}
     )
-    for eu in _END_USES:
-        name = f"out.electricity.{eu}.energy_consumption" + ("..kwh" if product == "resstock" else "")
-        df[name] = np.round(p[eu] + 1e-4, 4).astype("float32")
+    unit = "..kwh" if product == "resstock" else ""
+    remainder = df[total_col].to_numpy(dtype="float64")
+    for part, end_use in _END_USES[product].items():
+        values = np.round(p[part] + 1e-4, 4).astype("float32")
+        df[f"out.electricity.{end_use}.energy_consumption{unit}"] = values
+        remainder = remainder - values
+    if (remainder < 0).any():
+        raise AssertionError(f"{path}: synthetic end uses exceed the total")
+    df[f"out.electricity.{_REMAINDER_USE[product]}.energy_consumption{unit}"] = np.round(remainder, 4).astype("float32")
     if temperature is not None:
         df[temperature[0]] = temperature[1].astype("float32")
     if extra_columns:

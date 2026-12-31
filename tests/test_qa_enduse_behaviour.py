@@ -27,12 +27,11 @@ def _fresh_cache():
 def _counts(result) -> dict:
     """What the block should say, counted from the selections alone (never from the engine's logs)."""
     picks = [s for r in result.ensemble.runs for s in r.selections]
-    commercial = sum(s.source == "comstock" for s in picks)
     sampled = sum(bool(s.donor_ids) for s in picks)
-    skipped = {"commercial_columns_not_supported": commercial, "sampled_multifamily": sampled}
+    skipped = {"sampled_multifamily": sampled}
     return {
         "n_buildings": len(picks),
-        "n_buildings_scaled": len(picks) - commercial - sampled,
+        "n_buildings_scaled": len(picks) - sampled,
         "n_buildings_not_scaled": {k: v for k, v in skipped.items() if v},
     }
 
@@ -61,21 +60,18 @@ def test_counts_add_up_to_buildings_times_variations(synthetic_dataset, offices,
         assert group["n_buildings_scaled"] + group["n_buildings_without_columns"] == want["n_buildings_scaled"]
 
 
-def test_a_commercial_building_is_never_scaled_whatever_its_columns_are_called(tmp_path):
-    """The docs, the reason code and the refusal text all say commercial (ComStock) buildings are not scaled. The real
-    15-minute ComStock column names are unchecked [verify], so a file whose end uses do end in ``..kwh`` is realistic."""
+def test_a_commercial_file_with_the_home_spelling_of_end_uses_is_refused_not_silently_unscaled(tmp_path):
+    """Real ComStock 15-minute columns have no unit in the name. A file whose end uses do end in ``..kwh`` is not of a
+    known release: the engine neither guesses nor quietly leaves the building as it was."""
     ds = build_synthetic_dataset(tmp_path)
     for path in ds.comstock_dir.rglob("*.parquet"):
         df = pd.read_parquet(path)
         ends = {c: f"{c}..kwh" for c in df.columns if c.startswith("out.electricity.") and ".total." not in c}
         df.rename(columns=ends).to_parquet(path, index=False)
     raw = mixed_config(ds)
-    on = run.run_scenario(raw)
-    off = run.run_scenario({**raw, "perturbation": {**raw["perturbation"], "end_use_factors": {}}})
-    for a, b in zip(on.ensemble.runs, off.ensemble.runs, strict=True):
-        np.testing.assert_array_equal(a.commercial_profile.to_numpy(), b.commercial_profile.to_numpy())
-    block = on.to_dict()["results"]["end_use_factors"]
-    assert block["n_buildings_not_scaled"] == {"commercial_columns_not_supported": 6}
+    run.run_scenario({**raw, "perturbation": {**raw["perturbation"], "end_use_factors": {}}})
+    with pytest.raises(ValueError, match=r"comstock.*-0\.parquet: no electric end-use column"):
+        run.run_scenario(raw)
 
 
 def test_factors_differ_between_buildings_and_variations_and_repeat_with_the_seed(synthetic_dataset):
@@ -86,7 +82,7 @@ def test_factors_differ_between_buildings_and_variations_and_repeat_with_the_see
         return [log["end_use_factors"][g] for log in logs if "end_use_factors" in log for g in FACTORS]
 
     first = drawn(3)
-    assert len(first) == 6 * 7 * 3 and len(set(first)) == len(first)
+    assert len(first) == 6 * 8 * 3 and len(set(first)) == len(first)
     assert drawn(3) == first and not set(drawn(4)) & set(first)
 
 

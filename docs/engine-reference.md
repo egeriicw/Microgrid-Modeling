@@ -319,10 +319,18 @@ Edge cases handled: all-fixed (`variable_total == 0` → variable cats set to
 
 Input parquet contract: a `timestamp` column (15-min cadence, 35040 rows/yr)
 plus the source-specific total-electricity column; end-use columns
-(`out.electricity.<end_use>.energy_consumption..kwh`) are needed only when
-end-use factors are on. Then `load_end_use_change` reads just the columns of the
-configured groups (at most 12 of a real file's 192) and keeps one summed array per
-group in the same bounded cache.
+(`out.electricity.<end_use>.energy_consumption..kwh` for homes, the same without
+`..kwh` for commercial buildings) are needed only when end-use factors are on. Then
+`load_end_use_change` reads every electric end-use column once (27 of a real ResStock
+file's 192 columns, 11 of a real ComStock file's 64) to check them against the total, and
+keeps only one summed array per configured group in the same bounded cache. A building of either product then takes up to
+1,542,784 bytes instead of 420,480, so the default 512 MiB holds 347 instead of 1,276.
+
+Real ComStock 2025 Release 3 files (DC, read 2026-12-30: five in full, 60 by their
+column list and time range): 35,040 rows, 15-minute steps, stamped at interval end
+(2018-01-01 00:15 to 2019-01-01 00:00). Their column names state **no unit**. The unit is
+kWh per 15 minutes: the year adds up to the published annual kWh of the same building.
+The electric end uses add up to the electricity total (within 0.00005 kWh in any quarter hour).
 
 ---
 
@@ -349,9 +357,13 @@ When enabled, two structured perturbations:
 `energy_tolerance` only produces a `perturbation_log["energy_drift_warning"]`
 — it never rejects.
 
-**Which columns are scaled.** Only `out.electricity.<end_use>.energy_consumption..kwh`.
-Never fuels, `total`, `net`, `pv`, `purchased`, intensities or savings. The table is
-`end_uses.END_USE_COLUMN_GROUPS`; the names are those of the real ResStock 2025
+**Which columns are scaled.** Only electric end uses:
+`out.electricity.<end_use>.energy_consumption..kwh` in a home's file (ResStock),
+`out.electricity.<end_use>.energy_consumption` in a commercial building's (ComStock).
+Never fuels, district heating or cooling, `total`, `net`, `pv`, `purchased`, intensities or savings. Each product
+has its own table, because the same name may mean different things in the two.
+
+*Homes:* `end_uses.END_USE_COLUMN_GROUPS`; the names are those of the real ResStock 2025
 Release 1 files (five DC files read, all with the same 192 columns):
 
 | Group | End uses scaled |
@@ -363,36 +375,70 @@ Release 1 files (five DC files read, all with the same 192 columns):
 | left unscaled on purpose | `ceiling_fan`, `clothes_dryer`, `clothes_washer`, `dishwasher`, `ev_charging`, `freezer`, `mech_vent`, `permanent_spa_heat`, `permanent_spa_pump`, `pool_heater`, `pool_pump`, `range_oven`, `refrigerator`, `television`, `well_pump` |
 
 The table also accepts `lighting` (synthetic fixtures) and `water_heater` (an older
-name) for their obvious groups. Any other end-use name is left unscaled and listed in
-the results; the engine never guesses a group from part of a name.
+name) for their obvious groups.
+
+*Commercial buildings:* `end_uses.COMMERCIAL_END_USE_COLUMN_GROUPS`; the names are those of
+the real ComStock 2025 Release 3 files. **This grouping is a proposal until the owner
+confirms it.** To move an end use, change its one line in the table. The share is of the
+electricity of the 1,662 DC building models, each counted once (not weighted to the real stock).
+
+| Group | End use | Share | Debatable? |
+|---|---|---|---|
+| `lighting` | `interior_lighting` | 14.2% | no |
+| `lighting` | `exterior_lighting` | 2.7% | slightly: parking and facade lights follow other schedules than indoor lights |
+| `plug_loads` | `interior_equipment` | 28.3% | **yes**: more than plugs. It also holds cooking, laundry, medical, computer-room and other built-in equipment `[verify]` the exact contents |
+| `hvac` | `cooling` | 23.9% | no |
+| `hvac` | `heating` | 6.8% | no |
+| `hvac` | `fans` | 14.3% | **yes**: fans also bring in fresh air when nothing is heated or cooled. For homes, `mech_vent` is left unscaled |
+| `hvac` | `pumps` | 3.0% | **yes**: includes hot-water circulation pumps. In DC 504 models have pump energy but no heating or cooling pump; together that is 0.6% of all pump energy |
+| `hvac` | `heat_rejection`, `heat_recovery` | 0.5%, 0.4% | no |
+| `hvac` | `humidification` | none | no such column in the files read; listed because NREL's HVAC group names it |
+| `hot_water` | `water_systems` | 3.2% | slightly: water heating, but not all its pumps (see `pumps`) |
+| left unscaled on purpose | `refrigeration` | 2.7% | **yes**: fits no group, but is 36% of the one grocery store read. Homes' `refrigerator` is unscaled too |
+
+The `hvac` row is NREL's own definition of its HVAC group (release data dictionary,
+`calc.enduse_group.electricity.hvac`). The files have no electric vehicle or exterior
+equipment column.
+
+In both products any other end-use name is left unscaled and listed in the results; the
+engine never guesses a group from part of a name.
 
 **What is not scaled, and how you can tell** (counted in `results.end_use_factors`):
 
 - Sampled multifamily buildings (`multifamily.mode: sampled`): they are sums of
   distinct real apartments, which already differ from each other.
-- Commercial (ComStock) buildings: never, whatever their columns are called. Their
-  files are not even examined for end uses.
-- A home whose file lacks one of the configured groups: the other groups are still
+- A building whose file lacks one of the configured groups: the other groups are still
   applied and the missing one is counted.
 
 **What is refused with an error:**
 
 - *Before the first variation:* factors on, but no category that can have a building
-  contains a home that can be scaled. That is a commercial-only scenario, a sampled-only
-  one (`mode: sampled` and every home in the pool a multifamily building of two or more
-  units), or a mix of the two. A category can have a building when its fixed count is
+  contains a building that can be scaled. That is a scenario without commercial
+  buildings where `mode: sampled` applies and every home in the pool is a multifamily
+  building of two or more units. A category can have a building when its fixed count is
   above 0, or its `max_fraction` is above 0 and the fixed counts leave buildings to share.
-- *After the first variation:* a configured group that no home in it has a column for,
-  when the config guarantees at least one home in every variation.
+- *After the first variation:* a configured group that no building in it has a column for,
+  when the config guarantees a building of each product it uses in every variation.
 - *After the last variation:* the same over the whole run. When the config allows
-  variations without homes, the first variation only logs a warning.
-- A home file with totals but no electric end-use column, and a negative, missing or
+  variations without homes, or without commercial buildings, the first variation only
+  logs a warning.
+- A file with totals but no electric end-use column, and a negative, missing or
   non-finite value in a column that would be scaled (the building is named).
+- A file, of a home or a commercial building, whose electric end uses (all of them, scaled
+  or not, whatever groups are configured) differ from its total by more than 0.1% over the
+  year. They are then in another unit than the total, or one is missing. In the published
+  annual figures for DC and MD the difference is at most 0.04% (3,501 commercial models)
+  and 0.08% (11,199 homes). Not caught: a file where end uses and total are both in the
+  same wrong unit, and one whose end uses are all zero (nothing is scaled then).
+- A missing or non-finite value in an end use that is not scaled, because the check needs it.
+- A file where some electric end-use columns carry a unit in the name and others do not
+  (the columns are named).
 
-The two group checks are skipped when no home was drawn, or when a sampled multifamily
-building is present (its files are not examined); the counts in the results then show
-what was scaled. So a scenario with sound files never fails because of its seed when
-homes happen to be absent.
+The two group checks are skipped while a product the scenario can draw from (homes or
+commercial) has not been drawn at all, or when a sampled multifamily building is present
+(its files are not examined); the counts in the results then show what was scaled. So a
+scenario with sound files never fails because of its seed when homes or commercial
+buildings happen to be absent.
 
 **Random draws.** Stream `RNGBundle.end_use` = (perturbation seed, layer 4, variation).
 One draw per group in the fixed order lighting, plug_loads, hvac, hot_water, for every
@@ -402,7 +448,7 @@ changes another factor, and the temporal shifts and building selection stay as t
 are without factors.
 
 **How to read the result.** The sigmas are assumptions without a source. A run with
-factors on answers "what if homes differed this much?"; it is a sensitivity assumption,
+factors on answers "what if buildings differed this much?"; it is a sensitivity assumption,
 not calibrated uncertainty.
 
 - **Averages rise.** The median multiplier is 1 but the mean is `exp(sigma² / 2)`
@@ -418,7 +464,20 @@ not calibrated uncertainty.
 
 - **One factor covers a whole copied multifamily building** (`multifamily.mode: copy`):
   all its units move together, which overstates the spread of a large building.
-- **Commercial buildings are not scaled**, so in a mixed neighbourhood only the homes vary.
+- **The same unsourced sigmas now apply to commercial buildings.** There is no separate
+  commercial setting. One large commercial building can use more than all the homes
+  together, so in a mixed neighbourhood its few factors can dominate the spread. (The
+  table above was measured with homes only.)
+- **A single large commercial building does not average out.** Each building gets one
+  factor per group. Among 50 homes, high and low factors largely cancel; one restaurant
+  has nothing to cancel against. Measured on real files with 50 homes, one office and one
+  restaurant at sigma 0.2: the standard deviation of annual energy is about 3.4 MWh when
+  only homes are scaled and about 52 to 56 MWh when commercial buildings are too. The
+  restaurant is 57% of the energy and 96% of the variance (independent review).
+- **The P10 to P90 table is a sensitivity range, not calibrated uncertainty.** It shows
+  what the assumed sigmas do, not how likely a load is.
+- **`interior_equipment` can be most of what moves.** It is 49% of the electricity of the
+  one hospital read, all of it multiplied by the single `plug_loads` factor.
 
 ---
 
@@ -550,6 +609,7 @@ CSV shapes byte-compatible.
 | `test_composition.py` | `_project_simplex_box`, `_proportions_to_counts` exact sum, dirichlet/uniform sum-to-total, fixed-count, degenerate bounds |
 | `test_aggregation.py` | sum correctness, source filter, metrics normal/zero, coincidence factor (coincident & staggered) |
 | `test_end_use_scaling.py` | end-use factors: hand-worked loads, both series, random streams, column table, refusals, results block, cache |
+| `test_end_use_scaling_commercial.py` | the same for commercial buildings: their column table, unit check, no effect on the homes |
 | `test_perturbation.py` | temporal shift identity/energy-preservation/full-year, disabled = identity, enabled shift preserves energy |
 | `test_feasibility.py` | hard pass/reject per metric, multi-violation, soft score zero-inside / positive-outside / monotone |
 | `test_validation.py` | per-sample warnings, benchmark pass/fail, diversity collapse, empty ensemble |

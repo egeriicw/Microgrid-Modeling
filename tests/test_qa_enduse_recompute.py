@@ -19,17 +19,25 @@ from tests.test_run_facade import build_tiny_config
 
 # Written out here on purpose (not imported from the engine): what docs/engine-reference.md section 9 promises.
 COLUMNS = {
-    "lighting": ["lighting", "lighting_exterior", "lighting_garage", "lighting_interior"],
-    "plug_loads": ["plug_loads"],
-    "hvac": [
-        "cooling",
-        "cooling_fans_pumps",
-        "heating",
-        "heating_fans_pumps",
-        "heating_hp_bkup",
-        "heating_hp_bkup_fa",
-    ],
-    "hot_water": ["hot_water", "hot_water_solar_th", "water_heater"],
+    "resstock": {
+        "lighting": ["lighting", "lighting_exterior", "lighting_garage", "lighting_interior"],
+        "plug_loads": ["plug_loads"],
+        "hvac": [
+            "cooling",
+            "cooling_fans_pumps",
+            "heating",
+            "heating_fans_pumps",
+            "heating_hp_bkup",
+            "heating_hp_bkup_fa",
+        ],
+        "hot_water": ["hot_water", "hot_water_solar_th", "water_heater"],
+    },
+    "comstock": {
+        "lighting": ["exterior_lighting", "interior_lighting"],
+        "plug_loads": ["interior_equipment"],
+        "hvac": ["cooling", "fans", "heat_recovery", "heat_rejection", "heating", "humidification", "pumps"],
+        "hot_water": ["water_systems"],
+    },
 }
 RTOL = 1e-6  # the engine's hourly base is summed in float32
 FACTORS = {"hvac": {"sigma": 0.4}, "lighting": {"sigma": 0.3}, "plug_loads": {"sigma": 0.5}}
@@ -38,11 +46,11 @@ FACTORS = {"hvac": {"sigma": 0.4}, "lighting": {"sigma": 0.3}, "plug_loads": {"s
 def recompute(path: Path, source: str, units: float, log: dict) -> tuple[np.ndarray, np.ndarray]:
     """(15-minute kWh, hourly kWh) of one building from its file, labelled by interval start."""
     df = pd.read_parquet(path)
-    total = "out.electricity.total.energy_consumption" + ("..kwh" if source == "resstock" else "")
-    kwh = df[total].to_numpy(dtype="float64")
+    unit = "..kwh" if source == "resstock" else ""
+    kwh = df[f"out.electricity.total.energy_consumption{unit}"].to_numpy(dtype="float64")
     for group, factor in log.get("end_use_factors", {}).items():
-        for use in COLUMNS[group]:
-            col = f"out.electricity.{use}.energy_consumption..kwh"
+        for use in COLUMNS[source][group]:
+            col = f"out.electricity.{use}.energy_consumption{unit}"
             if col in df:
                 original = df[col].to_numpy(dtype="float64")
                 kwh = kwh + (factor * original - original)
@@ -124,4 +132,4 @@ def test_every_building_and_community_figure_recomputed_from_the_files(tmp_path,
     used = capture(monkeypatch, 8)
     result = run.run_scenario(mixed_config(ds))
     seen = check_run(result, used, ds.data_dirs)
-    assert seen["scaled"] == 6 * 7 and seen["units"] > 5 and seen["shifted"] > 10
+    assert seen["scaled"] == 6 * 8 and seen["units"] > 5 and seen["shifted"] > 10

@@ -93,13 +93,17 @@ a building drawn in two variations counts twice.
 | `applied` | true when at least one building was scaled |
 | `groups` | per configured group: `{sigma, n_buildings_scaled, n_buildings_without_columns}`. The last is the number of examined buildings whose file has no column for that group |
 | `n_buildings`, `n_buildings_scaled` | all sampled buildings, and those scaled by at least one group |
-| `n_buildings_not_scaled` | count per reason, only reasons that occurred: `sampled_multifamily` (built from distinct real apartments, skipped by design), `commercial_columns_not_supported` (every commercial building; they are never scaled), `no_column_for_any_configured_group` |
+| `n_buildings_not_scaled` | count per reason, only reasons that occurred: `sampled_multifamily` (built from distinct real apartments, skipped by design), `no_column_for_any_configured_group` |
 | `unrecognised_end_uses` | electric end-use names found in the files that the engine's column table does not know; left unscaled |
 | `energy_tolerance`, `n_buildings_beyond_energy_tolerance` | the configured `perturbation.energy_tolerance` (a fraction), and how many buildings' annual energy moved by more than that |
 | `note` | what was done, in plain language, with the mean multiplier of each configured group, `exp(sigma^2 / 2)`, as a number |
 
-A home whose column is present but zero (for example `hot_water` in a home with gas water heating) counts as scaled;
+A building whose column is present but zero (for example `hot_water` in a home with gas water heating) counts as scaled;
 its load does not change.
+
+Homes and commercial buildings are both counted and scaled. Engine versions before 2026-12-30 scaled homes only: a
+document that lists `commercial_columns_not_supported` under `n_buildings_not_scaled` comes from one of those, and its
+commercial load has no end-use factors in it. The keys are the same, so the schema version is still 1.5.
 
 ## `temperature` (FR-ENG-10)
 

@@ -173,7 +173,7 @@ def test_cached_arrays_are_read_only(wide_dataset):
 def test_wide_path_returns_every_column_and_is_not_cached(wide_dataset):
     bid = wide_dataset.resstock_ids[0]
     df = loader.load_building_profile(bid, "resstock", wide_dataset.data_dirs, "0", "DC")
-    assert df.shape == (N_ROWS, 2 + 4 + WIDE_EXTRA_COLUMNS)
+    assert df.shape == (N_ROWS, 2 + 5 + WIDE_EXTRA_COLUMNS)  # time, total, five end uses
     assert loader.cache_stats().entries == 0
     narrow = loader.load_building_profile(
         bid, "resstock", wide_dataset.data_dirs, "0", "DC", columns=["timestamp", loader.RESSTOCK_KWH_COL]

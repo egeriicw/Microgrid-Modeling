@@ -18,7 +18,7 @@ from microgrid.community_load.synthetic.attribute_filters import (
     check_attribute_filter_raw,
     parse_attribute_filters,
 )
-from microgrid.community_load.synthetic.end_uses import END_USE_COLUMN_GROUPS, END_USE_GROUPS
+from microgrid.community_load.synthetic.end_uses import COLUMN_GROUPS_BY_SOURCE, END_USE_GROUPS
 from microgrid.community_load.synthetic.strict_yaml import load_yaml_strict
 
 # ---------------------------------------------------------------------------
@@ -608,8 +608,9 @@ def _remove_group(group: object) -> str:
 def _end_use_group_error(group: object) -> str | None:
     if group in END_USE_GROUPS:
         return None
-    if group in END_USE_COLUMN_GROUPS:  # an end-use name where a group name belongs
-        owner = END_USE_COLUMN_GROUPS[str(group)]
+    known = {use: g for table in COLUMN_GROUPS_BY_SOURCE.values() for use, g in table.items()}
+    if group in known:  # an end-use name where a group name belongs
+        owner = known[str(group)]
         suffix = f" (it is part of `{owner}`; use that)" if owner else " (an end use that is never scaled; remove it)"
     else:
         hint = difflib.get_close_matches(str(group), END_USE_GROUPS, n=1)
