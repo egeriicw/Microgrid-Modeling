@@ -28,13 +28,3 @@ Delete this folder once the stories are merged.
   neighbourhood, and case numbers count from 0. Smaller: bold "No description recorded" row title, download buttons
   mid-page, "dirichlet" shown to the reader, card title wrapping. Builder also noted: the screen would fail on
   zoned time stamps; caveat wording lives in three places.
-
-## Commercial end-use scaling (2026-12-30): built, reviewed, NOT merged
-`commercial-end-use-scaling.patch` (two commits, tests then code; made with `git format-patch` on top of trunk
-commit `5a50673`). The owner approved scaling commercial buildings on 2026-12-30; the grouping table of commercial
-end uses (`COMMERCIAL_END_USE_COLUMN_GROUPS` in `end_uses.py`) still needs the owner's confirmation, and the owner
-has been asked whether commercial buildings should get their own spread values. Independent review: "merge after
-fixes", fixes done; lead ran 3,517 root tests, lint, format, types in the worktree. To merge once confirmed:
-`git am docs/handoff/wip/commercial-end-use-scaling.patch` on a branch from `5a50673`, merge into the trunk (the
-stage 1 merge `0484aa4` came after; no overlap expected), run every check including the API suite, then write the
-CHANGELOG **[numbers change]** entry, decision-log row and traceability row, and delete this patch.

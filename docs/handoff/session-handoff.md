@@ -23,9 +23,10 @@ and is taking the features of `claude/software-methodology-plan-r9in8b` (OTHER) 
 - **(Merged 2026-12-30) Stage 1 branch** up to its commit `3aa6515` (S1-16): lead ran 4,665 root tests, 1,052 API
   tests, lint, format, types on the merge. CI now installs the locked versions. The methodology branch fixed three
   defects on its own side on 2026-12-24 (already fixed here).
-- **In progress (2026-12-30):** end-use scaling for commercial buildings (owner-approved); the grouping of
-  commercial end uses needs the owner's confirmation before merge. Built and reviewed; parked as
-  `docs/handoff/wip/commercial-end-use-scaling.patch` (see the README there).
+- **(Merged 2026-12-31) End-use scaling of commercial buildings** (owner confirmed the grouping; independently
+  reviewed). Open with the owner: separate spread values for commercial buildings; re-centring the multiplier;
+  bumping `engine_version`; the edit to `dc_mixed_adaptive.yaml`. With factors on, files whose end uses do not add
+  up to the total are refused: unchecked on the owner's local data.
 - Known gaps: `LoadResult.annual_kwh` (`src/microgrid/core/types.py`) assumes hourly data; `scripts/demo_chain_dc.py`
   has never been run; a group no home file has can still pass when no home is drawn (results show zero scaled).
 - **Real data:** public NREL tables for DC and MD at `/home/user/microgrid-data` (outside the repo; re-download with

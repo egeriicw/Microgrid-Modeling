@@ -5,6 +5,11 @@ marked **[numbers change]**.
 
 ## [Unreleased]
 
+### Changed (engine: end-use scaling of commercial buildings, owner-approved 2026-12-30, grouping confirmed 2026-12-31)
+- **[numbers change]** With `perturbation.end_use_factors` on, commercial (ComStock) buildings are now scaled too: interior and exterior lighting as lighting; interior equipment as plug loads; cooling, heating, fans, pumps, heat rejection and heat recovery as heating and cooling; water systems as hot water. Refrigeration and district energy are not scaled. Results change wherever commercial buildings are present and the factors are on (`configs/scenarios/dc_mixed_adaptive.yaml` is such a scenario). Unchanged with the factors off; homes-only numbers are unchanged.
+- With the factors on, a home or commercial file whose electric end uses do not add up to its total within 0.1%, or whose end-use columns mix spellings, is refused.
+- Caution: each building gets one factor per group, so a single large commercial building does not average out and can dominate the spread. The same unsourced spread values apply to homes and commercial buildings; the range is a sensitivity range, not calibrated uncertainty (`docs/engine-reference.md`).
+
 ### Changed (engine: end-use scaling, owner-approved 2026-12-28)
 - **[numbers change]** `perturbation.end_use_factors` is now applied (launch plan D3; before, it was accepted and did nothing). For each home in each variation, the electric end-use columns of the configured groups (lighting, plug loads, heating and cooling, hot water) are multiplied by a random factor and the home's total moves by the same amount, in the hourly and 15-minute series. Results change only when the factors are switched on; `configs/scenarios/dc_mixed_adaptive.yaml` has them on.
 - Commercial buildings and distinct-apartment multifamily buildings are not scaled; the results count them (`results.end_use_factors`, results schema 1.5).
